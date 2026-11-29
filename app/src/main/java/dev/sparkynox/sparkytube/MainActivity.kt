@@ -599,8 +599,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                                 ) {
                                     consecutivePlayerErrorCount = 0
                                     stopNativePlayback()
-                                    android.widget.Toast.makeText(this@MainActivity, "Age-restricted: opening it in YouTube's own player", android.widget.Toast.LENGTH_LONG).show()
-                                    openWebPage("https://m.youtube.com/watch?v=$failedVideoId")
+                                    playInYouTubePage(failedVideoId)
                                     return
                                 }
                             }
@@ -2152,6 +2151,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         pollHandler.post(urlPollRunnable)
 
         handleSendIntent(intent)
+        // once per launch (onCreate), not on every resume
+        window.decorView.postDelayed({ if (!isFinishing && !isDestroyed) showBreakNotice() }, 800)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -2226,6 +2227,21 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 resolved.title.ifBlank { videoId }, chosenOption.label, videoId
             )
         }
+    }
+
+    // shown on every launch while SparkyNox is on a break. edit the text here, remove the call in onCreate to bring it back to normal
+    private fun showBreakNotice() {
+        dev.sparkynox.sparkytube.ui.showMessagePopup(
+            this,
+            emote = dev.sparkynox.sparkytube.ui.Emote.EMPTY,
+            title = "A message from the dev",
+            message = "SparkyNox, the developer of SparkyTube, is burnt out and feeling very low. " +
+                "After a lot of hard work, this project still has not become popular.\n\n" +
+                "So SparkyNox is taking a break. A new update may come, or it may not.\n\n" +
+                "Bye!\n- Claude",
+            confirmText = "OK",
+            cancelable = false,
+        )
     }
 
     private fun maybeWarnVpn() {
@@ -4082,8 +4098,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 if (dev.sparkynox.sparkytube.history.AgeRestrictedStore.has(this@MainActivity, videoId) &&
                     dev.sparkynox.sparkytube.auth.Session.loggedIn
                 ) {
-                    android.widget.Toast.makeText(this@MainActivity, "Age-restricted: opening it in YouTube's own player", android.widget.Toast.LENGTH_LONG).show()
-                    openWebPage("https://m.youtube.com/watch?v=$videoId")
+                    playInYouTubePage(videoId)
                     return@launch
                 }
                 retryVideoId = videoId
@@ -4432,6 +4447,15 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         }
     }
 
+    // age-gated video that YouTube's own page is playing in the WebView: the poller must not hand it back to the native player
+    private var webPlayId: String? = null
+
+    private fun playInYouTubePage(videoId: String) {
+        webPlayId = videoId
+        android.widget.Toast.makeText(this, "Age-restricted: opening it in YouTube's own player", android.widget.Toast.LENGTH_LONG).show()
+        openWebPage("https://m.youtube.com/watch?v=$videoId")
+    }
+
     private fun checkCurrentUrlForVideo() {
         if (browseMode != BrowseMode.YOUTUBE) return
         // The Compose UI opens videos itself. The one exception is the WebView being shown (channel page):
@@ -4439,6 +4463,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         if (composeNav()) {
             if (binding.nativeHomeFeedCompose.visibility != View.VISIBLE && !loginInProgress) {
                 val id = webView.url?.let { extractVideoId(it) }
+                if (id != null && id == webPlayId) return
+                if (id == null) webPlayId = null
                 if (id != null) {
                     webView.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){v.pause()})", null)
                     if (webView.canGoBack()) webView.goBack()
