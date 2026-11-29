@@ -165,7 +165,7 @@ class SettingsComposeActivity : AppCompatActivity() {
             )),
             Section("youtube", "YouTube", "ext", "Related videos, PO token", listOf(
                 choice("potengine", "PO token engine", "zap",
-                        listOf("AUTO" to "Auto (QuickJS, WebView if it fails)", "QUICKJS" to "QuickJS only (no WebView)", "WEBVIEW" to "WebView only"),
+                        listOf("WEBVIEW" to "WebView (default)", "AUTO" to "Auto (QuickJS first, WebView if it fails)", "QUICKJS" to "QuickJS only (experimental)"),
                         { p.getPoTokenEngine(this) }, { p.setPoTokenEngine(this, it) },
                         sub = { "Who runs BotGuard for the streaming token" }),
                 link("potest", "Test PO token", "play", { "Makes one token with the engine above, details in Logs" }) {
