@@ -416,7 +416,7 @@ async function takeSnapshot() {
 }
 async function setupMinter(integrityB64) {
   var getMinter = signalOut[0];
-  if (!getMinter) throw new Error('no minter in signal output');
+  if (!getMinter) throw new Error('no minter in signal output (slots: ' + signalOut.map(function (x) { return typeof x; }).join(',') + ')');
   minter = await getMinter(b64ToU8(integrityB64));
   if (!minter) throw new Error('minter is empty');
   return 'ok';
