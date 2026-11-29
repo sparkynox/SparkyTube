@@ -1,16 +1,19 @@
 # SparkyTube Changelog
 
-# v2.7 (in progress)
+# v2.7
 
 ## Less WebView
 
-- LunoViewer: the BotGuard PO token is now made by QuickJS (a small JavaScript engine in C) with a tiny browser shim, so no hidden WebView is needed for it. The WebView engine stays as the fallback: Auto tries QuickJS first and drops to the WebView if it fails
+- LunoViewer (experimental): an engine for the BotGuard PO token built on QuickJS (a small JavaScript engine in C) with a tiny browser shim, so no hidden WebView would be needed. It can run BotGuard and take the snapshot, but BotGuard does not give it a minter yet, so the WebView engine is still the default. Settings, YouTube, "PO token engine" lets you switch (WebView / Auto / QuickJS only)
 - Settings, YouTube: "PO token engine" (Auto / QuickJS only / WebView only) and "Test PO token", which makes one token and tells you which engine did it and how long it took. Everything the engine says, including every browser feature the shim was missing ("shim miss: ..."), goes into Logs under PoToken
 - Removed Anime streaming (the anikoto wrapper) and "YT Settings" (YouTube's own settings page in the WebView), with their toggles and menu entries
 - Removed the retired hidden-WebView history player (BackgroundHistory) and the "Debug WebView" menu entry. History sync is InnerTube only
 
 ## Fixes
 
+- Age-restricted videos: the streaming PO token is now tied to the signed-in account (it was tied to the visitor, which googlevideo refuses on signed-in urls, that was the 403 loop). Streams that googlevideo refuses (403 / 410 / 429) now fail right away instead of retrying for about 5 seconds each, and an age-gated video that is still refused opens in YouTube's own player instead of being skipped to the next video
+- Age-restricted videos that end up in YouTube's own player: the app used to hand the page straight back to the native player, so it jumped back to the app. That video is now left alone while its page is open
+- A message from the dev is shown once every time the app launches
 - Update screen: the progress card (bar, percent, size, speed, time left) did not move in release builds. The update state is now Compose state, so the screen updates by itself
 
 # v2.6
