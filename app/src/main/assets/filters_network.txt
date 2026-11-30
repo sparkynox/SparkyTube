@@ -1,4 +1,3 @@
-||id5-tech.io^^
 ||gamingadlt.com^document
 ||anrdoezrs.net/image-
 ||anrdoezrs.net/placeholder-
@@ -104,6 +103,7 @@
 ||criteo.net/design/
 ||crunchyroll.com/awidget/
 ||cse.google.com/cse_v2/ads$subdocument
+||d278b99mxfjjr4.cloudfront.net/wp-content/themes/town-square/assets/js/takeover-ads.js
 ||dashboard.iproyal.com/img/b/
 ||datafeedfile.com/ez_banner/
 ||datafeedfile.com/widget/readywidget/
@@ -200,6 +200,7 @@
 ||jobtarget.com/distrib_pages/
 ||js.surecart.com/v1/affiliates?
 ||jsdelivr.net/gh/InteractiveAdvertisingBureau/
+||jsdelivr.net/gh/prebid/
 ||jsdelivr.net/gh/qxomer/reklam@master/reklam.js
 ||jsdelivr.net/npm/as-essential
 ||jsdelivr.net/npm/prebid-
@@ -463,7 +464,7 @@
 .com/*markerclusterer_compiled.js$script,third-party
 .com/1784b8bs/
 .com/4/js/$third-party
-.com/adv/$domain=~adv.asahi.com|~advantabankcorp.com|~alltransistors.com|~archiproducts.com|~tritondigital.com
+.com/adv/$domain=~adv.asahi.com|~advantabankcorp.com|~alltransistors.com|~archiproducts.com|~bazaraki.com|~tritondigital.com
 .com/api/posts?token=$third-party
 .com/b.js|
 .com/bn.js$third-party
@@ -594,7 +595,6 @@
 /ads/banners/*$image
 /ads/cbr.js$script
 /ads/custom_ads.js$script
-/ads/gam_prebid-$script
 /ads/get-ads-by-zones/?zones%
 /ads/image/*$image
 /ads/images/*$image,domain=~eoffcn.com
@@ -943,7 +943,6 @@
 /popup_code.php$script
 /popupads.js$script
 /prbt/v1/ads/?_=
-/prebid-library.js
 /prism_ad/*$script
 /processing/impressions.asp?$image
 /production/ad-$script
@@ -1274,13 +1273,16 @@ wss://www.*.xyz/ws^$third-party
 .prebid-bundle.js$script
 .prebid.$domain=~prebid.org
 /ad/postbid_handler1.$script
+/ads/gam_prebid-$script
 /ads/prebid8-$script
 /dist/adsPrebid.js$script
 /gpt-prebid.js$script
+/lib/prebid-$script
 /pbjsandwichdirecta9-$script
 /plugins/prebidjs/*$script
 /porpoiseant/*$script
 /prebid-js-$script
+/prebid-library.js
 /prebid-load.js$script
 /prebid-min-$script
 /prebid-wrapper.js$script,third-party
@@ -1537,6 +1539,8 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 ||api.pearcommerce.com/v1/page_load?
 ||api.picox.bendingspoons.com/v1/events
 ||api.sardine.ai/assets/loader.min.js$third-party
+||api.sided.co/embed/registerDebateEvent
+||api.sided.co/embed/updateSession
 ||api.sovendus.com/js/landing.js
 ||api.tally.so/forms/*/events
 ||api.transtore.app/api/v2/storefront/tracking
@@ -1733,6 +1737,7 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 ||cdnjs.work/metrics.js
 ||cdnma.com/apps/capture.js
 ||cdnplanet.com/static/rum/rum.js
+||cdnweb.aoscdn.com/wxhawk.js
 ||cdp.sph.com.sg/activation/activation.js
 ||ceros.com/a?data
 ||cert.tryggehandel.net/ping
@@ -2273,7 +2278,6 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 ||letv.com/cloud_pl/
 ||letv.com/env/
 ||levelaccess.net/analytics/
-||lf3-data.volccdn.com/obj/data-static/log-sdk/collect/$domain=kimi.ai
 ||lhinsights.com/collect?
 ||libs.platform.californiatimes.com/meteringjs/
 ||licdn.com/*.gif?rnd=
@@ -2439,6 +2443,7 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 ||nfcube.com/assets/img/pixel.gif
 ||ngpvan.com/v1/Track/
 ||nice264.com/data?$third-party
+||niceincontact.com/logger-public
 ||nile.works/api/save-perf?
 ||nile.works/TargetingWebAPP/
 ||nosto.com/analytics/
@@ -2595,6 +2600,7 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 ||qq.com/heatmap/
 ||qq.com/ping.js?
 ||qq.com/stats?
+||qscripts.s3.amazonaws.com/pscript.js
 ||quadpay.com/analytics/
 ||qualified.com/packs/js/analytics-
 ||qualifioapp.com/egw/events
@@ -2880,6 +2886,7 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 ||trustpilot.com/stats/
 ||trygravity.ai/ack?
 ||turnto.com/event
+||tvid.in/api/track
 ||tvpage.com/tvpa.min.js
 ||tvpage.com^*/__tvpa.gif?
 ||twitter.com/jot.html
@@ -2895,7 +2902,7 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 ||umami.*/script.js|$script
 ||unibet.de/stan/campaign.do?*&affiliateId=$subdocument,third-party
 ||unifyintent.com/analytics/
-||unpkg.com/web-vitals?
+||unpkg.com/web-vitals
 ||upsell-app.logbase.io/metrics
 ||uptime.com/static/rum/$third-party
 ||upvert.io/api/v3/pixel/
@@ -3665,6 +3672,7 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 .file-downloads.outbound-links.js
 .gatracking.js
 .gif?Log=
+.gif?puid=
 .hash.outbound-links.js
 .jp/pv?
 .jp/static/js/track.js
@@ -4835,7 +4843,7 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 /hgct?hc=&hb=*&vjs=
 /hints.netflame.cc/*
 /histats.js
-/hit-counter.
+/hit-counter.$domain=~hit-counter.info
 /Hit.ashx?
 /hit.asp?
 /Hit.aspx?
@@ -4943,7 +4951,6 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 /InsightTrk/tracker.do?
 /insitemetrics/uRMJ/ujutilv2sll.js
 /instantpage.js
-/instart.js
 /intake/v2/rum.js
 /interaction/beacon
 /intercept/intercept.js
@@ -5663,6 +5670,7 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 /referrer_invisible.js
 /referrer_tracking.js
 /reftracker.js
+/relevanceapi/visitorinfo
 /renderTimingPixel.
 /replay?ddsource=
 /report_ga_events/*
@@ -5749,6 +5757,7 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 /screencount?vcid=
 /scribd_events?
 /script.outbound-links.js
+/script.outbound-links.pageview-props.js
 /script.outbound-links.pageview-props.revenue.js
 /script.tagged-events.js
 /script/pixel.js
@@ -6072,7 +6081,6 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 /tc_analytics.min.js
 /tccl.min.js
 /tck/gif/*
-/teal-comscore-
 /teal-gcianalytics-
 /TeaLeaf.js
 /tealeaf.min.js
@@ -6175,6 +6183,7 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 /track_pixel?
 /track_proxy?
 /track_stat?
+/track_ua.gif?
 /track_video.php?id=
 /track_visit.js
 /track_visit?
@@ -6205,7 +6214,6 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 /tracking/airdog
 /tracking/common.html
 /tracking/cookies?
-/tracking/digitaldata.js
 /tracking/events/*
 /tracking/events?
 /tracking/freewheel/*
@@ -6227,7 +6235,6 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 /tracking?referrer
 /Tracking?t=
 /tracking?vs=
-/tracking_id_
 /tracking_pixel
 /tracking_unitary/*
 /trackingApi?type=
@@ -6236,8 +6243,6 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 /trackingCode.js
 /trackingcookies.
 /trackingDTM.js
-/trackingEventsBlocks/*
-/trackingFooter.js
 /trackingGA.js
 /TrackingHandler.js
 /trackingheader.js
@@ -6550,7 +6555,6 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 /wtrack?event=
 /wup?cid=
 /wwwcount.cgi?
-/wxhawkeye.js
 /wysistat.js
 /x.gif?
 /x0k461/e6c1b/xc9
@@ -6608,6 +6612,7 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 ://data.*/v1/interact?
 ://data.*=L2cvY29sbGVjd
 ://datacollector.*/event
+://dd.*/tags.js
 ://dwh-prod.*/de.npg/
 ://elqtrk.
 ://fallback.*/collector
@@ -7659,6 +7664,7 @@ $third-party,xmlhttprequest,domain=mega4upload.net
 ||machineseeker.com/data/ofni/
 ||macys.com/sitemonetization/v1/sponsored-products/
 ||mail.aol.com/d/gemini_api/?adCount=
+||mail.aol.com/f/gam/
 ||majorgeeks.com/images/mg/ads/
 ||mallorca.com/user/data/advertisements/
 ||manga1001.top/gdh/dd.js
@@ -8026,7 +8032,7 @@ $third-party,xmlhttprequest,domain=mega4upload.net
 ||raw.githubusercontent.com/easylist/easylist/master/docs/2x2.png$third-party
 testpages.eyeo.com*js/test-script-regex
 testpages.eyeo.com*js/test-script.js
-$csp=script-src 'self' 'unsafe-inline' 'unsafe-eval' https://static.filecrypt.to/js/prototype.js https://static.filecrypt.to/js/container.js https://static.filecrypt.to/js/container_utils.js https://static.filecrypt.to/js/scriptaculous/ https://static.filecrypt.to/js/container/ https://*.cutcaptcha.net https://challenges.cloudflare.com http://127.0.0.1:9666 http://cnl.filecrypt.cc:9666; connect-src 'self' https://*.cutcaptcha.net; worker-src 'self' blob:,domain=filecrypt.cc|filecrypt.co|filecrypt.to,~third-party
+$csp=script-src 'unsafe-inline' 'unsafe-eval' https://static.filecrypt.to/js/prototype.js https://static.filecrypt.to/js/container.js https://static.filecrypt.to/js/container_utils.js https://static.filecrypt.to/js/scriptaculous/ https://static.filecrypt.to/js/container/ https://*.cutcaptcha.net https://challenges.cloudflare.com http://127.0.0.1:9666 http://cnl.filecrypt.cc:9666 https://filecrypt.cc/cdn-cgi/ https://filecrypt.co/cdn-cgi/ https://filecrypt.to/cdn-cgi/ https://filecrypt.cc/this-is-not-tracking.php https://filecrypt.co/this-is-not-tracking.php https://filecrypt.to/this-is-not-tracking.php; connect-src 'self' https://*.cutcaptcha.net; worker-src 'self' blob:,domain=filecrypt.cc|filecrypt.co|filecrypt.to
 $popup,third-party,domain=1337x.buzz|adblockeronstape.me|adblockeronstreamtape.me|adblockeronstrtape.xyz|adblockplustape.com|adblockplustape.xyz|adblockstreamtape.art|adblockstreamtape.fr|adblockstreamtape.site|adblocktape.online|adblocktape.store|adblocktape.wiki|advertisertape.com|animeworld.biz|antiadtape.com|atrocidades18.net|cloudemb.com|cloudvideo.tv|d000d.com|databasegdriveplayer.xyz|datanodes.to|dembed1.com|diampokusy.com|dirproxy.info|dood.la|dood.li|dood.pm|dood.re|dood.sh|dood.so|dood.to|dood.watch|dood.wf|dood.ws|dood.yt|doods.pro|dooood.com|ds2play.com|embedsito.com|fembed-hd.com|file-upload.com|filemoon.sx|geoip.redirect-ads.com|gettapeads.com|gogoanime.lol|gogoanime.nl|haes.tech|hubfiles.ws|hydrax.xyz|katfile.com|kissanime.lol|livetv498.me|loader.to|luluvdo.com|mega4upload.net|mixdroop.co|mixdrop.ag|mixdrop.bz|mixdrop.click|mixdrop.club|mixdrop.nu|mixdrop.ps|mixdrop.si|mixdrop.sx|mixdrop.to|mixdrp.co|mixdrp.to|noblocktape.com|okru.link|oneproxy.org|piracyproxy.biz|piraproxy.info|pixroute.com|playtube.ws|sbfast.com|sbplay2.xyz|sbthe.com|scloud.online|shavetape.cash|slmaxed.com|ssbstream.net|stapadblockuser.info|stapadblockuser.xyz|stape.fun|stape.me|stapewithadblock.beauty|stapewithadblock.monster|stapewithadblock.xyz|strcloud.in|streamadblocker.cc|streamadblocker.com|streamadblocker.store|streamadblocker.xyz|streamlare.com|streamnoads.com|streamta.pe|streamtape.cc|streamtape.com|streamtape.to|streamtape.xyz|streamtapeadblock.art|streamtapeadblockuser.art|streamtapeadblockuser.homes|streamtapeadblockuser.monster|streamtapeadblockuser.xyz|strtape.cloud|strtapeadblocker.xyz|strtapewithadblock.art|strtapewithadblock.xyz|strtpe.link|supervideo.tv|suzihaza.com|tapeadsenjoyer.com|tapeadvertisement.com|tapeantiads.com|tapeblocker.com|tapelovesads.org|tapenoads.com|tapepops.com|tapewithadblock.com|tapewithadblock.org|theproxy.ws|trafficdepot.xyz|tubeload.co|un-block-voe.net|uproxy.co|upstream.to|upvid.biz|userload.co|vanfem.com|vgfplay.com|vidcloud9.com|vidlox.me|viewsb.com|vivo.sx|voe-unblock.com|voe-unblock.net|voe.sx|voeunblock1.com|voeunblock2.com|voiranime.com|watchsb.com|wiztube.xyz|wootly.ch|y2mate.is|ytmp3.sh
 /&*^$popup,domain=piracyproxy.app|piraproxy.info|unblocked.club|unblockedstreaming.net
 /?ref=$popup,domain=hltv.org
@@ -8059,7 +8065,7 @@ $popup,domain=07c225f3.online|content-loader.com|css-load.com|html-load.cc|html-
 |about:$popup,domain=22pixx.xyz|adblockstrtape.link|bitporno.com|clipconverter.cc|dailyuploads.net|dood.la|dood.so|dood.to|dood.video|dood.watch|dood.ws|doodcdn.com|flashx.net|gospeljingle.com|hqq.tv|imagetwist.com|mixdrop.bz|mixdrop.sx|mp4upload.com|nextgencloudtools.com|playtube.ws|popads.net|powvideo.net|powvldeo.cc|putlocker.style|run-syndicate.com|soap2day.tf|strcloud.link|streamani.net|streamtape.cc|streamtape.com|streamtape.site|strtape.cloud|strtape.tech|strtapeadblock.club|strtapeadblock.me|strtpe.link|supervideo.cc|tapecontent.net|turboimagehost.com|upstream.to|uptostream.com|uptostream.eu|uptostream.fr|uptostream.link|userload.co|vev.red|vevo.io|vidcloud.co|vidoza.net|voe.sx|vortez.net|vshare.eu|watchserieshd.tv
 -120-600.
 -120_600_
--120x600-
+-120x600-$image,subdocument
 -120x600.
 -120x600_
 -160-600.
@@ -8387,6 +8393,7 @@ _800x80_
 ||adguardcheckout.com/-/logs/
 ||adguardcheckout.com/-/metrics/
 ||admin.microsoft.com/api/instrument/logclient
+||adobe.com/gtg/
 ||adobe.io/system/log
 ||adobe.io/web/v1/metrics
 ||advancedmp3players.co.uk/themes/basic/js/analytics.js
@@ -8398,6 +8405,7 @@ _800x80_
 ||aerlingus.com/ahktqsewxjhguuxe.js
 ||agbi.com/kqmp6?
 ||agoda.net/v2/track
+||ai-watch.live/__l5e/trackevents
 ||aim.cloudflare.com/__log
 ||airgreenland.com/tracking/
 ||airtable.com/internal/
@@ -8485,6 +8493,7 @@ _800x80_
 ||assets.engoo-static.com/tracking.js
 ||assets.prod.abebookscdn.com/cdn/com/scripts/abepixel-$domain=abebooks.com
 ||assets.s-bol.com/AppMeasurement-
+||astrologyanswers.com/gtmmetrics/
 ||astroved.com/avdatavault/
 ||att.com/scripts/adobe/prod/marketing.min.js
 ||audacy.com/data-events/
@@ -8548,6 +8557,7 @@ _800x80_
 ||bostonscally.com/api/collect
 ||box.com/data/ptm.gif/
 ||box.com/index.php?rm=box_gen204_batch_record
+||box.com/securemetric/
 ||brightside.me/metric-collector
 ||browse-privately.net/event/
 ||browsealoud.com/plus/scripts/$script
@@ -8565,8 +8575,10 @@ _800x80_
 ||campsaver.com/nelmio-js-logger/
 ||cams.aebn.com/api/metrics
 ||camxpress.com/api/metrics
+||canadiantire.ca/metrix/
 ||canstockphoto.com/server.php?rqst=track
 ||canva.com/_ajax/ae/createBatch
+||canva.com/gtg/
 ||capitalone.com/collector/
 ||cargurus.com/cars/cganalyticspageview.action
 ||cargurus.com/tr/
@@ -8616,6 +8628,7 @@ _800x80_
 ||client-errors.rebble.io/log-client-error
 ||cloudconvert.com/build/assets/plausible-CoqwX5KR.js
 ||cloudflare.com/_cf/analytics.js
+||cloudflare.com/go9u/
 ||cloudfront.net/tracker-latest.min.js
 ||cloudfront.net/vis_opt.js
 ||cloudfront.net/vis_opt_no_jquery.js
@@ -8658,7 +8671,9 @@ _800x80_
 ||creator-spring.com/ngjj/
 ||crunchyroll.com/tracker?
 ||cultofmac.com/djrxqhzkbsgf.js
+||cursor.com/an/5NFOPZQoiC99Q/
 ||cursor.com/analytics/
+||cursor.com/metrics/
 ||cvs.com/tnadstlinj.js
 ||cxgpt1.goindigo.in/forward/v2/track
 ||cybernews.com/clientfpid/
@@ -8683,6 +8698,7 @@ _800x80_
 ||deezer.com/ajax/gw-light.php?method=triton.pixelTracking&
 ||deliveroo.com^*/events
 ||deliveryrank.com/drapp070eb2deb1932e2101e6.js
+||delt.io/a/nalytic/s.js
 ||delta.com/datacollect
 ||deno.com/i/
 ||deovr.com/api_logs/
@@ -8789,6 +8805,7 @@ _800x80_
 ||farfetch.net/v1/marketing/trackings
 ||faro-collector-*.grafana-ops.net^
 ||faro-collector-prod-*.grafana.net^
+||faro.mgmt.hancom.io/collect
 ||fastly.com/metrics/gtm/
 ||fastmail.com/api/event/
 ||fc2.com/counter_img.php?
@@ -8853,6 +8870,7 @@ _800x80_
 ||gettapeads.com/stat/
 ||gettyimages.*/pulse$ping
 ||gg.asuracomic.net/api/views/collect
+||gg.deals/scripts/track-gtm.js
 ||ghacks.net/statics/px.gif
 ||gianteagle.com/webevents/
 ||giftornado.com/counter.php
@@ -8872,6 +8890,7 @@ _800x80_
 ||gofundme.com/track
 ||gog-statics.com/js/frontpagelogintracking-$script,domain=gog.com
 ||gog-statics.com/js/loginTracking-$script,domain=gog.com
+||gogoanime.is/anclytic-ajax
 ||goodcar.com/js/parts/fp.js
 ||goodfon.com/stat/
 ||goodreads.com/logging
@@ -8888,6 +8907,7 @@ _800x80_
 ||gpsvisualizer.com/ip2country.js
 ||gpupartner.com/57df8107ae016629/script.js
 ||grabify.link/api/js
+||greynoise.io/nvhc9u4gxsagNjY3ZGQ0MGViYjgwOTVlODlmMjc1NjM5/
 ||grok.com/_data/v1/a/
 ||grok.com/_data/v1/events
 ||grok.com/_data/v1/experiment/exposure
@@ -8900,6 +8920,7 @@ _800x80_
 ||groupondata.com/tracky
 ||gsght.com/twizards.js
 ||gso.amocrm.com/humans/
+||gumgum.com/wvxwa3jtwetcNjllZWU1MzIzMTMzOTYwMDVmM2ExMDFi/
 ||gumtree.com.au/tracking/
 ||hacksplaining.com/track
 ||hankookilbo.com/service/kt/trk.js$script,domain=koreatimes.co.kr
@@ -8965,6 +8986,7 @@ _800x80_
 ||infinityscans.net/api/collect
 ||info.com/pingback
 ||info.girlswhoinvest.org^*/acton/bn/tracker/
+||infobae.com/metrics/
 ||infoq.com/metrics/
 ||informer.com/ajax/article_log.php
 ||inq.com/tagserver/logging/logline
@@ -9044,6 +9066,8 @@ _800x80_
 ||letsdoeit.com/tracking/
 ||lexology.com/pd.js
 ||lftce.clearstem.com/load
+||lg.com/m5vgrhz/
+||lg.com/t54xgrj/
 ||lgforbes.akamaized.net/rtblog.php?
 ||libhunt.com/api/ahoy/event
 ||lightstep.medium.systems^*/reports
@@ -9081,6 +9105,7 @@ _800x80_
 ||macys.com/tag_path/
 ||mail.proton.me/api/data/v1/stats
 ||mail.yahoo.com/f/track/
+||mailchimp.com/metrics/
 ||mangadex.org/api/event
 ||mangadex.org/p.js
 ||mangakoma.net/ajax/manga/view
@@ -9209,6 +9234,7 @@ _800x80_
 ||onboarding-ui.frontiersin.org/api/onboarding-ui/v1/session/logged
 ||ondigitalocean.app/tracker.js
 ||oneroof.co.nz/*/record-log/
+||onesignal.com/f7by/
 ||online-umwandeln.de/analytics.js
 ||online.marketing/a.js
 ||ontraport.com/opt_assets/static/js/logging.js
@@ -9264,6 +9290,7 @@ _800x80_
 ||playvideohd.com/cdn-cgi/trace
 ||plushd.bio/cdn-cgi/trace
 ||poki.com/observer/
+||poki.com/rmt/
 ||politico.com/resource/assets/js.min/video-tracking.
 ||poptropica.com/brain/track.php?
 ||porn-plus.com/js/feeder.min.js
@@ -9293,6 +9320,7 @@ _800x80_
 ||publicwww.com/mtm/mtm.js
 ||pulpulyy.club/cdn-cgi/trace
 ||pureinfotech.com/media/api/send
+||purevpn.com/nm7sjdp/
 ||pushsquare.com/blank.gif
 ||qub.ca/api/log
 ||qub.ca/collector-service/event
@@ -9354,6 +9382,7 @@ _800x80_
 ||rumble.com/l/
 ||run.app/events$domain=imgur.com|worldstar.com|worldstarhiphop.com
 ||s-cdn.anthropic.com/s.js
+||s.dreamhost.com/67ead4DfmU/
 ||s.joinhoney.com/evs
 ||s.pdfroom.com/api/event
 ||s.smallpdf.com/static/track-js-
@@ -9440,6 +9469,7 @@ _800x80_
 ||spanishdict.com/page-view-metadata
 ||speed.cloudflare.com/__log
 ||spin.bergfreunde.*/wt?$image
+||sportchek.ca/metrix/
 ||sportsmansguide.com/scripts/vendor/at_
 ||spotifycdn.com/cdn/js/retargeting-pixels.
 ||squarespace.com/api/1/performance/
@@ -9516,6 +9546,7 @@ _800x80_
 ||support.github.com/session/event
 ||support.github.com/session/user
 ||support.google.com/apis/logjourney
+||support.roku.com/api/1.0/uma
 ||svcs.ebay.com/ufeservice/v1/metrics
 ||swarm.video/stats/
 ||swissquote.com/SQB.Microsoft.Tracking/TrackPage.aspx?
@@ -9523,6 +9554,7 @@ _800x80_
 ||t.lataco.com/collect
 ||t3.chat/api/event
 ||t3.chat/js/xt/script.js
+||taboola.com/gtm/
 ||tahoe.com/imp
 ||tailscale.com/api/rudderstack-proxy/
 ||taiwanplus.com/api/video/startVideo
@@ -9565,6 +9597,7 @@ _800x80_
 ||thetimes.co.uk/track?
 ||thetruth.com/pd.js
 ||thetruthaboutcars.com/api/slots
+||theverge.com/metrics/
 ||theverge.com/SendEventData
 ||thewindowsclub.com/wp-content/themes/genesis/lib/js/skip-links.min.js
 ||think.ing.com/ajax/ajax_cookie_consent$~third-party,xmlhttprequest
@@ -9614,6 +9647,7 @@ _800x80_
 ||trustradius.com/api/v2/collectMetrics
 ||truthsocial.com/instance/innovid.js
 ||try.elevenlabs.io/pr/js
+||tsdrs.schwab.com/risk-collect/device/events
 ||tsmate.com/api/metrics
 ||tubepornstars.com/js/analytics
 ||tubi.io/datascience/logging?
@@ -9648,6 +9682,7 @@ _800x80_
 ||ulogin.ru/stats.html
 ||ultimate-guitar.com/components/ab/event?
 ||ultimedia.com/deliver/statistiques/
+||unami.delt.io/script.js
 ||uncensored.ai/*/trackevents
 ||unity3d.com/v1/events
 ||unleash.zenchef.com/api/frontend/client/metrics
@@ -9711,6 +9746,7 @@ _800x80_
 ||wealthfront.com/event
 ||wealthfront.com/track_next?p=
 ||wealthfront.com/userevents/
+||weare.kueez.com/nvhc9u4gxsagNjgyMmY4ZDU0ODljNDJhNTU3MmVkN2Q1/
 ||web.snapchat.com/web-analytics-v2/web/events
 ||web.whatsapp.com/wam
 ||webbff.eu.4game.com/api/exporter/events
@@ -9748,6 +9784,7 @@ _800x80_
 ||www.bing.com/th?pid=$domain=copilot.com
 ||www.ebay.*/gh/dfpsvc?
 ||www.eventim.*/orchestra/
+||www.hilton.com/gtag
 ||www.vivastreet.*/cfgtg/
 ||x.com/1.1/attribution
 ||x.com/1.1/graphql/app_context.json
@@ -9764,6 +9801,7 @@ _800x80_
 ||x.com^*/log.json
 ||xero.com/api/events/
 ||xfinity.com/event/
+||xfinity.com/metricsaw/
 ||xhamster.com/api/$ping
 ||xhamster.com/api/v1/player/metrics
 ||xhamsterlive.com/pixel/
@@ -9792,6 +9830,7 @@ _800x80_
 ||yelp.com/ad_acknowledgment
 ||yelp.com/ad_syndication_user_tracking
 ||yelp.com/spice?
+||yimg.com/*/ymanalytics-core.js
 ||yimg.com/aaq/vzm/cs_*.js
 ||yimg.com/aaq/wf/wf-darla-
 ||yimg.com/rx/ev/lib/comscore-
@@ -9865,24 +9904,25 @@ _800x80_
 /api/v1/activity|$~third-party,xmlhttprequest
 /api/v2/jsonlogger
 ||naiadsystems.com/api/v1/xment/
-||astrologyanswers.com/gtmmetrics/
 ||citi.com^*/fp.js
 ||citibank.com.ph/JSO/js/fp.js
 ||citibank.com.ph/tmx/js/
 ||citibank.com.sg/jso/js/fp.js
 ||citibank.com.sg/tmx/
-||delt.io/a/nalytic/s.js
 ||ebay.com/nkfytkqtoxtljvzbxhr.js$script,domain=ebay.com
 ||ebaystatic.com/rs/v/10341xh50yz21mhhydueu4m5wad.js
 ||ebaystatic.com/rs/v/dxtuvtkk2q3hpkc1xveeo13iaek.js
 ||ebaystatic.com/rs/v/klminxoj1uyzvo0p0qu4nhpg0qo.js
 ||ebaystatic.com/rs/v/s0hteylevy4bpkd12dvkd4yi5ms.js
 ||kaspersky.com/assets/logSender.
+||lowes.com/k7x2m9/
 ||mfasa.chase.com/auth/js/jpmc_bb_check.js
 ||perplexity.ai/unifyintent.js
+||secure.valnetinc.com/discover
+||squarespace.com/metrics/
 ||src.ebay-us.com/*=usllpic$script,domain=ebay.com
-||unami.delt.io/script.js
-||yimg.com/*/ymanalytics-core.js
+||ss.partner.life360.com/bwcrqwpxgng.js
+||techbarrista.com/api/event
 ||bankofamerica.com/cookie-id.js
 ||halifax-online.co.uk/scripts/16c9d93d/
 ://a02342.
