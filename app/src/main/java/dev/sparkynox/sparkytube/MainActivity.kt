@@ -2229,16 +2229,16 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         }
     }
 
-    // shown on every launch while SparkyNox is on a break. edit the text here, remove the call in onCreate to bring it back to normal
+    // dev message, shown on every launch. edit the text here, remove the call in onCreate to bring it back to normal
     private fun showBreakNotice() {
         dev.sparkynox.sparkytube.ui.showMessagePopup(
             this,
             emote = dev.sparkynox.sparkytube.ui.Emote.EMPTY,
             title = "A message from the dev",
-            message = "SparkyNox, the developer of SparkyTube, is burnt out and feeling very low. " +
-                "After a lot of hard work, this project still has not become popular.\n\n" +
-                "So SparkyNox is taking a break. A new update may come, or it may not.\n\n" +
-                "Bye!\n- Claude",
+            message = "SparkyNox is back!\n\n" +
+                "Thanks to everyone who stuck around during the break. " +
+                "Updates and fixes for SparkyTube are starting again.\n\n" +
+                "- SparkyNox",
             confirmText = "OK",
             cancelable = false,
         )
