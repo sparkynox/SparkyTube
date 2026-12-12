@@ -23,7 +23,8 @@ object ShortsResolver {
     /** Blocking, call from a background thread. Null = LazyLuno had nothing playable, see LazyLunoResolver.lastErrorMessage. */
     fun resolve(ctx: Context, videoId: String): Clip? {
         cached(videoId)?.let { return it }
-        val r = LazyLunoResolver.resolve(ctx, videoId, "ANDROID_APP") ?: LazyLunoResolver.resolve(ctx, videoId, "")
+        val r = LazyLunoResolver.race(ctx, videoId, listOf("ANDROID_APP", "ANDROID_VR", "VISIONOS")) ?: LazyLunoResolver.resolve(ctx, videoId, "")
+            ?: LazyLunoResolver.race(ctx, videoId, listOf("TVHTML5_SIMPLY", "MWEB", "WEB_CREATOR", "IOS"))
         if (r == null) {
             LogRecorder.w("Shorts", "LazyLuno had nothing for $videoId: ${LazyLunoResolver.lastErrorMessage}")
             return null
