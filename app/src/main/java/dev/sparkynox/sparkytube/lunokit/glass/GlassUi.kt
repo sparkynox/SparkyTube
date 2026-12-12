@@ -72,9 +72,10 @@ fun GlassWindowBlur(radiusDp: Int = 32) {
 /** ModalBottomSheet that turns into frosted glass when Luno Glass is on. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LunoSheet(onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun LunoSheet(onDismissRequest: () -> Unit, skipPartial: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = skipPartial),
         containerColor = glassColor(MaterialTheme.colorScheme.surfaceContainerLow, 0.62f),
         scrimColor = if (LunoGlass.active) Color.Black.copy(alpha = 0.16f) else BottomSheetDefaults.ScrimColor,
     ) {
