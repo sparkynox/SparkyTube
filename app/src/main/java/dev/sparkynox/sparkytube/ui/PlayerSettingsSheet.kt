@@ -44,9 +44,10 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import dev.sparkynox.sparkytube.R
 import dev.sparkynox.sparkytube.sleep.SleepTimer
+import dev.sparkynox.sparkytube.captions.Captions
 import dev.sparkynox.sparkytube.lunokit.ambient.AmbientPrefs
 
-private enum class Page { ROOT, QUALITY, SPEED, MORE, AMBIENT }
+private enum class Page { ROOT, QUALITY, SPEED, MORE, AMBIENT, CAPTIONS }
 
 /**
  * The player's own settings menu, opened from the gear on the player (like YouTube's).
@@ -77,7 +78,7 @@ fun PlayerSettingsSheet(h: PlayerControlsHost, onDismiss: () -> Unit, onSleep: (
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
                         }
                         Text(
-                            when (p) { Page.QUALITY -> "Quality"; Page.SPEED -> "Playback speed"; Page.AMBIENT -> "Ambient mode"; else -> "More" },
+                            when (p) { Page.QUALITY -> "Quality"; Page.SPEED -> "Playback speed"; Page.AMBIENT -> "Ambient mode"; Page.CAPTIONS -> "Subtitles / CC"; else -> "More" },
                             style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -86,6 +87,12 @@ fun PlayerSettingsSheet(h: PlayerControlsHost, onDismiss: () -> Unit, onSleep: (
                     Page.ROOT -> {
                         Row0(R.drawable.ic_quality, onIcon, "Quality", quality, chevron = true) { page = Page.QUALITY }
                         Row0(R.drawable.ic_play, onIcon, "Playback speed", fmtSpeed(speed), chevron = true) { page = Page.SPEED }
+                        Row0(
+                            android.R.drawable.ic_menu_info_details, onIcon, "Subtitles / CC",
+                            if (Captions.selected >= 0) Captions.tracks.getOrNull(Captions.selected)?.label ?: "On"
+                            else if (Captions.loading) "Loading" else if (Captions.tracks.isEmpty()) "None" else "Off",
+                            chevron = true,
+                        ) { page = Page.CAPTIONS }
                         if (h.audioTracks() > 1) Row0(R.drawable.ic_audio_track, onIcon, "Audio track", null, chevron = true) { onDismiss(); h.onAudio() }
                         SettingRow(
                             icon = { Icon(Icons.Filled.Refresh, null, tint = onIcon) }, label = "Loop video",
@@ -125,6 +132,18 @@ fun PlayerSettingsSheet(h: PlayerControlsHost, onDismiss: () -> Unit, onSleep: (
                     }
                     Page.SPEED -> h.speeds.forEach { s ->
                         ChoiceRow(fmtSpeed(s), s == speed) { speed = s; h.setSpeed(s); onDismiss() }
+                    }
+                    Page.CAPTIONS -> {
+                        if (Captions.tracks.isEmpty()) Text(
+                            if (Captions.loading) "Looking for captions..." else "This video has no captions.",
+                            Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ) else {
+                            ChoiceRow("Off", Captions.selected < 0) { Captions.select(-1); onDismiss() }
+                            Captions.tracks.forEachIndexed { i, t ->
+                                ChoiceRow(t.label, Captions.selected == i) { Captions.select(i); onDismiss() }
+                            }
+                        }
                     }
                     Page.AMBIENT -> {
                         AmbientSlider("Strength", AmbientPrefs.strength, 0..100, "%") { AmbientPrefs.changeStrength(it) }

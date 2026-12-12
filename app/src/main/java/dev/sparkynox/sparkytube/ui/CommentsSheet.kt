@@ -58,6 +58,33 @@ class CommentsState(
     var sorts by mutableStateOf<List<CommentSort>>(emptyList()); private set
     var activeSort by mutableStateOf(0); private set
     var disabled by mutableStateOf(false); private set
+    var createParams: String? = null; private set
+
+    // likes done in this session, comment id -> liked
+    val liked = mutableStateMapOf<String, Boolean>()
+
+    fun like(c: Comment, onResult: (String) -> Unit) {
+        val act = c.likeAction
+        if (!dev.sparkynox.sparkytube.auth.Session.loggedIn) { onResult("Sign in to like comments"); return }
+        if (act == null) { onResult("Can't like this comment"); return }
+        if (liked[c.id] == true) return
+        liked[c.id] = true
+        scope.launch {
+            if (!CommentsApi.like(act)) { liked.remove(c.id); onResult("Like failed") }
+        }
+    }
+
+    fun post(text: String, reply: Comment?, onResult: (String) -> Unit) {
+        if (!dev.sparkynox.sparkytube.auth.Session.loggedIn) { onResult("Sign in to comment"); return }
+        val params = if (reply != null) reply.replyParams else createParams
+        if (params == null) { onResult(if (reply != null) "Can't reply to this comment" else "Comments are not available here"); return }
+        scope.launch {
+            if (CommentsApi.create(params, text, reply != null)) {
+                onResult(if (reply != null) "Reply posted" else "Comment posted")
+                if (reply == null) start()
+            } else onResult("Couldn't post, try again")
+        }
+    }
 
     // replies per comment id
     val replies = mutableStateMapOf<String, List<Comment>>()
@@ -120,6 +147,7 @@ class CommentsState(
         comments.addAll(page.comments.filter { it.id !in seen })
         next = page.next
         if (page.total != null) total = page.total
+        if (page.createParams != null) createParams = page.createParams
         if (page.sorts.isNotEmpty()) {
             sorts = page.sorts
             val sel = page.sorts.indexOfFirst { it.selected }
@@ -168,7 +196,12 @@ fun CommentsSheet(videoId: String, knownToken: String?, onDismiss: () -> Unit) {
     }
     LaunchedEffect(nearEnd, state.comments.size) { if (nearEnd && state.comments.isNotEmpty()) state.loadMore() }
 
-    LunoSheet(onDismissRequest = onDismiss) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var composing by remember { mutableStateOf<Comment?>(null) }
+    var composingNew by remember { mutableStateOf(false) }
+    val toast = { m: String -> android.widget.Toast.makeText(ctx, m, android.widget.Toast.LENGTH_SHORT).show() }
+
+    LunoSheet(onDismissRequest = onDismiss, skipPartial = true) {
         Column(Modifier.fillMaxHeight(0.78f)) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
@@ -199,12 +232,13 @@ fun CommentsSheet(videoId: String, knownToken: String?, onDismiss: () -> Unit) {
                 state.comments.isEmpty() -> Message("No comments yet.")
                 else -> LazyColumn(
                     state = list,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     items(state.comments, key = { it.id }) { c ->
                         Column {
-                            CommentRow(c, 38)
+                            CommentRow(c, 38, state, toast) { composing = c }
                             if (c.repliesToken != null) {
                                 val open = state.replies.containsKey(c.id)
                                 val label = when {
@@ -222,7 +256,7 @@ fun CommentsSheet(videoId: String, knownToken: String?, onDismiss: () -> Unit) {
                                         Modifier.padding(start = 50.dp, top = 10.dp),
                                         verticalArrangement = Arrangement.spacedBy(12.dp),
                                     ) {
-                                        state.replies[c.id]?.forEach { r -> CommentRow(r, 28) }
+                                        state.replies[c.id]?.forEach { r -> CommentRow(r, 28, state, toast) { composing = r } }
                                         if (state.hasMoreReplies(c)) Text(
                                             "More replies",
                                             Modifier.clickable { state.moreReplies(c) },
@@ -238,7 +272,33 @@ fun CommentsSheet(videoId: String, knownToken: String?, onDismiss: () -> Unit) {
                     }
                 }
             }
+            if (!state.loading && !state.disabled) TextButton(
+                onClick = { composing = null; composingNew = true },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            ) { Text("Add a comment...", Modifier.fillMaxWidth()) }
         }
+    }
+
+    if (composingNew || composing != null) {
+        var text by remember { mutableStateOf("") }
+        val target = composing
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { composing = null; composingNew = false },
+            title = { Text(if (target != null) "Reply to ${target.author}" else "Add a comment") },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = text, onValueChange = { text = it }, modifier = Modifier.fillMaxWidth(), minLines = 3,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val t = text.trim()
+                    if (t.isNotEmpty()) state.post(t, target, toast)
+                    composing = null; composingNew = false
+                }) { Text("Post") }
+            },
+            dismissButton = { TextButton(onClick = { composing = null; composingNew = false }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -250,7 +310,10 @@ private fun Message(text: String) {
 }
 
 @Composable
-private fun CommentRow(c: Comment, avatarDp: Int) {
+private fun CommentRow(c: Comment, avatarDp: Int, state: CommentsState, toast: (String) -> Unit, onReply: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    val liked = state.liked[c.id] == true
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Avatar(c.avatar, c.author.removePrefix("@").ifBlank { "?" }, avatarDp)
         Column(Modifier.weight(1f)) {
@@ -271,15 +334,44 @@ private fun CommentRow(c: Comment, avatarDp: Int) {
                 )
             }
             Text(c.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 2.dp))
-            if (c.likes.isNotBlank()) Row(
+            Row(
                 Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Icon(
-                    painterResource(R.drawable.ic_thumb_up), null, Modifier.size(14.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                Row(
+                    Modifier.clickable { state.like(c, toast) },
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    val tint = if (liked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    Icon(painterResource(R.drawable.ic_thumb_up), null, Modifier.size(16.dp), tint = tint)
+                    val n = c.likes.trim()
+                    val shown = if (liked) (n.toIntOrNull()?.plus(1)?.toString() ?: n.ifBlank { "1" }) else n
+                    if (shown.isNotBlank()) Text(shown, style = MaterialTheme.typography.labelMedium, color = tint)
+                }
+                Text(
+                    "Reply", Modifier.clickable { onReply() },
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Text(c.likes, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Box {
+                    Text(
+                        "\u22EE", Modifier.clickable { menu = true }.padding(horizontal = 6.dp),
+                        style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        androidx.compose.material3.DropdownMenuItem(text = { Text("Copy text") }, onClick = {
+                            menu = false
+                            val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("comment", c.text))
+                            toast("Copied")
+                        })
+                        androidx.compose.material3.DropdownMenuItem(text = { Text("Share") }, onClick = {
+                            menu = false
+                            val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                                .putExtra(android.content.Intent.EXTRA_TEXT, "${c.author}: ${c.text}")
+                            ctx.startActivity(android.content.Intent.createChooser(send, null))
+                        })
+                    }
+                }
             }
         }
     }

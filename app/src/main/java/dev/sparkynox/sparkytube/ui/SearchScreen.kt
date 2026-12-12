@@ -89,6 +89,23 @@ fun SearchScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit, onClose: () 
         s.submit(q)
     }
 
+    // voice search through the phone's own speech recognizer
+    val voice = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { r ->
+        val said = r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (r.resultCode == android.app.Activity.RESULT_OK && !said.isNullOrBlank()) go(said)
+    }
+    fun listen() {
+        val i = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Search YouTube")
+        try { voice.launch(i) } catch (e: Exception) {
+            android.widget.Toast.makeText(ctx, "No voice recognizer on this phone", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             Row(Modifier.padding(start = 4.dp, end = 16.dp, top = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -104,6 +121,8 @@ fun SearchScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit, onClose: () 
                     trailingIcon = {
                         if (s.query.isNotEmpty()) IconButton(onClick = { s.clear(); requester.requestFocus() }) {
                             Icon(Icons.Filled.Clear, "Clear")
+                        } else IconButton(onClick = { listen() }) {
+                            Icon(androidx.compose.ui.res.painterResource(android.R.drawable.ic_btn_speak_now), "Voice search")
                         }
                     },
                     colors = TextFieldDefaults.colors(

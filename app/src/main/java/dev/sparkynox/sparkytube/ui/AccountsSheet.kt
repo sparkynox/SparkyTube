@@ -54,6 +54,8 @@ fun AccountsSheet(
 ) {
     var removing by remember { mutableStateOf<AccountStore.Account?>(null) }
     val accounts = AccountStore.accounts
+    var profileOf by remember { mutableStateOf<AccountStore.Account?>(null) }
+    profileOf?.let { ProfileSheet(it, onDismiss = onDismiss); return }
 
     LunoSheet(onDismissRequest = onDismiss) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
@@ -71,7 +73,8 @@ fun AccountsSheet(
                         Modifier
                             .fillMaxWidth()
                             .clickable {
-                                if (!active && AccountStore.switchTo(a.id)) {
+                                if (active) { profileOf = a; return@clickable }
+                                if (AccountStore.switchTo(a.id)) {
                                     nav.resetForAccountChange()
                                     home.onAccountChanged()
                                 }
