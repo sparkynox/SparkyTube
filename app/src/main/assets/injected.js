@@ -131,8 +131,14 @@
   // that manages to start playing (even briefly, before the skip button
   // appears) would audibly play until the next un-mute-undo tick. This
   // enforces muted=true unconditionally on every poll tick instead.
+  // age-restricted videos are played by youtube's own page (the app opens it with sparky_web=1),
+  // that one has to keep its sound and its own pause/play
+  function webSound() {
+    return window.location.search.indexOf('sparky_web=1') !== -1;
+  }
+
   function enforceAlwaysMuted(video) {
-    if (!video) return;
+    if (!video || webSound()) return;
     if (!video.muted) video.muted = true;
     if (video.volume !== 0) video.volume = 0;
   }
@@ -566,7 +572,7 @@
     // player sometimes resets muted=false internally when a new ad break
     // begins), which is the "ad plays and isn't muted" bug this closes.
     video.addEventListener('volumechange', function () {
-      if (!video.muted) video.muted = true;
+      if (!video.muted && !webSound()) video.muted = true;
     });
   }
 
@@ -662,10 +668,20 @@
     // the WebView's own video element IS the real, user-facing playback
     // there and must stay audible.
     if (isWatchPage()) {
-      enforceAlwaysMuted(video);
-      restoreVideoIfAdGone(video);
-      disableNativeAutoplay();
-      keepWebVideoPlaying(video);
+      if (!webSound()) {
+        enforceAlwaysMuted(video);
+        restoreVideoIfAdGone(video);
+        disableNativeAutoplay();
+        keepWebVideoPlaying(video);
+      }
+    } else if (window.location.pathname.indexOf('/shorts') !== 0) {
+      // feed / search / channel previews autoplay a muted clip, nobody asked for it (data + battery)
+      try {
+        document.querySelectorAll('video').forEach(function (v) {
+          if (!v.paused) v.pause();
+          v.muted = true;
+        });
+      } catch (e) { /* ignore */ }
     }
 
     if (window.SparkyBridge && video.src) {
