@@ -99,6 +99,7 @@ class SettingsComposeActivity : AppCompatActivity() {
     private var openKey by mutableStateOf<String?>(null)
     private var choiceFor by mutableStateOf<Item?>(null)
     private var cssOpen by mutableStateOf(false)
+    private var lockDialog by mutableStateOf<String?>(null)
 
     private val sections: List<Section> by lazy { buildSections() }
 
@@ -163,18 +164,14 @@ class SettingsComposeActivity : AppCompatActivity() {
                         "Shows like and dislike counts on the watch screen (video id is sent to returnyoutubedislikeapi.com)",
                         { p.isDislikeCountEnabled(this) }, { p.setDislikeCountEnabled(this, it) }),
             )),
-            Section("privacy", "Privacy", "shield", "App lock, panic mode", listOf(
-                toggle("applock", "App lock", "shield",
-                        "Asks for your phone's screen lock (PIN, pattern or fingerprint) when the app opens or comes back after 15 seconds",
-                        { dev.sparkynox.sparkytube.privacy.Privacy.lockEnabled(this) }, {
-                            dev.sparkynox.sparkytube.privacy.Privacy.setLockEnabled(this, it)
-                            if (it && !dev.sparkynox.sparkytube.privacy.Privacy.deviceHasLock(this)) {
-                                android.widget.Toast.makeText(this, "Set a screen lock in your phone settings first, otherwise there is nothing to ask for", android.widget.Toast.LENGTH_LONG).show()
-                            }
-                        }),
-                toggle("panic", "Panic mode", "zap",
-                        "Shake the phone 3 times: playback stops, recent searches are cleared, the app locks and closes",
-                        { dev.sparkynox.sparkytube.privacy.Privacy.panicEnabled(this) }, { dev.sparkynox.sparkytube.privacy.Privacy.setPanicEnabled(this, it) }),
+            Section("privacy", "Privacy", "shield", "App lock, panic lock", listOf(
+                link("applock", "App lock", "shield", {
+                    val pv = dev.sparkynox.sparkytube.privacy.Privacy
+                    if (pv.lockEnabled(this)) "On, ${pv.mode(this).name.lowercase()}" else "Lock the app with your own password, PIN or pattern"
+                }) { lockDialog = "lock" },
+                link("paniclock", "Panic lock", "zap", {
+                    if (dev.sparkynox.sparkytube.privacy.Privacy.panicSet(this)) "Set" else "A second code that wipes the app data when typed on the lock screen"
+                }) { lockDialog = "panic" },
             )),
             Section("youtube", "YouTube", "ext", "Related videos, PO token", listOf(
                 choice("potengine", "PO token engine", "zap",
@@ -373,6 +370,7 @@ class SettingsComposeActivity : AppCompatActivity() {
 
         choiceFor?.let { ChoiceDialog(it) }
         if (cssOpen) CssDialog()
+        lockDialog?.let { k -> dev.sparkynox.sparkytube.ui.LockSettingsDialog(panic = k == "panic", onDismiss = { lockDialog = null; tick++ }) }
     }
 
     @Composable
