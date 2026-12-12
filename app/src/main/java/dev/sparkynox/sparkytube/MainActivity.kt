@@ -868,6 +868,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         if (playerControlsAttached) return
         playerControlsAttached = true
         val speedLabelHolder = android.widget.TextView(this)
+        dev.sparkynox.sparkytube.captions.Captions.attach(binding.exoPlayerView) { mediaController }
         dev.sparkynox.sparkytube.ui.attachComposePlayerControls(
             binding.exoPlayerView,
             dev.sparkynox.sparkytube.ui.PlayerControlsHost(
@@ -2065,6 +2066,20 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         }
     }
 
+    private val unlockLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        dev.sparkynox.sparkytube.privacy.Privacy.onResult(r.resultCode == RESULT_OK)
+    }
+
+    // shake x3: stop everything, wipe recent searches, lock, close the app and take it out of recents
+    private fun panic() {
+        userInitiatedPause = true
+        runCatching { mediaController?.pause() }
+        runCatching { stopNativePlayback() }
+        runCatching { dev.sparkynox.sparkytube.search.NewPipeSearch.forgetAll(this) }
+        dev.sparkynox.sparkytube.privacy.Privacy.lockNow()
+        finishAndRemoveTask()
+    }
+
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* granting triggers the next play-state notification automatically */ }
 
@@ -2797,6 +2812,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
         controller.setMediaItem(itemBuilder.build())
         controllerVideoId = videoId
+        dev.sparkynox.sparkytube.captions.Captions.onVideo(videoId)
         lastGoodPos = startPositionMs
         lastGoodPosId = videoId
         prepareAtMs = android.os.SystemClock.elapsedRealtime()
@@ -3585,11 +3601,19 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     }
 
     // the video is in the bar's spot: hand it to the bar (same place, same size, bar already fully visible)
+    // order matters: the video is moved into the bar first, only then are the drag transforms cleared. Clearing them
+    // first made it jump back to full size for a frame before the bar took it over (the flicker)
     private fun completeMini() {
-        resetMiniTransforms()
+        val v = binding.exoPlayerView
+        val oldParent = v.parent as? View
         miniFromSwipe = true
         leaveWatch()
         miniFromSwipe = false
+        oldParent?.translationZ = 0f
+        v.translationX = 0f; v.translationY = 0f; v.scaleX = 1f; v.scaleY = 1f
+        miniGeo = null
+        miniProgress = 0f
+        minimizing = false
     }
 
     // let go too early: back to the watch page
@@ -4653,6 +4677,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     override fun onPause() {
         endHoldSpeed()
         super.onPause()
+        dev.sparkynox.sparkytube.privacy.Privacy.onPause()
         // YouTube rotates cookies, keep the saved copy of the active account fresh
         runCatching { dev.sparkynox.sparkytube.auth.AccountStore.syncActive() }
 
@@ -4688,6 +4713,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     override fun onStart() {
         super.onStart()
+        dev.sparkynox.sparkytube.privacy.Privacy.onStart(this) { unlockLauncher.launch(it) }
         netWasUp = networkUp()
         val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return
         val cb = object : android.net.ConnectivityManager.NetworkCallback() {
@@ -4704,6 +4730,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     }
 
     override fun onStop() {
+        dev.sparkynox.sparkytube.privacy.Privacy.onStop()
         liveNetCb?.let { try { getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(it) } catch (_: Exception) { } }
         liveNetCb = null
         super.onStop()
@@ -4713,6 +4740,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         dev.sparkynox.sparkytube.logs.CrashNotice.showIfAny(this)
         reopenForcedUpdate()
         super.onResume()
+        dev.sparkynox.sparkytube.privacy.Privacy.onResume(this) { runOnUiThread { panic() } }
         webView.onResume()
         webView.resumeTimers()
         dev.sparkynox.sparkytube.net.RemoteConfig.refreshIfStale(this)
