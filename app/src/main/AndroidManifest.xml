@@ -120,6 +120,13 @@
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout"
             android:theme="@style/Theme.SparkyTube.NoActionBar" />
 
+        <activity
+            android:name=".privacy.PhoenixActivity"
+            android:exported="false"
+            android:process=":phoenix"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
