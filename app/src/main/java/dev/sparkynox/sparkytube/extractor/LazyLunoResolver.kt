@@ -250,15 +250,47 @@ object LazyLunoResolver {
             resolve(ctx, videoId, LIVE_CLIENTS)?.let { return it }
             return resolve(ctx, videoId, "")
         }
-        val fast = resolve(ctx, videoId, "ANDROID_APP")
+        // the direct clients are asked at the same time, the first one with something playable wins
+        val fast = race(ctx, videoId, RACE_CLIENTS)
         if (fast != null) {
             PoTokenService.warm(ctx) // no wait, the token is for the upgrade of this or the next video
             val dataSaver = SettingsPrefs.isDataSaverEnabled(ctx)
             val best = fast.availableQualities.maxOfOrNull { it.resolutionValue } ?: 0
             return if (!dataSaver && best < MAX_WANTED && fastStreams.containsKey(videoId)) fast.copy(partial = true) else fast
         }
-        // ANDROID gave nothing, run the whole cascade
-        return resolve(ctx, videoId, "")?.also { if (it.isLive) markLive(videoId) }
+        // nobody had a stream: the whole cascade once, then the rescue clients (signed in + PO token, TV and web ones)
+        resolve(ctx, videoId, "")?.let { if (it.isLive) markLive(videoId); return it }
+        return race(ctx, videoId, RESCUE_CLIENTS) ?: rescueSignedIn(ctx, videoId)
+    }
+
+    private val RACE_CLIENTS = listOf("ANDROID_APP", "ANDROID_VR", "VISIONOS")
+    private val RESCUE_CLIENTS = listOf("TVHTML5_SIMPLY", "MWEB", "WEB_CREATOR", "IOS", "TVHTML5")
+    private val racePool = java.util.concurrent.Executors.newCachedThreadPool()
+
+    /** One thread per client, first usable answer wins (blocking, at most 12 s). The slower ones just finish unused. */
+    fun race(ctx: Context, videoId: String, clients: List<String>): StreamExtractor.ResolvedStream? {
+        val done = java.util.concurrent.LinkedBlockingQueue<StreamExtractor.ResolvedStream?>()
+        clients.forEach { c ->
+            racePool.execute { done.put(try { resolve(ctx, videoId, c) } catch (_: Throwable) { null }) }
+        }
+        val deadline = System.currentTimeMillis() + 12_000
+        var left = clients.size
+        while (left > 0) {
+            val left_ms = deadline - System.currentTimeMillis()
+            if (left_ms <= 0) break
+            val r = done.poll(left_ms, java.util.concurrent.TimeUnit.MILLISECONDS) ?: break
+            left--
+            if (r != null) return r
+        }
+        return null
+    }
+
+    // last try for a logged in user: the signed in clients with a fresh PO token, the same path age-restricted videos use
+    private fun rescueSignedIn(ctx: Context, videoId: String): StreamExtractor.ResolvedStream? {
+        val cookie = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com") }.getOrNull().orEmpty()
+        if (cookie.isEmpty()) return null
+        LogRecorder.i(TAG, "rescue: signed in clients with PO token for $videoId")
+        return resolve(ctx, videoId, "AGE")
     }
 
     private const val MAX_WANTED = 1080
