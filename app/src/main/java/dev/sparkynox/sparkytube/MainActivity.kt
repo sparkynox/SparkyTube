@@ -2066,18 +2066,11 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         }
     }
 
-    private val unlockLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        dev.sparkynox.sparkytube.privacy.Privacy.onResult(r.resultCode == RESULT_OK)
-    }
-
-    // shake x3: stop everything, wipe recent searches, lock, close the app and take it out of recents
-    private fun panic() {
+    // the panic wipe is about to start: sound off, nothing keeps running
+    fun stopForPanic() {
         userInitiatedPause = true
         runCatching { mediaController?.pause() }
         runCatching { stopNativePlayback() }
-        runCatching { dev.sparkynox.sparkytube.search.NewPipeSearch.forgetAll(this) }
-        dev.sparkynox.sparkytube.privacy.Privacy.lockNow()
-        finishAndRemoveTask()
     }
 
     private val notificationPermissionLauncher =
@@ -4677,7 +4670,6 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     override fun onPause() {
         endHoldSpeed()
         super.onPause()
-        dev.sparkynox.sparkytube.privacy.Privacy.onPause()
         // YouTube rotates cookies, keep the saved copy of the active account fresh
         runCatching { dev.sparkynox.sparkytube.auth.AccountStore.syncActive() }
 
@@ -4713,7 +4705,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     override fun onStart() {
         super.onStart()
-        dev.sparkynox.sparkytube.privacy.Privacy.onStart(this) { unlockLauncher.launch(it) }
+        dev.sparkynox.sparkytube.privacy.Privacy.onMainStart(this)
         netWasUp = networkUp()
         val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return
         val cb = object : android.net.ConnectivityManager.NetworkCallback() {
@@ -4730,7 +4722,6 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     }
 
     override fun onStop() {
-        dev.sparkynox.sparkytube.privacy.Privacy.onStop()
         liveNetCb?.let { try { getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(it) } catch (_: Exception) { } }
         liveNetCb = null
         super.onStop()
@@ -4740,7 +4731,6 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         dev.sparkynox.sparkytube.logs.CrashNotice.showIfAny(this)
         reopenForcedUpdate()
         super.onResume()
-        dev.sparkynox.sparkytube.privacy.Privacy.onResume(this) { runOnUiThread { panic() } }
         webView.onResume()
         webView.resumeTimers()
         dev.sparkynox.sparkytube.net.RemoteConfig.refreshIfStale(this)
