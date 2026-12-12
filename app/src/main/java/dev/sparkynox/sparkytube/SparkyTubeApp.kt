@@ -6,6 +6,11 @@ import com.google.android.material.color.DynamicColors
 class SparkyTubeApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // the helper process of the panic wipe must stay empty, it deletes the app data
+        val proc = if (android.os.Build.VERSION.SDK_INT >= 28) getProcessName() else
+            runCatching { java.io.File("/proc/self/cmdline").readText().trim('\u0000') }.getOrDefault("")
+        if (proc.endsWith(":phoenix")) return
+        dev.sparkynox.sparkytube.privacy.Privacy.install(this)
 
         // Logs (Settings > Logs): starts recording a fresh session log
         // immediately, and installs the crash handler so any uncaught
