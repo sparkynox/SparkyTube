@@ -17,6 +17,9 @@ data class Comment(
     val repliesToken: String?,
     val pinned: Boolean = false,
     val byCreator: Boolean = false,
+    // signed in actions (null when the response did not carry them)
+    val likeAction: String? = null,
+    val replyParams: String? = null,
 )
 
 data class CommentSort(val title: String, val token: String, val selected: Boolean)
@@ -27,6 +30,7 @@ data class CommentsPage(
     val total: String? = null,
     val sorts: List<CommentSort> = emptyList(),
     val error: String? = null,
+    val createParams: String? = null,
 )
 
 /**
@@ -101,7 +105,8 @@ object CommentsApi {
         root.optJSONObject("frameworkUpdates")?.optJSONObject("entityBatchUpdate")?.optJSONArray("mutations")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val m = arr.optJSONObject(i) ?: continue
-                val e = m.optJSONObject("payload")?.optJSONObject("commentEntityPayload") ?: continue
+                val pl = m.optJSONObject("payload")
+                val e = pl?.optJSONObject("commentEntityPayload") ?: pl?.optJSONObject("toolbarSurfaceEntityPayload") ?: continue
                 m.optString("entityKey").takeIf { it.isNotBlank() }?.let { entities[it] = e }
                 e.optString("key").takeIf { it.isNotBlank() }?.let { entities[it] = e }
             }
@@ -114,9 +119,11 @@ object CommentsApi {
         var next: String? = null
         var total: String? = null
         val sorts = ArrayList<CommentSort>()
+        var createParams: String? = null
 
         for (item in items) {
             item.optJSONObject("commentsHeaderRenderer")?.let { h ->
+                createParams = findStr(h, "createCommentParams")
                 total = text(h.optJSONObject("countText"))?.takeIf { s -> s.isNotBlank() }
                     ?: text(h.optJSONObject("commentsCount"))
                 h.optJSONObject("sortMenu")?.optJSONObject("sortFilterSubMenuRenderer")?.optJSONArray("subMenuItems")?.let { sm ->
@@ -141,7 +148,37 @@ object CommentsApi {
             }
         }
         // a header-less first page that only has sort tokens still needs the first sort to be loaded
-        return CommentsPage(out, next, total, sorts)
+        return CommentsPage(out, next, total, sorts, createParams = createParams)
+    }
+
+    private fun findStr(n: Any?, key: String): String? {
+        when (n) {
+            is JSONObject -> {
+                n.optString(key).takeIf { it.isNotBlank() && n.opt(key) is String }?.let { return it }
+                n.keys().forEach { k -> findStr(n.opt(k), key)?.let { return it } }
+            }
+            is JSONArray -> for (i in 0 until n.length()) findStr(n.opt(i), key)?.let { return it }
+        }
+        return null
+    }
+
+    // ---------- signed in actions (like, reply, post), all of them need a logged in session
+
+    private fun ok(root: JSONObject): Boolean = !root.has("error") && root.optBoolean("success", true)
+
+    suspend fun like(action: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            ok(InnerTubeClient.post("comment/perform_comment_action", JSONObject().put("actions", JSONArray().put(action))))
+        } catch (e: Exception) { LogRecorder.w(TAG, "like failed: ${e.message}"); false }
+    }
+
+    /** New top level comment (params from the header) or a reply (params from the comment). */
+    suspend fun create(params: String, text: String, reply: Boolean): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val body = JSONObject().put("commentText", text)
+            if (reply) body.put("createReplyParams", params) else body.put("createCommentParams", params)
+            ok(InnerTubeClient.post(if (reply) "comment/create_comment_reply" else "comment/create_comment", body))
+        } catch (e: Exception) { LogRecorder.w(TAG, "post failed: ${e.message}"); false }
     }
 
     // every continuationItems array in the response (reload for the first page, append for the next ones)
@@ -175,6 +212,11 @@ object CommentsApi {
         val likes = r.optJSONObject("voteCount")?.let { text(it) }
             ?: r.optString("likeCount").takeIf { it.isNotBlank() && it != "0" } ?: ""
         val replies = r.optInt("replyCount", 0).takeIf { it > 0 }?.toString()
+        val buttons = r.optJSONObject("actionButtons")?.optJSONObject("commentActionButtonsRenderer")
+        val likeAct = buttons?.optJSONObject("likeButton")?.optJSONObject("toggleButtonRenderer")
+            ?.optJSONObject("defaultServiceEndpoint")?.optJSONObject("performCommentActionEndpoint")
+            ?.optString("action")?.takeIf { it.isNotBlank() }
+        val replyP = findStr(buttons?.optJSONObject("replyButton"), "createReplyParams")
         return Comment(
             id = id,
             author = text(r.optJSONObject("authorText")) ?: "",
@@ -186,6 +228,8 @@ object CommentsApi {
             repliesToken = repliesToken,
             pinned = r.has("pinnedCommentBadge"),
             byCreator = r.optBoolean("authorIsChannelOwner"),
+            likeAction = likeAct,
+            replyParams = replyP,
         )
     }
 
@@ -198,6 +242,9 @@ object CommentsApi {
         val toolbar = e.optJSONObject("toolbar")
         val likes = toolbar?.optString("likeCountNotliked")?.takeIf { it.isNotBlank() && it != "0" } ?: ""
         val replies = toolbar?.optString("replyCount")?.takeIf { it.isNotBlank() && it != "0" }
+        val surface = entities[vm.optString("toolbarSurfaceKey")]
+        val likeAct = surface?.optJSONObject("likeCommand")?.let { findStr(it, "action") }
+        val replyP = surface?.optJSONObject("replyCommand")?.let { findStr(it, "createReplyParams") }
         return Comment(
             id = props.optString("commentId").ifBlank { key },
             author = author?.optString("displayName") ?: "",
@@ -209,6 +256,8 @@ object CommentsApi {
             repliesToken = repliesToken,
             pinned = vm.has("pinnedText") || vm.optString("pinnedText").isNotBlank(),
             byCreator = author?.optBoolean("isCreator") ?: false,
+            likeAction = likeAct,
+            replyParams = replyP,
         )
     }
 
