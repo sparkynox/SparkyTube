@@ -95,10 +95,21 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
+    // the video the controller actually holds. lastResolvedVideoId flips to the new id the moment a
+    // tap happens, so anything that reads controller.currentPosition must check this one instead
+    private var controllerVideoId: String? = null
+    private var lastGoodPos = 0L
+    private var lastGoodPosId: String? = null
+    // red line from youtube's own progress overlay, remembered when a card is tapped
+    private val ytWatchedPercent = HashMap<String, Int>()
+
     private fun rememberSpot(id: String) {
         val c = mediaController ?: return
-        if (id == lastResolvedVideoId && c.currentMediaItem != null && c.duration > 0 && !c.isCurrentMediaItemLive) {
-            resumeAtMs = c.currentPosition
+        if (controllerVideoId != id || isLiveStream) return
+        val live = c.currentMediaItem != null && c.duration > 0 && c.currentPosition > 0
+        val pos = if (live) c.currentPosition else if (lastGoodPosId == id) lastGoodPos else 0L
+        if (pos > 0) {
+            resumeAtMs = pos
             resumeForId = id
         }
     }
@@ -133,7 +144,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private fun onNetworkTrouble(videoId: String) {
         retryVideoId = videoId
         mediaController?.let { c ->
-            if (c.duration > 0) dev.sparkynox.sparkytube.history.WatchHistoryStore.savePosition(this, videoId, c.currentPosition, c.duration)
+            if (c.duration > 0 && controllerVideoId == videoId) dev.sparkynox.sparkytube.history.WatchHistoryStore.savePosition(this, videoId, c.currentPosition, c.duration)
         }
         if (!networkUp()) {
             netRetryCount = 0
@@ -384,6 +395,13 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     private fun maybeSaveWatchPosition() {
         if (!isNativePlaybackActive) return
+        mediaController?.let { c ->
+            val id = controllerVideoId
+            if (id != null && !isResolving && c.isPlaying && c.playbackState == androidx.media3.common.Player.STATE_READY && c.currentPosition > 0) {
+                lastGoodPos = c.currentPosition
+                lastGoodPosId = id
+            }
+        }
         watchStuckAtEnd()
         updateChapterLabel()
         innerHistory.tick()
@@ -412,7 +430,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         if (isResolving) return
 
         val controller = mediaController ?: return
-        val videoId = lastResolvedVideoId ?: return
+        val videoId = controllerVideoId ?: return
         if (controller.duration <= 0) return
         dev.sparkynox.sparkytube.history.WatchHistoryStore.savePosition(
             this, videoId, controller.currentPosition, controller.duration
@@ -705,7 +723,22 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         // until the user explicitly turns it off again, not a
         // per-video/per-session flag.
         dev.sparkynox.sparkytube.settings.SettingsPrefs.setMusicModeActive(this, isMusicModeActive)
+        val c = mediaController
+        val id = controllerVideoId
+        val posBefore = if (c != null && c.duration > 0 && c.currentPosition > 0) c.currentPosition
+            else if (lastGoodPosId == id) lastGoodPos else 0L
         applyMusicModeVisual()
+        // flipping the video track can make a stale / slow stream reload, make sure it comes back to the same spot
+        if (c != null && id != null && posBefore > 5_000) {
+            for (delay in longArrayOf(1500L, 4000L, 8000L)) {
+                pollHandler.postDelayed({
+                    val cc = mediaController ?: return@postDelayed
+                    if (controllerVideoId == id && !isResolving && cc.currentPosition < posBefore - 5_000) {
+                        cc.seekTo(posBefore)
+                    }
+                }, delay)
+            }
+        }
     }
 
     // music mode picture: transparent player + a copy inside the mini player, see ui/MusicModeArt.kt
@@ -2763,6 +2796,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         }.build()
 
         controller.setMediaItem(itemBuilder.build())
+        controllerVideoId = videoId
+        lastGoodPos = startPositionMs
+        lastGoodPosId = videoId
         prepareAtMs = android.os.SystemClock.elapsedRealtime()
         prepareDesc = "${if (isHls) "hls" else if (audioUrl != null) "adaptive video+audio" else "muxed mp4"}, ${currentQualityLabel ?: "?"}"
         controller.prepare()
@@ -3396,6 +3432,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             nav.openShorts(pool, pool.indexOfFirst { it.videoId == videoId })
             onShortsStarted()
         } else if (videoId != null) {
+            if (item.watchedPercent > 0) ytWatchedPercent[videoId] = item.watchedPercent else ytWatchedPercent.remove(videoId)
             openVideo(videoId, item.title, playlistId)
         } else if (playlistId != null) {
             // a playlist card that has no first video of its own: look it up and play it, the watch page lists the whole playlist.
@@ -4157,9 +4194,12 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
             // a saved spot too close to the end would just end the video again a second after it starts
             val durMs = resolved.durationSeconds * 1000
+            // youtube's own red line (watched on normal yt / another device) counts too, the later spot wins
+            val ytPct = ytWatchedPercent.remove(videoId) ?: 0
+            val ytPos = if (durMs > 0 && ytPct in 2..94) durMs * ytPct / 100 else 0L
+            val localPos = dev.sparkynox.sparkytube.history.WatchHistoryStore.getPosition(this@MainActivity, videoId) ?: 0L
             val savedPosition = if (isLiveStream) 0L else if (resumeOverride >= 0) resumeOverride
-                else dev.sparkynox.sparkytube.history.WatchHistoryStore.getPosition(this@MainActivity, videoId)
-                ?.takeIf { durMs <= 0 || it < durMs - 20_000 } ?: 0L
+                else maxOf(localPos, ytPos).takeIf { durMs <= 0 || it < durMs - 20_000 } ?: 0L
             playOnController(
                 streamUrl = dataSaverQuality?.url ?: resolved.url,
                 title = resolved.title.ifBlank { fallbackTitle },
@@ -4297,8 +4337,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         // video mid-way always keeps the latest position, not just the
         // last 5s-throttled tick
         mediaController?.let { c ->
-            lastResolvedVideoId?.let { id ->
-                dev.sparkynox.sparkytube.history.WatchHistoryStore.savePosition(this, id, c.currentPosition, c.duration)
+            controllerVideoId?.let { id ->
+                if (c.duration > 0) dev.sparkynox.sparkytube.history.WatchHistoryStore.savePosition(this, id, c.currentPosition, c.duration)
             }
         }
         pendingPlay = null
@@ -4413,7 +4453,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         if (duration <= 0) return
 
         val remaining = duration - position
-        if (remaining > 45_000) return // not close enough to the end yet (extractors need a few seconds, so start early)
+        // warm the next one a few seconds after start too, so Next in the notification / lock screen starts right away
+        if (remaining > 45_000 && position < 6_000) return
 
         if (composeNav() && browseMode == BrowseMode.YOUTUBE) {
             val nextId = nav.nextVideo()?.videoId
@@ -4453,7 +4494,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private fun playInYouTubePage(videoId: String) {
         webPlayId = videoId
         android.widget.Toast.makeText(this, "Age-restricted: opening it in YouTube's own player", android.widget.Toast.LENGTH_LONG).show()
-        openWebPage("https://m.youtube.com/watch?v=$videoId")
+        openWebPage("https://m.youtube.com/watch?v=$videoId&sparky_web=1")
     }
 
     private fun checkCurrentUrlForVideo() {
