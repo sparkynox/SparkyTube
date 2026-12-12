@@ -68,8 +68,35 @@ static bool isVideoUnavailable(const std::string& j) {
     return j.find("\"VIDEO_NOT_FOUND\"") != std::string::npos || j.find("\"REMOVED\"") != std::string::npos;
 }
 
+// the streamingData object of an answer, "" if there is none. Brace matching that skips strings
+static std::string streamingDataOf(const std::string& j) {
+    auto p = j.find("\"streamingData\"");
+    if (p == std::string::npos) return {};
+    auto b = j.find('{', p);
+    if (b == std::string::npos) return {};
+    int depth = 0;
+    bool inStr = false;
+    for (size_t i = b; i < j.size(); ++i) {
+        char c = j[i];
+        if (inStr) {
+            if (c == '\\') ++i;
+            else if (c == '"') inStr = false;
+            continue;
+        }
+        if (c == '"') inStr = true;
+        else if (c == '{') ++depth;
+        else if (c == '}' && --depth == 0) return j.substr(b, i - b + 1);
+    }
+    return j.substr(b);
+}
+
+// streamingData alone is not enough: ANDROID & co often answer with SABR-only data that has no url at all.
+// Such an answer must not stop the cascade, the next client gets its turn
 static bool hasStreams(const std::string& j) {
-    return j.find("\"streamingData\"") != std::string::npos;
+    auto sd = streamingDataOf(j);
+    if (sd.empty()) return false;
+    return sd.find("\"url\":\"http") != std::string::npos || sd.find("\"signatureCipher\"") != std::string::npos ||
+           sd.find("\"cipher\"") != std::string::npos || sd.find("\"hlsManifestUrl\"") != std::string::npos;
 }
 
 std::string playerRequest(const std::string& videoId, const SpoofConfig& spoof, AuthCookies* auth,
