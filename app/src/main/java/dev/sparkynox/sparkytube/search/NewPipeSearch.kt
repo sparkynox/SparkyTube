@@ -34,7 +34,36 @@ object NewPipeSearch {
 
     private fun yt() = ServiceList.YouTube
 
+    private val sugClient by lazy {
+        okhttp3.OkHttpClient.Builder()
+            .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    }
+    private val sugCache = object : LinkedHashMap<String, List<String>>(64, 0.75f, true) {
+        override fun removeEldestEntry(e: MutableMap.MutableEntry<String, List<String>>?) = size > 80
+    }
+
+    // plain suggest endpoint over a kept-alive okhttp client, much quicker than going through the extractor
+    private fun quickSuggestions(query: String): List<String>? = try {
+        val url = okhttp3.HttpUrl.Builder().scheme("https").host("suggestqueries.google.com")
+            .addPathSegments("complete/search")
+            .addQueryParameter("client", "firefox").addQueryParameter("ds", "yt")
+            .addQueryParameter("q", query).build()
+        sugClient.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r ->
+            if (!r.isSuccessful) null else {
+                val arr = org.json.JSONArray(r.body?.string().orEmpty()).optJSONArray(1)
+                if (arr == null) null else List(arr.length()) { arr.optString(it) }.filter { it.isNotBlank() }
+            }
+        }
+    } catch (e: Exception) { null }
+
     suspend fun suggestions(query: String): List<String> = withContext(Dispatchers.IO) {
+        synchronized(sugCache) { sugCache[query] }?.let { return@withContext it }
+        quickSuggestions(query)?.let { r ->
+            synchronized(sugCache) { sugCache[query] = r }
+            return@withContext r
+        }
         try {
             StreamExtractor.init()
             yt().suggestionExtractor.suggestionList(query)
@@ -163,7 +192,7 @@ class SearchState(private val scope: CoroutineScope) {
         suggestJob?.cancel()
         if (text.isBlank()) { suggestions.clear(); return }
         suggestJob = scope.launch {
-            delay(250)
+            delay(120)
             val r = NewPipeSearch.suggestions(text.trim())
             // the user may have hit search or kept typing while this was in flight
             if (query != text) return@launch
