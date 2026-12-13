@@ -169,6 +169,10 @@ class SettingsComposeActivity : AppCompatActivity() {
                     val pv = dev.sparkynox.sparkytube.privacy.Privacy
                     if (pv.lockEnabled(this)) "On, ${pv.mode(this).name.lowercase()}" else "Lock the app with your own password, PIN or pattern"
                 }) { lockDialog = "lock" },
+                link("locklook", "Lock screen look", "image", {
+                    val l = dev.sparkynox.sparkytube.privacy.Privacy.look(this)
+                    if (l.path == null) "Add an image or a video behind the lock screen" else if (l.video) "Video background" else "Image background"
+                }) { lockDialog = "look" },
                 link("paniclock", "Panic lock", "zap", {
                     if (dev.sparkynox.sparkytube.privacy.Privacy.panicSet(this)) "Set" else "A second code that wipes the app data when typed on the lock screen"
                 }) { lockDialog = "panic" },
@@ -370,7 +374,10 @@ class SettingsComposeActivity : AppCompatActivity() {
 
         choiceFor?.let { ChoiceDialog(it) }
         if (cssOpen) CssDialog()
-        lockDialog?.let { k -> dev.sparkynox.sparkytube.ui.LockSettingsDialog(panic = k == "panic", onDismiss = { lockDialog = null; tick++ }) }
+        lockDialog?.let { k ->
+            if (k == "look") dev.sparkynox.sparkytube.ui.LockLookDialog(onDismiss = { lockDialog = null; tick++ })
+            else dev.sparkynox.sparkytube.ui.LockSettingsDialog(panic = k == "panic", onDismiss = { lockDialog = null; tick++ })
+        }
     }
 
     @Composable
