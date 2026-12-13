@@ -4111,6 +4111,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         if (sponsorSegmentsFetchedForVideoId != videoId) fetchSponsorSegmentsForCurrentVideo(videoId)
 
         isResolving = true
+        dev.sparkynox.sparkytube.player.LoadingNotification.show(this, fallbackTitle)
         binding.loadingSpinner.visibility = if (composeNav()) View.GONE else View.VISIBLE
         // Snapshot the generation for THIS call -- if resolveGeneration
         // has moved on by the time the async resolve below finishes
@@ -4142,6 +4143,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             }
 
             if (resolved == null) {
+                dev.sparkynox.sparkytube.player.LoadingNotification.cancel(this@MainActivity)
                 // Extraction failed. YouTube's own player is permanently
                 // blocked from loading real stream data (googlevideo.com is
                 // always blocked in AdBlockEngine), so there's no silent
