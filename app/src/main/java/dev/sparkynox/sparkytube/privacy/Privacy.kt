@@ -117,6 +117,41 @@ object Privacy {
         return Result.WRONG
     }
 
+    // ---- lock screen background (image or video), set in Settings
+
+    class Look(val path: String?, val video: Boolean, val opacity: Float, val blur: Float, val videoOn: Boolean)
+
+    fun look(c: Context): Look {
+        val sp = p(c)
+        val path = sp.getString("bg_path", null)?.takeIf { File(it).exists() }
+        return Look(path, sp.getBoolean("bg_video", false), sp.getFloat("bg_opacity", 0.8f), sp.getFloat("bg_blur", 0f), sp.getBoolean("bg_video_on", true))
+    }
+
+    fun saveLook(c: Context, opacity: Float, blur: Float, videoOn: Boolean) {
+        p(c).edit().putFloat("bg_opacity", opacity).putFloat("bg_blur", blur).putBoolean("bg_video_on", videoOn).apply()
+    }
+
+    /** Copies the picked image / video into the app folder (a content uri may not stay readable). */
+    fun setBackground(c: Context, uri: android.net.Uri): Boolean {
+        return try {
+            val mime = c.contentResolver.getType(uri).orEmpty()
+            val video = mime.startsWith("video")
+            if (!video && !mime.startsWith("image")) return false
+            val ext = if (video) "mp4" else "img"
+            val dir = File(c.filesDir, "lockbg").apply { mkdirs() }
+            val out = File(dir, "bg_${System.currentTimeMillis()}.$ext")
+            c.contentResolver.openInputStream(uri)?.use { i -> out.outputStream().use { o -> i.copyTo(o) } } ?: return false
+            clearBackground(c)
+            p(c).edit().putString("bg_path", out.absolutePath).putBoolean("bg_video", video).apply()
+            true
+        } catch (e: Exception) { false }
+    }
+
+    fun clearBackground(c: Context) {
+        File(c.filesDir, "lockbg").listFiles()?.forEach { it.delete() }
+        p(c).edit().remove("bg_path").remove("bg_video").apply()
+    }
+
     // ---- state, shared by every activity of the app
 
     @Volatile var unlocked = false
