@@ -58,7 +58,9 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
 
     @Volatile private var webView: WebView? = null
     @Volatile private var quick: LunoJs? = null
-    @Volatile private var quickBroken = false
+    // QuickJS failed on this phone before: skip it for a few days instead of attesting twice on every start
+    private val qPrefs = app.getSharedPreferences("sparky_potoken", Context.MODE_PRIVATE)
+    @Volatile private var quickBroken = qPrefs.getLong("quick_broken_until", 0L) > System.currentTimeMillis()
 
     /** which engine made the current attestation: "QuickJS", "WebView" or "none" */
     @Volatile var engineUsed = "none"
@@ -202,7 +204,8 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
                 reset()
                 if (pref == "QUICKJS") throw e
                 quickBroken = true
-                LogRecorder.i(TAG, "falling back to the WebView engine")
+                qPrefs.edit().putLong("quick_broken_until", System.currentTimeMillis() + 3 * 24 * 3600_000L).apply()
+                LogRecorder.i(TAG, "falling back to the WebView engine (QuickJS skipped for 3 days)")
             }
         } else if (pref == "QUICKJS") {
             throw IllegalStateException("QuickJS engine isn't available in this build")
