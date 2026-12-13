@@ -5,7 +5,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +26,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -157,10 +168,15 @@ private fun LockScreen(onUnlocked: () -> Unit, onPanic: () -> Unit) {
     }
     BackHandler { (ctx as? android.app.Activity)?.moveTaskToBack(true) }
 
+    val look = remember { Privacy.look(ctx) }
     Surface(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }, color = MaterialTheme.colorScheme.background) {
+        if (look.path != null) {
+            LockBackground(look, Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
+        }
         Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Icon(Icons.Filled.Lock, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
-            Text("SparkyTube", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 12.dp))
+            Text("SparkyTube", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, color = if (look.path != null) Color.White else MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(vertical = 12.dp))
             SecretEntry(mode, "Enter your code", enabled = !busy && left <= 0) { secret ->
                 busy = true
                 scope.launch {
@@ -307,5 +323,133 @@ fun LockSettingsDialog(panic: Boolean, onDismiss: () -> Unit) {
         },
         confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
+
+
+// ---------- lock screen background: image, or a muted video that loops
+
+@Composable
+fun LockBackground(look: Privacy.Look, modifier: Modifier = Modifier) {
+    val path = look.path ?: return
+    // blur needs Android 12+, below that the picture stays sharp
+    val blurMod = if (look.blur > 0.5f && android.os.Build.VERSION.SDK_INT >= 31) Modifier.blur(look.blur.dp) else Modifier
+    Box(modifier.clip(androidx.compose.ui.graphics.RectangleShape)) {
+        if (look.video) {
+            LoopingVideo(path, play = look.videoOn, modifier = Modifier.fillMaxSize().then(blurMod).alpha(look.opacity))
+        } else {
+            coil.compose.AsyncImage(
+                model = java.io.File(path), contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().then(blurMod).alpha(look.opacity),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoopingVideo(path: String, play: Boolean, modifier: Modifier) {
+    val ctx = LocalContext.current
+    val player = remember(path) {
+        androidx.media3.exoplayer.ExoPlayer.Builder(ctx).build().apply {
+            setMediaItem(androidx.media3.common.MediaItem.fromUri(android.net.Uri.fromFile(java.io.File(path))))
+            repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
+            volume = 0f
+            prepare()
+        }
+    }
+    DisposableEffect(player) { onDispose { player.release() } }
+    androidx.compose.runtime.LaunchedEffect(play, player) { player.playWhenReady = play }
+    AndroidView(
+        modifier = modifier,
+        factory = { c ->
+            android.view.TextureView(c).also { tv ->
+                player.setVideoTextureView(tv)
+                // the texture stretches the video to the view, this scales it back to a centre crop
+                fun fit(vw: Int, vh: Int) {
+                    if (vw <= 0 || vh <= 0 || tv.width == 0 || tv.height == 0) return
+                    val w = tv.width.toFloat(); val h = tv.height.toFloat()
+                    val scale = maxOf(w / vw, h / vh)
+                    tv.setTransform(android.graphics.Matrix().apply { setScale(scale * vw / w, scale * vh / h, w / 2f, h / 2f) })
+                }
+                player.addListener(object : androidx.media3.common.Player.Listener {
+                    override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) { fit(v.width, v.height) }
+                })
+                tv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fit(player.videoSize.width, player.videoSize.height) }
+            }
+        },
+    )
+}
+
+// a small phone-shaped copy of the lock screen, used in Settings
+@Composable
+fun LockPreview(look: Privacy.Look, modifier: Modifier = Modifier) {
+    Box(
+        modifier.aspectRatio(9f / 16f).heightIn(max = 280.dp).clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (look.path != null) {
+            LockBackground(look, Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Filled.Lock, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary)
+            Text("SparkyTube", Modifier.padding(top = 6.dp), color = if (look.path != null) Color.White else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleSmall)
+            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                repeat(4) { Box(Modifier.size(8.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.White.copy(alpha = 0.7f))) }
+            }
+        }
+    }
+}
+
+@Composable
+fun LockLookDialog(onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var rev by remember { mutableStateOf(0) }
+    var opacity by remember { mutableStateOf(Privacy.look(ctx).opacity) }
+    var blur by remember { mutableStateOf(Privacy.look(ctx).blur) }
+    var videoOn by remember { mutableStateOf(Privacy.look(ctx).videoOn) }
+    val base = remember(rev) { Privacy.look(ctx) }
+    val look = Privacy.Look(base.path, base.video, opacity, blur, videoOn)
+
+    val pick = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) scope.launch {
+            val ok = withContext(Dispatchers.IO) { Privacy.setBackground(ctx, uri) }
+            android.widget.Toast.makeText(ctx, if (ok) "Background set" else "Couldn't use that file", android.widget.Toast.LENGTH_SHORT).show()
+            rev++
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { Privacy.saveLook(ctx, opacity, blur, videoOn); onDismiss() },
+        title = { Text("Lock screen look") },
+        text = {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                // key: a new file means a new player
+                androidx.compose.runtime.key(base.path) { LockPreview(look) }
+                Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { pick.launch(arrayOf("image/*", "video/*")) }) { Text(if (base.path == null) "Choose" else "Change") }
+                    if (base.path != null) TextButton(onClick = { Privacy.clearBackground(ctx); rev++ }) { Text("Remove") }
+                }
+                if (base.path != null) {
+                    if (base.video) Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Play video (loops)", Modifier.weight(1f))
+                        Switch(checked = videoOn, onCheckedChange = { videoOn = it })
+                    }
+                    Text("Opacity ${(opacity * 100).toInt()}%", Modifier.fillMaxWidth().padding(top = 8.dp), style = MaterialTheme.typography.labelMedium)
+                    Slider(value = opacity, onValueChange = { opacity = it }, valueRange = 0.1f..1f)
+                    Text(
+                        if (android.os.Build.VERSION.SDK_INT >= 31) "Blur ${blur.toInt()}" else "Blur (needs Android 12+)",
+                        Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelMedium,
+                    )
+                    Slider(value = blur, onValueChange = { blur = it }, valueRange = 0f..25f, enabled = android.os.Build.VERSION.SDK_INT >= 31)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { Privacy.saveLook(ctx, opacity, blur, videoOn); onDismiss() }) { Text("Done") } },
     )
 }
