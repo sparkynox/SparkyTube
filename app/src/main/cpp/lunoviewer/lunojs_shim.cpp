@@ -114,7 +114,7 @@ const char* LUNOJS_SHIM = R"LUNOJS(
   function watch(name, o) {
     return new Proxy(o, {
       get: function (t, k, r) {
-        if (typeof k === 'string' && !(k in t) && !seen[name + '.' + k]) { seen[name + '.' + k] = 1; log('shim miss: ' + name + '.' + k); }
+        if (typeof k === 'string' && k !== '' && !(k in t) && !seen[name + '.' + k]) { seen[name + '.' + k] = 1; log('shim miss: ' + name + '.' + k); }
         return Reflect.get(t, k, r);
       }
     });
@@ -202,6 +202,19 @@ const char* LUNOJS_SHIM = R"LUNOJS(
   g.XMLHttpRequest = function () { this.open = noop; this.send = noop; this.setRequestHeader = noop; this.abort = noop; this.readyState = 0; this.status = 0; };
   g.fetch = function () { return Promise.reject(new TypeError('no network in this engine')); };
 
+  // window.xxx misses too (bare globals can't be watched, but window.xxx / self.xxx can). only logs, nothing changes
+  var realWin = g;
+  var winProxy = new Proxy(realWin, {
+    get: function (t, k, r) {
+      if (typeof k === 'string' && k !== '' && !(k in t) && !seen['window.' + k]) { seen['window.' + k] = 1; log('shim miss: window.' + k); }
+      return Reflect.get(t, k, t);
+    }
+  });
+  g.window = winProxy; g.self = winProxy;
+  // a few things real pages always have
+  if (!g.chrome) g.chrome = { runtime: {}, app: {} };
+  if (!g.Notification) g.Notification = { permission: 'default' };
+  if (!g.WebAssembly) log('shim note: no WebAssembly in this engine');
   log('shim ready');
 })(globalThis);
 )LUNOJS";
