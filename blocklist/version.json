@@ -1,7 +1,7 @@
 {
- "filters_sha256": "96039fb76d3ca1c08e736d1a589a9c16d7762a714ce4e896732eda8215a93508",
- "hosts": 59109,
- "hosts_sha256": "27f9842d1c749ccb2ef08bf964fa343ec182454100e258174fc1c3224f9a0281",
- "rules": 10999,
- "version": "2026-12-07"
+ "filters_sha256": "944f3a2ccb5b93abab6f921310a2d5470ff61e94c242c4d4d6f47d42a1fba2be",
+ "hosts": 59149,
+ "hosts_sha256": "58c58ac84bdef4cbf9710716a596c23a2bcb09ee69f17f0eb92ce8583dd28a46",
+ "rules": 11009,
+ "version": "2026-12-14"
 }
