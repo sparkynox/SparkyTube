@@ -1,397 +1,446 @@
 package dev.sparkynox.sparkytube.extractor
 
+import android.annotation.SuppressLint
 import android.content.Context
-import android.webkit.CookieManager
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import com.metrolist.innertubex.extraction.PoTokenResult
+import com.metrolist.innertubex.extraction.TokenProvider
+import com.metrolist.innertubex.extraction.TokenProviderCapabilities
+import com.metrolist.innertubex.extraction.strategy.PoTokenProviderKind
 import dev.sparkynox.sparkytube.logs.LogRecorder
-import dev.sparkynox.sparkytube.settings.SettingsPrefs
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
-// LazyLuno (beta) -> ResolvedStream. the json comes from lazyluno_jni.cpp
-object LazyLunoResolver {
+// PO tokens through BotGuard, same idea as NewPipe's PoTokenWebView:
+//  1. ask youtube for a BotGuard challenge (jnn/v1/Create)
+//  2. run its interpreter and take a snapshot. First choice is LunoJs (QuickJS + a browser shim, no WebView),
+//     if that fails the hidden WebView does it. Settings can force one of them
+//  3. trade the snapshot for an integrity token (jnn/v1/GenerateIT)
+//  4. the integrity token gives a "minter" that signs a content binding (visitorData / videoId) -> PO token
+// the engine is only created when InnerTubeX needs it and is thrown away after 2 idle minutes (RAM).
+// token values are never logged
+class BotGuardTokenProvider(context: Context) : TokenProvider {
 
-    private const val TAG = "LazyLuno"
+    override val capabilities: TokenProviderCapabilities
+        get() = TokenProviderCapabilities(
+            providers = setOf(PoTokenProviderKind.WEB_BOTGUARD),
+            usesWebView = quick == null,
+        )
 
-    @Volatile
-    var lastErrorMessage: String? = null
+    private val app = context.applicationContext
+    private val main = Handler(Looper.getMainLooper())
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .build()
+
+    private val mutex = Mutex()
+    private val ids = AtomicInteger()
+    private val pending = ConcurrentHashMap<Int, CompletableDeferred<String>>()
+    private val minted = ConcurrentHashMap<String, Pair<String, Long>>()
+
+    @Volatile private var webView: WebView? = null
+    @Volatile private var quick: LunoJs? = null
+    // QuickJS failed on this phone before: skip it for a few days instead of attesting twice on every start
+    private val qPrefs = app.getSharedPreferences("sparky_potoken", Context.MODE_PRIVATE)
+    @Volatile private var quickBroken = qPrefs.getLong("quick_broken_until", 0L) > System.currentTimeMillis()
+
+    /** which engine made the current attestation: "QuickJS", "WebView" or "none" */
+    @Volatile var engineUsed = "none"
         private set
+    @Volatile private var pageLoaded = CompletableDeferred<Unit>()
+    @Volatile private var minterReady = false
+    @Volatile private var validUntil = 0L
 
-    // streams of the fast pass, kept for a few videos so the background upgrade can merge into them
-    private val fastStreams = java.util.concurrent.ConcurrentHashMap<String, List<S>>()
-    private val upgradePool = java.util.concurrent.Executors.newFixedThreadPool(4)
-    // the TV clients always answered "no streams" without a PO token in testing, so only IOS is worth a try here
-    // ANDROID_VR needs neither a PO token nor a login and answers with the whole 144p-4K ladder
-    // the direct clients, in EchoMusic's measured order: VISIONOS serves whole files, ANDROID_VR 1.65.10 the full ladder.
-    // IOS is not asked any more: its urls are a ~1 MiB preview that googlevideo cuts with a 403
-    private val UPGRADE_CLIENTS = listOf("VISIONOS", "ANDROID_VR")
-
-    // googlevideo refused the streams of these videos: no direct clients for 10 minutes, NewPipe covers them
-    private val refused = java.util.concurrent.ConcurrentHashMap<String, Long>()
-
-    fun onRefused(videoId: String) {
-        refused[videoId] = System.currentTimeMillis() + 10 * 60_000
-        fastStreams.remove(videoId)
-        LogRecorder.i(TAG, "googlevideo refused the streams of $videoId, direct clients skipped for 10 min")
+    private val destroyer = Runnable {
+        webView?.destroy()
+        webView = null
+        quick?.close()
+        quick = null
+        minterReady = false
+        LogRecorder.i(TAG, "engine released (idle)")
     }
 
-    private fun isRefused(videoId: String) = (refused[videoId] ?: 0L) > System.currentTimeMillis()
-
-    private fun visitorFor(ctx: Context): String =
-        dev.sparkynox.sparkytube.auth.Session.visitorData ?: PoTokenService.visitorDataBlocking(ctx) ?: ""
-
-    /** Called a moment after app start: fetches visitorData and starts the PO token, so the first video does not wait for them. */
-    fun prewarm(ctx: Context) {
-        Thread {
-            try { visitorFor(ctx) } catch (_: Throwable) { }
-            PoTokenService.warm(ctx)
-        }.start()
+    inner class Bridge {
+        @JavascriptInterface
+        fun done(id: Int, result: String, error: String) {
+            val d = pending.remove(id) ?: return
+            if (error.isNotEmpty()) d.completeExceptionally(RuntimeException(error.take(400))) else d.complete(result)
+        }
     }
 
-    // live broadcasts only answer with an HLS manifest, and the first client that has one is IOS
-    private const val LIVE_CLIENTS = "IOS,ANDROID_VR,TVHTML5,MWEB"
-    private val liveIds = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
-
-    /** Called by the feed when a card says LIVE, so the resolve can skip the ANDROID try that never has an HLS manifest. */
-    fun markLive(videoId: String) {
-        liveIds.add(videoId)
-        if (liveIds.size > 200) synchronized(liveIds) { liveIds.remove(liveIds.first()) }
-    }
-
-    /** Blocking. Null = failed, see lastErrorMessage. */
-    fun resolve(ctx: Context, videoId: String, clients: String = ""): StreamExtractor.ResolvedStream? {
-        if (!LazyLuno.available()) {
-            lastErrorMessage = "liblazyluno.so didn't load on this device"
-            return null
-        }
-        val t0 = System.currentTimeMillis()
-        // the logged-in YouTube session, only used by LazyLuno's auth fallback
-        val cookie = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com") }.getOrNull().orEmpty()
-        // a video that already showed an age gate goes straight to the signed in clients
-        val known18 = dev.sparkynox.sparkytube.history.AgeRestrictedStore.has(ctx, videoId)
-        val useClients = if (clients.isEmpty() && known18 && cookie.isNotEmpty()) "AGE" else clients
-        // age-restricted: the TV clients want a PO token, a fresh one for this video (a few seconds, only for these)
-        var pot: String? = null
-        var vd = ""
-        var playerTok = ""
-        if (useClients == "AGE") {
-            // signed in: googlevideo ties the streaming token to the account id (the part before "||" of the datasync id),
-            // a token made for the visitor gets a 403 on signed-in urls
-            val accountId = dev.sparkynox.sparkytube.auth.Session.dataSyncId?.substringBefore("||")?.takeIf { it.isNotBlank() }
-            PoTokenService.forVideo(ctx, videoId, accountId)?.let { (v, pt, gvs) -> vd = v; playerTok = pt; pot = gvs }
-            LogRecorder.i(TAG, "age-restricted $videoId, PO token ${if (pot != null) "ready" else "not available"} (${if (accountId != null) "account" else "visitor"} bound)")
-        }
-        val raw = try {
-            LazyLuno.resolveJson(videoId, cookie, "en", Locale.getDefault().country.ifBlank { "US" }, useClients, vd, playerTok)
-        } catch (t: Throwable) {
-            lastErrorMessage = "${t.javaClass.simpleName}: ${t.message}"
-            LogRecorder.e(TAG, "native call failed", t)
-            return null
-        } ?: return null
-
-        val o = try { JSONObject(raw) } catch (e: Exception) {
-            lastErrorMessage = "unreadable answer from the native side"
-            return null
-        }
-        if (o.optBoolean("age")) dev.sparkynox.sparkytube.history.AgeRestrictedStore.mark(ctx, videoId)
-        if (!o.optBoolean("ok")) {
-            lastErrorMessage = o.optString("error", "unknown error")
-            if (o.optBoolean("age") && cookie.isEmpty()) {
-                lastErrorMessage = "This video is age-restricted. Sign in with an adult account (Home tab) to watch it."
-            }
-            // age-restricted and the native clients found nothing: read the signed in MWEB answer ourselves
-            if (useClients == "AGE" && cookie.isNotEmpty()) ageViaKotlin(ctx, videoId, playerTok, pot)?.let { return it }
-            LogRecorder.w(TAG, "failed in ${System.currentTimeMillis() - t0} ms: $lastErrorMessage")
-            return null
-        }
-        val streams = readStreams(o, pot)
-        val result = build(ctx, o.optString("title"), o.optLong("durationMs") / 1000, o.optBoolean("live"),
-            o.optString("hls"), streams)
-        if (result != null && clients.isNotEmpty()) {
-            fastStreams[videoId] = streams
-            if (fastStreams.size > 6) fastStreams.keys.firstOrNull { it != videoId }?.let { fastStreams.remove(it) }
-        }
-        if (result == null) {
-            lastErrorMessage = "no playable stream in the answer (client ${o.optString("client")})"
-            LogRecorder.w(TAG, lastErrorMessage!!)
-            return null
-        }
-        lastErrorMessage = null
-        LogRecorder.i(
-            TAG, "ok in ${System.currentTimeMillis() - t0} ms, client=${o.optString("client")}, " +
-                "qualities: ${result.availableQualities.joinToString { it.label }}"
-        )
-        return result
-    }
-
-    private class S(val url: String, val mime: String, val h: Int, val bitrate: Long, val kind: String)
-
-    private fun withPot(url: String, pot: String?): String =
-        if (pot == null || !url.contains("googlevideo.com") || url.contains("pot=")) url
-        else url + (if (url.contains('?')) "&" else "?") + "pot=" + android.net.Uri.encode(pot)
-
-    /**
-     * Age-restricted videos, second try: the same /player answer the history code already gets (signed in, MWEB, with the
-     * video's PO token), read here. Whatever it holds is logged (status, how many formats have a plain url, how many are
-     * ciphered, whether it is SABR only), so the next log shows exactly what is in the way.
-     */
-    private fun ageViaKotlin(ctx: Context, videoId: String, playerTok: String, pot: String?): StreamExtractor.ResolvedStream? {
-        for ((client, id) in listOf("MWEB" to "2", "WEB" to "1")) {
-            try {
-                val body = JSONObject().put("videoId", videoId).put("contentCheckOk", true).put("racyCheckOk", true)
-                if (playerTok.isNotEmpty()) body.put("serviceIntegrityDimensions", JSONObject().put("poToken", playerTok))
-                val root = dev.sparkynox.sparkytube.homefeed.InnerTubeClient.post("player", body, client, id)
-                val status = root.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
-                val sd = root.optJSONObject("streamingData")
-                val muxed = sd?.optJSONArray("formats")
-                val adaptive = sd?.optJSONArray("adaptiveFormats")
-                val all = ArrayList<S>()
-                var withUrl = 0
-                var ciphered = 0
-                fun scan(a: org.json.JSONArray?, isMuxed: Boolean) {
-                    if (a == null) return
-                    for (i in 0 until a.length()) {
-                        val f = a.getJSONObject(i)
-                        val url = f.optString("url")
-                        if (url.isEmpty()) { if (f.has("signatureCipher") || f.has("cipher")) ciphered++; continue }
-                        withUrl++
-                        val mime = f.optString("mimeType")
-                        val kind = if (isMuxed) "muxed" else if (mime.startsWith("audio")) "audio" else "video"
-                        all += S(withPot(url, pot), mime, f.optInt("height"), f.optLong("bitrate"), kind)
-                    }
-                }
-                scan(muxed, true)
-                scan(adaptive, false)
-                val hls = sd?.optString("hlsManifestUrl").orEmpty()
-                LogRecorder.i(TAG, "age fallback $client: status=$status, formats=${muxed?.length() ?: 0}+${adaptive?.length() ?: 0}, " +
-                    "plain url=$withUrl, ciphered=$ciphered, sabr=${sd?.has("serverAbrStreamingUrl") == true}, hls=${hls.isNotEmpty()}")
-                if (all.isEmpty() && hls.isEmpty()) continue
-                val d = root.optJSONObject("videoDetails")
-                build(
-                    ctx, d?.optString("title").orEmpty(), d?.optString("lengthSeconds")?.toLongOrNull() ?: 0L,
-                    d?.optBoolean("isLive") == true, hls, all,
-                )?.let { return it }
-            } catch (e: Exception) {
-                LogRecorder.w(TAG, "age fallback $client failed: ${e.message}")
-            }
-        }
-        return null
-    }
-
-    private fun readStreams(o: JSONObject, pot: String? = null): List<S> {
-        val arr = o.optJSONArray("streams") ?: return emptyList()
-        val all = ArrayList<S>()
-        for (i in 0 until arr.length()) {
-            val s = arr.getJSONObject(i)
-            val url = s.optString("url")
-            if (url.isNotEmpty()) all += S(withPot(url, pot), s.optString("mime"), s.optInt("h"), s.optLong("bitrate"), s.optString("kind"))
-        }
-        return all
-    }
-
-    private fun build(
-        ctx: Context, title: String, duration: Long, live: Boolean, hls: String, all: List<S>,
-        partial: Boolean = false,
-    ): StreamExtractor.ResolvedStream? {
-        // live broadcast: the HLS manifest is the stream, ExoPlayer follows the live edge by itself
-        if ((all.isEmpty() || live) && hls.isNotEmpty()) {
-            return StreamExtractor.ResolvedStream(url = hls, title = title, isHls = true, durationSeconds = duration, isLive = live)
-        }
-
-        val audios = all.filter { it.kind == "audio" }
-        // m4a muxes cleanly into the download mp4, so it wins over opus when both are there
-        val audio = audios.filter { it.mime.contains("mp4") }.maxByOrNull { it.bitrate }
-            ?: audios.maxByOrNull { it.bitrate }
-
-        val dataSaver = SettingsPrefs.isDataSaverEnabled(ctx)
-        val wanted = StreamExtractor.preferredQualityTarget()
-        val cap = if (dataSaver) minOf(wanted, 360) else Int.MAX_VALUE
-
-        val byHeight = LinkedHashMap<Int, StreamExtractor.QualityOption>()
-        if (audio != null) {
-            // best h264 (mp4) first, it decodes on every phone
-            all.filter { it.kind == "video" && it.h > 0 && it.h <= cap }
-                .sortedWith(compareByDescending<S> { it.mime.contains("mp4") }.thenByDescending { it.bitrate })
-                .forEach { v -> byHeight.putIfAbsent(v.h, StreamExtractor.QualityOption("${v.h}p", v.url, v.h, audio.url)) }
-        }
-        // muxed ones fill the heights the adaptive list doesn't have
-        all.filter { it.kind == "muxed" && it.h > 0 && it.h <= cap }
-            .forEach { m -> byHeight.putIfAbsent(m.h, StreamExtractor.QualityOption("${m.h}p", m.url, m.h, null)) }
-        if (dataSaver && byHeight.size > 1) {
-            val keep = byHeight.values.minByOrNull { kotlin.math.abs(it.resolutionValue - wanted) }!!
-            byHeight.clear(); byHeight[keep.resolutionValue] = keep
-        }
-        if (byHeight.isEmpty()) return null
-
-        val list = byHeight.values.sortedByDescending { it.resolutionValue }
-        val def = list.minByOrNull { kotlin.math.abs(it.resolutionValue - wanted) } ?: list.first()
-
-        val downloads = audios.sortedByDescending { it.bitrate }.mapNotNull { a ->
-            val kbps = (a.bitrate / 1000).toInt()
-            if (kbps <= 0) return@mapNotNull null
-            val ext = if (a.mime.contains("webm")) "webm" else "m4a"
-            StreamExtractor.DownloadAudioOption("$kbps kbps ($ext)", a.url, ext, kbps)
-        }
-
-        return StreamExtractor.ResolvedStream(
-            url = def.url, title = title, isHls = false, durationSeconds = duration,
-            availableQualities = list, isLive = live,
-            defaultAudioUrl = def.audioUrl, defaultQualityLabel = def.label,
-            downloadAudios = downloads,
-            partial = partial,
-        )
-    }
-
-    /**
-     * Fast pass: ANDROID only (the client that works for us), so playback can start in a second or two.
-     * If it hands back less than the wanted quality, the caller starts upgrade() in the background.
-     */
-    fun resolveFast(ctx: Context, videoId: String): StreamExtractor.ResolvedStream? {
-        if (videoId in liveIds) {
-            resolve(ctx, videoId, LIVE_CLIENTS)?.let { return it }
-            return resolve(ctx, videoId, "")
-        }
-        // the direct clients are asked at the same time, the first one with something playable wins
-        val fast = race(ctx, videoId, RACE_CLIENTS)
-        if (fast != null) {
-            PoTokenService.warm(ctx) // no wait, the token is for the upgrade of this or the next video
-            val dataSaver = SettingsPrefs.isDataSaverEnabled(ctx)
-            val best = fast.availableQualities.maxOfOrNull { it.resolutionValue } ?: 0
-            return if (!dataSaver && best < MAX_WANTED && fastStreams.containsKey(videoId)) fast.copy(partial = true) else fast
-        }
-        // nobody had a stream: the whole cascade once, then the rescue clients (signed in + PO token, TV and web ones)
-        resolve(ctx, videoId, "")?.let { if (it.isLive) markLive(videoId); return it }
-        return race(ctx, videoId, RESCUE_CLIENTS) ?: rescueSignedIn(ctx, videoId)
-    }
-
-    private val RACE_CLIENTS = listOf("ANDROID_APP", "ANDROID_VR", "VISIONOS")
-    private val RESCUE_CLIENTS = listOf("TVHTML5_SIMPLY", "MWEB", "WEB_CREATOR", "IOS", "TVHTML5")
-    private val racePool = java.util.concurrent.Executors.newCachedThreadPool()
-
-    /** One thread per client, first usable answer wins (blocking, at most 12 s). The slower ones just finish unused. */
-    fun race(ctx: Context, videoId: String, clients: List<String>): StreamExtractor.ResolvedStream? {
-        // the queue can't hold null, so every answer (also "nothing") travels in a list
-        val done = java.util.concurrent.LinkedBlockingQueue<List<StreamExtractor.ResolvedStream>>()
-        clients.forEach { c ->
-            racePool.execute {
-                val r = try { resolve(ctx, videoId, c) } catch (_: Throwable) { null }
-                done.put(if (r != null) listOf(r) else emptyList())
-            }
-        }
-        val deadline = System.currentTimeMillis() + 12_000
-        var left = clients.size
-        while (left > 0) {
-            val left_ms = deadline - System.currentTimeMillis()
-            if (left_ms <= 0) break
-            val r = done.poll(left_ms, java.util.concurrent.TimeUnit.MILLISECONDS) ?: break
-            left--
-            if (r.isNotEmpty()) return r[0]
-        }
-        return null
-    }
-
-    // last try for a logged in user: the signed in clients with a fresh PO token, the same path age-restricted videos use
-    private fun rescueSignedIn(ctx: Context, videoId: String): StreamExtractor.ResolvedStream? {
-        val cookie = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com") }.getOrNull().orEmpty()
-        if (cookie.isEmpty()) return null
-        LogRecorder.i(TAG, "rescue: signed in clients with PO token for $videoId")
-        return resolve(ctx, videoId, "AGE")
-    }
-
-    private const val MAX_WANTED = 1080
-
-    // from this length on playback starts from the adaptive streams (see resolveWithFallback)
-    private const val LONG_VIDEO_SECONDS = 15 * 60L
-
-    /** Blocking, run off the main thread. Other clients in parallel, merged with the fast pass. Null = nothing better. */
-    fun upgrade(ctx: Context, videoId: String, first: StreamExtractor.ResolvedStream): StreamExtractor.ResolvedStream? {
-        val base = fastStreams.remove(videoId) ?: return null
-        if (isRefused(videoId)) return null
-        val vd = visitorFor(ctx)
-        val cookie = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com") }.getOrNull().orEmpty()
-        val country = Locale.getDefault().country.ifBlank { "US" }
-        val t0 = System.currentTimeMillis()
-        val jobs = UPGRADE_CLIENTS.map { c ->
-            upgradePool.submit<List<S>> {
+    override suspend fun getPoToken(videoId: String, visitorData: String, cookie: String?): PoTokenResult? {
+        return try {
+            mutex.withLock {
                 try {
-                    val raw = LazyLuno.resolveJson(videoId, cookie, "en", country, c, vd) ?: return@submit emptyList()
-                    val o = JSONObject(raw)
-                    if (o.optBoolean("ok")) readStreams(o).also {
-                        LogRecorder.i(TAG, "upgrade $c: ${it.size} streams, tallest ${it.maxOfOrNull { s -> s.h } ?: 0}p")
-                    } else {
-                        LogRecorder.i(TAG, "upgrade $c: ${o.optString("error").take(120)}")
-                        emptyList()
-                    }
-                } catch (e: Throwable) {
-                    emptyList()
+                    tokens(videoId, visitorData)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // stale minter or dead webview: one clean retry
+                    LogRecorder.w(TAG, "mint failed (${e.message}), retrying with a fresh attestation")
+                    reset()
+                    tokens(videoId, visitorData)
                 }
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LogRecorder.w(TAG, "po token unavailable: ${e.javaClass.simpleName} ${e.message}")
+            null
+        } finally {
+            scheduleIdleRelease()
         }
-        val merged = ArrayList<S>(base)
-        for (j in jobs) {
-            val remaining = 15_000 - (System.currentTimeMillis() - t0)
-            val got = try { j.get(maxOf(remaining, 500), java.util.concurrent.TimeUnit.MILLISECONDS) } catch (e: Exception) { emptyList() }
-            merged += got
-        }
-        var result = build(ctx, first.title, first.durationSeconds, first.isLive, "", merged) ?: return null
-
-        // still nothing taller? try again with a PO token if one is ready (never waits for it)
-        if ((result.availableQualities.maxOfOrNull { it.resolutionValue } ?: 0) <=
-            (first.availableQualities.maxOfOrNull { it.resolutionValue } ?: 0)
-        ) {
-            val tok = PoTokenService.ready()
-            if (tok == null) {
-                PoTokenService.warm(ctx)
-                LogRecorder.i(TAG, "no PO token yet, started getting one")
-            } else {
-                val (vd, pot) = tok
-                for (c in listOf("ANDROID_APP")) {
-                    try {
-                        val raw = LazyLuno.resolveJson(videoId, cookie, "en", country, c, vd) ?: continue
-                        val o = JSONObject(raw)
-                        if (!o.optBoolean("ok")) {
-                            LogRecorder.i(TAG, "pot $c: ${o.optString("error").take(120)}")
-                            continue
-                        }
-                        val got = readStreams(o, pot)
-                        LogRecorder.i(TAG, "pot $c: ${got.size} streams, tallest ${got.maxOfOrNull { it.h } ?: 0}p")
-                        merged += got
-                    } catch (e: Throwable) {
-                        LogRecorder.w(TAG, "pot $c failed: ${e.message}")
-                    }
-                }
-                result = build(ctx, first.title, first.durationSeconds, first.isLive, "", merged) ?: return null
-            }
-        }
-        val before = first.availableQualities.map { it.resolutionValue }.toSet()
-        val after = result.availableQualities.map { it.resolutionValue }.toSet()
-        LogRecorder.i(TAG, "upgrade done in ${System.currentTimeMillis() - t0} ms: ${before.sorted()} -> ${after.sorted()}")
-        if (after.size <= before.size && after.maxOrNull() == before.maxOrNull()) return null
-        return result.copy(description = first.description)
     }
 
-    /** LazyLuno first, the normal NewPipe chain if it comes back empty. Blocking. */
-    suspend fun resolveWithFallback(ctx: Context, videoId: String): StreamExtractor.ResolvedStream? {
-        StreamExtractor.cached(videoId)?.let { return it }
-        val t0 = android.os.SystemClock.elapsedRealtime()
-        var own = resolveFast(ctx, videoId)
-        val ms = android.os.SystemClock.elapsedRealtime() - t0
-        if (own != null && own.partial && own.durationSeconds >= LONG_VIDEO_SECONDS) {
-            // The quick ANDROID answer is a plain progressive mp4 whose index (the moov box) lists every frame of the video:
-            // a 2 h video makes that several MB the player has to read before the first frame, a 10 h one minutes.
-            // VISIONOS / ANDROID_VR answer with fragmented mp4 / webm that has a tiny index at the start, so for long videos
-            // the upgrade (about 350 ms) is waited for and the video starts from those.
-            val up = upgrade(ctx, videoId, own)
-            if (up != null) {
-                LogRecorder.i("Resolve", "long video (${own.durationSeconds / 60} min): starting from the adaptive streams, ${own.availableQualities.size} -> ${up.availableQualities.size} qualities")
-                own = up
+    /** Player token (bound to the video) and GVS token (bound to the visitor, or to the account id when signed in), as plain strings for LazyLuno. */
+    suspend fun mintPair(videoId: String, visitorData: String, gvsBinding: String = visitorData): Pair<String, String>? {
+        return try {
+            mutex.withLock {
+                try {
+                    ensureReady()
+                    mint(videoId) to mint(gvsBinding)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    LogRecorder.w(TAG, "mint failed (${e.message}), retrying with a fresh attestation")
+                    reset()
+                    ensureReady()
+                    mint(videoId) to mint(gvsBinding)
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LogRecorder.w(TAG, "po token unavailable: ${e.javaClass.simpleName} ${e.message}")
+            null
+        } finally {
+            scheduleIdleRelease()
+        }
+    }
+
+    override suspend fun prewarm(cookie: String?) {
+        try {
+            mutex.withLock { ensureReady() }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            LogRecorder.w(TAG, "prewarm failed: ${e.javaClass.simpleName} ${e.message}")
+        } finally {
+            scheduleIdleRelease()
+        }
+    }
+
+    override suspend fun invalidateAttestation() {
+        mutex.withLock { reset() }
+    }
+
+    override suspend fun close() {
+        mutex.withLock { reset() }
+    }
+
+    private suspend fun reset() {
+        minterReady = false
+        validUntil = 0
+        minted.clear()
+        quick?.close()
+        quick = null
+        withContext(Dispatchers.Main) {
+            main.removeCallbacks(destroyer)
+            webView?.destroy()
+            webView = null
+        }
+    }
+
+    private suspend fun tokens(videoId: String, visitorData: String): PoTokenResult {
+        ensureReady()
+        // player request token is bound to the video, the streaming (GVS) one to the visitor
+        val player = mint(videoId)
+        val gvs = mint(visitorData)
+        return PoTokenResult(player, gvs, visitorData)
+    }
+
+    private suspend fun mint(identifier: String): String {
+        val now = System.currentTimeMillis()
+        minted[identifier]?.let { if (it.second > now) return it.first }
+        val b64 = Base64.encodeToString(identifier.toByteArray(), Base64.NO_WRAP)
+        val token = js("return mintToken(${JSONObject.quote(b64)})", 6_000, "mint")
+        if (token.length < 20) throw IllegalStateException("minter returned a short token")
+        minted[identifier] = token to validUntil
+        return token
+    }
+
+    // ---- attestation ----
+
+    private suspend fun ensureReady() {
+        if (minterReady && System.currentTimeMillis() < validUntil && (webView != null || quick != null)) return
+        val pref = dev.sparkynox.sparkytube.settings.SettingsPrefs.getPoTokenEngine(app)
+        val tryQuick = pref != "WEBVIEW" && LunoJs.available && !(quickBroken && pref == "AUTO")
+        if (tryQuick) {
+            try {
+                attest(true)
+                return
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LogRecorder.w(TAG, "QuickJS attestation failed: ${e.javaClass.simpleName} ${e.message?.take(300)}")
+                reset()
+                if (pref == "QUICKJS") throw e
+                quickBroken = true
+                qPrefs.edit().putLong("quick_broken_until", System.currentTimeMillis() + 3 * 24 * 3600_000L).apply()
+                LogRecorder.i(TAG, "falling back to the WebView engine (QuickJS skipped for 3 days)")
+            }
+        } else if (pref == "QUICKJS") {
+            throw IllegalStateException("QuickJS engine isn't available in this build")
+        }
+        attest(false)
+    }
+
+    private suspend fun attest(useQuick: Boolean) {
+        val t0 = System.currentTimeMillis()
+        minterReady = false
+        minted.clear()
+        if (useQuick) startQuick() else startWebView()
+        engineUsed = if (useQuick) "QuickJS" else "WebView"
+
+        LogRecorder.i(TAG, "attestation started")
+        val challenge = parseChallenge(post("Create", "[\"$REQUEST_KEY\"]"))
+        LogRecorder.i(TAG, "challenge ok in ${System.currentTimeMillis() - t0} ms")
+
+        js(
+            "return await initVm(${JSONObject.quote(challenge.interpreter)}, " +
+                "${JSONObject.quote(challenge.program)}, ${JSONObject.quote(challenge.globalName)})",
+            10_000, "initVm"
+        )
+        val snapshot = js("return await takeSnapshot()", 12_000, "snapshot")
+        LogRecorder.i(TAG, "snapshot ok in ${System.currentTimeMillis() - t0} ms")
+
+        val it = JSONArray(post("GenerateIT", JSONArray().put(REQUEST_KEY).put(snapshot).toString()))
+        val integrity = it.getString(0)
+        val ttlSec = it.optLong(1, 3600)
+        js("return await setupMinter(${JSONObject.quote(integrity)})", 8_000, "setupMinter")
+
+        // refresh a bit before it really expires
+        validUntil = System.currentTimeMillis() + (ttlSec - 600).coerceAtLeast(300) * 1000
+        minterReady = true
+        LogRecorder.i(TAG, "BotGuard ready in ${System.currentTimeMillis() - t0} ms (ttl ${ttlSec}s, $engineUsed)")
+    }
+
+    private class Challenge(val interpreter: String, val program: String, val globalName: String)
+
+    private fun parseChallenge(raw: String): Challenge {
+        val outer = JSONArray(raw)
+        val data = if (outer.length() > 1 && outer.get(1) is String) {
+            // scrambled: base64, every byte + 97
+            val bytes = Base64.decode(outer.getString(1), Base64.DEFAULT)
+            for (i in bytes.indices) bytes[i] = ((bytes[i].toInt() + 97) and 0xFF).toByte()
+            JSONArray(String(bytes, Charsets.UTF_8))
+        } else {
+            outer.getJSONArray(0)
+        }
+        // [messageId, [..script..], url, hash, program, globalName, ...]
+        val scriptParts = data.getJSONArray(1)
+        var interpreter: String? = null
+        for (i in 0 until scriptParts.length()) {
+            val v = scriptParts.opt(i)
+            if (v is String && v.isNotEmpty()) { interpreter = v; break }
+        }
+        return Challenge(
+            interpreter ?: throw IllegalStateException("challenge has no interpreter script"),
+            data.getString(4),
+            data.getString(5),
+        )
+    }
+
+    private suspend fun post(method: String, body: String): String = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("https://www.youtube.com/api/jnn/v1/$method")
+            .header("User-Agent", UA)
+            .header("Accept", "application/json")
+            .header("Origin", "https://www.youtube.com")
+            .header("Referer", "https://www.youtube.com/")
+            .header("x-goog-api-key", API_KEY)
+            .header("x-user-agent", "grpc-web-javascript/0.1")
+            .post(body.toRequestBody("application/json+protobuf".toMediaType()))
+            .build()
+        http.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw IllegalStateException("BotGuard $method returned HTTP ${r.code}")
+            r.body?.string() ?: throw IllegalStateException("BotGuard $method returned nothing")
+        }
+    }
+
+    // ---- webview ----
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private suspend fun startWebView() {
+        withContext(Dispatchers.Main) {
+            main.removeCallbacks(destroyer)
+            if (webView != null) return@withContext
+            pageLoaded = CompletableDeferred()
+            val loaded = pageLoaded
+            val wv = WebView(app)
+            wv.settings.javaScriptEnabled = true
+            wv.addJavascriptInterface(Bridge(), "Android")
+            wv.webChromeClient = object : android.webkit.WebChromeClient() {
+                override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
+                    LogRecorder.i(TAG, "js: ${m.message().take(200)}")
+                    return true
+                }
+            }
+            wv.webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    loaded.complete(Unit)
+                }
+            }
+            // youtube origin so the interpreter sees a normal looking page
+            wv.loadDataWithBaseURL("https://www.youtube.com/", HTML, "text/html", "utf-8", null)
+            webView = wv
+        }
+        kotlinx.coroutines.withTimeoutOrNull(10_000) { pageLoaded.await() }
+            ?: throw IllegalStateException("webview page didn't load")
+    }
+
+    private suspend fun startQuick() {
+        withContext(Dispatchers.Main) { main.removeCallbacks(destroyer) }
+        if (quick != null) return
+        withContext(Dispatchers.IO) {
+            val q = LunoJs(UA)
+            forwardLog(q)
+            if (!q.alive) throw IllegalStateException("QuickJS didn't start (see the log above)")
+            try {
+                q.run(JS_CORE + "\n'ok'", 5_000)
+            } finally {
+                forwardLog(q)
+            }
+            quick = q
+        }
+    }
+
+    // shim output (console.log, "shim miss: ...") goes into the app log, that's what we fix from
+    private fun forwardLog(q: LunoJs) {
+        q.takeLog().lineSequence().filter { it.isNotBlank() }.take(40).forEach { LogRecorder.i(TAG, "qjs: ${it.take(220)}") }
+    }
+
+    private suspend fun js(body: String, timeoutMs: Long, step: String = "js"): String {
+        val q = quick
+        if (q != null) {
+            return withContext(Dispatchers.IO) {
+                try {
+                    q.run("(async function(){ $body })()", timeoutMs)
+                } catch (e: IllegalStateException) {
+                    throw IllegalStateException("$step: ${e.message?.take(400)}")
+                } finally {
+                    forwardLog(q)
+                }
             }
         }
-        if (own != null) {
-            StreamExtractor.cacheResolved(videoId, own)
-            return own
+        val id = ids.incrementAndGet()
+        val d = CompletableDeferred<String>()
+        pending[id] = d
+        try {
+            withContext(Dispatchers.Main) {
+                val wv = webView ?: throw IllegalStateException("webview is gone")
+                wv.evaluateJavascript("run($id, async function(){ $body })", null)
+            }
+            return kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { d.await() }
+                ?: throw IllegalStateException("$step timed out after ${timeoutMs / 1000}s")
+        } finally {
+            pending.remove(id)
         }
-        val pipe = StreamExtractor.resolvePlayableUrl(videoId)
-        LogRecorder.i("Resolve", "LazyLuno failed after $ms ms, NewPipe fallback got=${pipe != null} ($videoId)")
-        return pipe
+    }
+
+    private fun scheduleIdleRelease() {
+        main.removeCallbacks(destroyer)
+        main.postDelayed(destroyer, IDLE_MS)
+    }
+
+    private companion object {
+        const val TAG = "PoToken"
+        const val IDLE_MS = 120_000L
+        const val REQUEST_KEY = "O43z0dpjhgX20SCx4KAo"
+        const val API_KEY = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw"
+        const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+            "Chrome/131.0.0.0 Safari/537.36"
+
+        // the vm calls, shared by the WebView page and LunoJs. no dollar signs in here, it's a kotlin raw string
+        val JS_CORE = """
+var vmFn = null, snap = null, signalOut = [], minter = null;
+function b64ToU8(s) {
+  s = s.replace(/-/g, '+').replace(/_/g, '/');
+  while (s.length % 4) s += '=';
+  var b = atob(s), u = new Uint8Array(b.length);
+  for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+  return u;
+}
+function u8ToB64Url(u) {
+  var s = '';
+  for (var i = 0; i < u.length; i++) s += String.fromCharCode(u[i]);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_');
+}
+async function initVm(interpreter, program, globalName) {
+  (0, eval)(interpreter);
+  vmFn = window[globalName];
+  if (!vmFn || !vmFn.a) throw new Error('BotGuard vm not found: ' + globalName);
+  await new Promise(function (resolve, reject) {
+    try {
+      vmFn.a(program, function (asyncSnapshot, shutdown, passEvent, checkCamera) {
+        snap = asyncSnapshot;
+        resolve();
+      }, true, undefined, function () {}, [[], []]);
+    } catch (e) { reject(e); }
+  });
+  if (!snap) throw new Error('no snapshot function');
+  return 'ok';
+}
+async function takeSnapshot() {
+  signalOut = [];
+  return await new Promise(function (resolve, reject) {
+    try {
+      snap(function (resp) { resolve(resp); }, [undefined, undefined, signalOut, undefined]);
+    } catch (e) { reject(e); }
+  });
+}
+async function setupMinter(integrityB64) {
+  var getMinter = signalOut[0];
+  if (!getMinter) throw new Error('no minter in signal output (slots: ' + signalOut.map(function (x) { return typeof x; }).join(',') + ')');
+  minter = await getMinter(b64ToU8(integrityB64));
+  if (!minter) throw new Error('minter is empty');
+  return 'ok';
+}
+function mintToken(idB64) {
+  return u8ToB64Url(minter(b64ToU8(idB64)));
+}
+"""
+
+        val HTML = """
+<!doctype html><html><head><meta charset="utf-8"></head><body><script>
+""" + JS_CORE + """
+window.onerror = function (m) { console.log('error: ' + m); };
+
+function run(id, fn) {
+  Promise.resolve().then(fn).then(
+    function (r) { Android.done(id, String(r), ''); },
+    function (e) { Android.done(id, '', String((e && (e.stack || e.message)) || e)); }
+  );
+}
+</script></body></html>
+"""
     }
 }
