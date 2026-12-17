@@ -12,8 +12,8 @@ object LunoServer {
 
     // KEY = the same key as in server.py. BASE_URL is only needed with a named tunnel (stable address);
     // with the quick tunnel the address is read from INFO_URL, tunnel.sh pushes it there on every start
-    const val BASE_URL = ""
-    const val KEY = "sparkynox1"
+    const val BASE_URL = "https://reflection-counties-widely-mike.trycloudflare.com"
+    const val KEY = "sparkylol1"
     const val INFO_URL = "https://raw.githubusercontent.com/sparkynox/luno-server-info/main/server.json"
 
     @Volatile var baseUrl: String = BASE_URL
