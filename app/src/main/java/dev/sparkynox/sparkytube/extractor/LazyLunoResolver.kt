@@ -267,26 +267,37 @@ object LazyLunoResolver {
     private val RESCUE_CLIENTS = listOf("TVHTML5_SIMPLY", "MWEB", "WEB_CREATOR", "IOS", "TVHTML5")
     private val racePool = java.util.concurrent.Executors.newCachedThreadPool()
 
-    /** One thread per client, first usable answer wins (blocking, at most 12 s). The slower ones just finish unused. */
+    /**
+     * One thread per client (blocking, at most 8 s). ANDROID_APP is the preferred answer: its urls are the ones that play
+     * reliably, the direct clients are only used when it has nothing (or is slower than 2 s after another one answered).
+     * Taking whoever was first made the player hit refused urls, re-resolve and then skip to the next video.
+     */
     fun race(ctx: Context, videoId: String, clients: List<String>): StreamExtractor.ResolvedStream? {
-        // the queue can't hold null, so every answer (also "nothing") travels in a list
-        val done = java.util.concurrent.LinkedBlockingQueue<List<StreamExtractor.ResolvedStream>>()
+        // the queue can't hold null, so every answer (also "nothing") travels as a pair with a list
+        val done = java.util.concurrent.LinkedBlockingQueue<Pair<String, List<StreamExtractor.ResolvedStream>>>()
         clients.forEach { c ->
             racePool.execute {
                 val r = try { resolve(ctx, videoId, c) } catch (_: Throwable) { null }
-                done.put(if (r != null) listOf(r) else emptyList())
+                done.put(c to (if (r != null) listOf(r) else emptyList()))
             }
         }
-        val deadline = System.currentTimeMillis() + 12_000
+        val preferred = clients.firstOrNull()
+        val deadline = System.currentTimeMillis() + 8_000
         var left = clients.size
+        var other: StreamExtractor.ResolvedStream? = null
+        var otherAt = 0L
         while (left > 0) {
-            val left_ms = deadline - System.currentTimeMillis()
-            if (left_ms <= 0) break
-            val r = done.poll(left_ms, java.util.concurrent.TimeUnit.MILLISECONDS) ?: break
+            var wait = deadline - System.currentTimeMillis()
+            // somebody else answered: the preferred one gets 2 s more, not the whole deadline
+            if (other != null) wait = minOf(wait, otherAt + 2_000 - System.currentTimeMillis())
+            if (wait <= 0) break
+            val (client, r) = done.poll(wait, java.util.concurrent.TimeUnit.MILLISECONDS) ?: break
             left--
-            if (r.isNotEmpty()) return r[0]
+            if (r.isEmpty()) continue
+            if (client == preferred || preferred == null) return r[0]
+            if (other == null) { other = r[0]; otherAt = System.currentTimeMillis() }
         }
-        return null
+        return other
     }
 
     // last try for a logged in user: the signed in clients with a fresh PO token, the same path age-restricted videos use
