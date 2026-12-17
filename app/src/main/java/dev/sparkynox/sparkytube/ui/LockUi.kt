@@ -296,6 +296,10 @@ fun LockSettingsDialog(panic: Boolean, onDismiss: () -> Unit) {
                         }
                         TextButton(onClick = { stage = "NEW" }, modifier = Modifier.padding(top = 8.dp)) { Text("Next") }
                     }
+                    "DONE" -> {
+                        Text(if (panic) "\u2713 Panic lock is set" else "\u2713 App lock is on", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                        LaunchedEffect(Unit) { delay(1300); onDismiss() }
+                    }
                     "NEW" -> SecretEntry(mode, if (panic) "New panic code" else "New code") { s -> first = s; err = null; stage = "CONFIRM" }
                     "CONFIRM" -> SecretEntry(mode, "Enter it again") { s ->
                         if (s != first) { err = "The two codes are different"; stage = "NEW" }
@@ -304,7 +308,7 @@ fun LockSettingsDialog(panic: Boolean, onDismiss: () -> Unit) {
                             scope.launch {
                                 val ok = withContext(Dispatchers.Default) { Privacy.setPanic(ctx, s) }
                                 busy = false
-                                if (ok) { toast("Panic lock set"); onDismiss() }
+                                if (ok) stage = "DONE"
                                 else { err = "The panic code must be different from your app lock code"; stage = "NEW" }
                             }
                         } else {
@@ -312,12 +316,12 @@ fun LockSettingsDialog(panic: Boolean, onDismiss: () -> Unit) {
                             scope.launch {
                                 withContext(Dispatchers.Default) { Privacy.setLock(ctx, mode, s) }
                                 busy = false
-                                toast("App lock on")
-                                onDismiss()
+                                stage = "DONE"
                             }
                         }
                     }
                 }
+                if (busy && stage != "VERIFY") Text("Saving...", Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 err?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 10.dp)) }
             }
         },
