@@ -169,6 +169,9 @@ class SettingsComposeActivity : AppCompatActivity() {
                     val pv = dev.sparkynox.sparkytube.privacy.Privacy
                     if (pv.lockEnabled(this)) "On, ${pv.mode(this).name.lowercase()}" else "Lock the app with your own password, PIN or pattern"
                 }) { lockDialog = "lock" },
+                link("extractor", "Video loading", "ext", {
+                    if (dev.sparkynox.sparkytube.lunoserver.LunoServer.choseServer(this)) "Luno Server" else "LazyLuno Extractor"
+                }) { dev.sparkynox.sparkytube.lunoserver.ExtractorChooser.maybeShow(this, force = true) },
                 link("locklook", "Lock screen look", "image", {
                     val l = dev.sparkynox.sparkytube.privacy.Privacy.look(this)
                     if (l.path == null) "Add an image or a video behind the lock screen" else if (l.video) "Video background" else "Image background"
