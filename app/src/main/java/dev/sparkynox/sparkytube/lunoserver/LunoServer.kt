@@ -10,9 +10,28 @@ import java.util.concurrent.TimeUnit
 // and LazyLuno stays the fallback if the server can't answer.
 object LunoServer {
 
-    // fill these in once server.py is running (the tunnel address and the same key as in server.py)
+    // KEY = the same key as in server.py. BASE_URL is only needed with a named tunnel (stable address);
+    // with the quick tunnel the address is read from INFO_URL, tunnel.sh pushes it there on every start
     const val BASE_URL = ""
     const val KEY = ""
+    const val INFO_URL = "https://raw.githubusercontent.com/sparkynox/luno-server-info/main/server.json"
+
+    @Volatile var baseUrl: String = BASE_URL
+    private var lastRefresh = 0L
+
+    /** Blocking, call off the main thread. At most once a minute unless forced. */
+    fun refreshUrl(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastRefresh < 60_000) return
+        lastRefresh = now
+        try {
+            http.newCall(Request.Builder().url("$INFO_URL?t=$now").build()).execute().use { r ->
+                if (!r.isSuccessful) return
+                val u = JSONObject(r.body?.string().orEmpty()).optString("url").trimEnd('/')
+                if (u.startsWith("https://")) baseUrl = u
+            }
+        } catch (e: Exception) { }
+    }
 
     /** true while "Luno Server" is the picked extractor */
     @Volatile var serverMode = false
@@ -38,15 +57,16 @@ object LunoServer {
 
     /** null = can't be reached (offline, not set up). Blocking, call it off the main thread. */
     fun status(): Status? {
-        if (BASE_URL.isBlank()) return null
+        refreshUrl()
+        if (baseUrl.isBlank()) return null
         return try {
-            val req = Request.Builder().url("$BASE_URL/status").header("X-Api-Key", KEY).build()
+            val req = Request.Builder().url("$baseUrl/status").header("X-Api-Key", KEY).build()
             http.newCall(req).execute().use { r ->
-                if (!r.isSuccessful) return null
+                if (!r.isSuccessful) { refreshUrl(force = true); return null }
                 val j = JSONObject(r.body?.string().orEmpty())
                 if (!j.optBoolean("online", true)) return null
                 Status(j.optInt("ram_used_mb"), j.optInt("ram_total_mb"), j.optInt("connected"), j.optInt("max", 30), j.optString("speed", "Normal"))
             }
-        } catch (e: Exception) { null }
+        } catch (e: Exception) { refreshUrl(force = true); null }
     }
 }
