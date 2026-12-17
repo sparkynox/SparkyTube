@@ -25,13 +25,14 @@ object ServerFallbackResolver {
     // its README). Left blank means the fallback is a no-op — NewPipe
     // failures just fail the same way they did before this existed,
     // nothing breaks if you haven't set this up yet.
-    private const val SERVER_BASE_URL = "" // e.g. "https://sparkytube-resolver.onrender.com"
-    private const val SECRET_KEY = "" // must match SPARKYTUBE_SECRET_KEY on the server
+    // the address and key live in LunoServer now, and the server is only asked when the user picked it
+    private val SERVER_BASE_URL get() = dev.sparkynox.sparkytube.lunoserver.LunoServer.BASE_URL
+    private val SECRET_KEY get() = dev.sparkynox.sparkytube.lunoserver.LunoServer.KEY
 
-    private const val CONNECT_TIMEOUT_MS = 45_000 // generous -- covers a Render free-tier cold start
-    private const val READ_TIMEOUT_MS = 20_000
+    private const val CONNECT_TIMEOUT_MS = 8_000
+    private const val READ_TIMEOUT_MS = 30_000
 
-    fun isConfigured(): Boolean = SERVER_BASE_URL.isNotBlank() && SECRET_KEY.isNotBlank()
+    fun isConfigured(): Boolean = dev.sparkynox.sparkytube.lunoserver.LunoServer.serverMode && SERVER_BASE_URL.isNotBlank() && SECRET_KEY.isNotBlank()
 
     /**
      * Returns the same ResolvedStream shape doResolve() produces, or null
