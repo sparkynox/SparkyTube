@@ -4027,6 +4027,18 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
      * reaching out to a server the person hasn't turned on.
      */
     private suspend fun resolveStream(videoId: String): StreamExtractor.ResolvedStream? {
+        // Luno Server picked in the chooser: ask the yt-dlp phone first, LazyLuno takes over if it can't answer
+        if (dev.sparkynox.sparkytube.lunoserver.LunoServer.serverMode) {
+            val viaServer = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                dev.sparkynox.sparkytube.extractor.ServerFallbackResolver.resolve(videoId)
+            }
+            if (viaServer != null) {
+                StreamExtractor.cacheResolved(videoId, viaServer)
+                dev.sparkynox.sparkytube.logs.LogRecorder.i("Resolve", "Luno Server ok ($videoId)")
+                return viaServer
+            }
+            dev.sparkynox.sparkytube.logs.LogRecorder.w("Resolve", "Luno Server had no answer for $videoId, LazyLuno takes over")
+        }
         val method = dev.sparkynox.sparkytube.settings.SettingsPrefs.getExtractorMethod(this)
         val localServerEnabled = false // local servers were removed from the app
 
@@ -4708,6 +4720,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     override fun onStart() {
         super.onStart()
         dev.sparkynox.sparkytube.privacy.Privacy.onMainStart(this)
+        dev.sparkynox.sparkytube.lunoserver.ExtractorChooser.maybeShow(this)
         netWasUp = networkUp()
         val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return
         val cb = object : android.net.ConnectivityManager.NetworkCallback() {
