@@ -269,9 +269,13 @@ object LazyLunoResolver {
 
     /** One thread per client, first usable answer wins (blocking, at most 12 s). The slower ones just finish unused. */
     fun race(ctx: Context, videoId: String, clients: List<String>): StreamExtractor.ResolvedStream? {
-        val done = java.util.concurrent.LinkedBlockingQueue<StreamExtractor.ResolvedStream?>()
+        // the queue can't hold null, so every answer (also "nothing") travels in a list
+        val done = java.util.concurrent.LinkedBlockingQueue<List<StreamExtractor.ResolvedStream>>()
         clients.forEach { c ->
-            racePool.execute { done.put(try { resolve(ctx, videoId, c) } catch (_: Throwable) { null }) }
+            racePool.execute {
+                val r = try { resolve(ctx, videoId, c) } catch (_: Throwable) { null }
+                done.put(if (r != null) listOf(r) else emptyList())
+            }
         }
         val deadline = System.currentTimeMillis() + 12_000
         var left = clients.size
@@ -280,7 +284,7 @@ object LazyLunoResolver {
             if (left_ms <= 0) break
             val r = done.poll(left_ms, java.util.concurrent.TimeUnit.MILLISECONDS) ?: break
             left--
-            if (r != null) return r
+            if (r.isNotEmpty()) return r[0]
         }
         return null
     }
