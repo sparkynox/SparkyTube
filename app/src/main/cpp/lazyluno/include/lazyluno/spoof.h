@@ -10,7 +10,7 @@
 namespace lazyluno {
 
 enum class ClientType {
-    WEB, ANDROID_APP, IOS, TVHTML5, TV_EMBEDDED, TVHTML5_SIMPLY, MWEB, VISIONOS, WEB_CREATOR, ANDROID_VR,
+    WEB, ANDROID_APP, IOS, TVHTML5, TV_EMBEDDED, TVHTML5_SIMPLY, MWEB, VISIONOS, WEB_CREATOR, ANDROID_VR, TV_SAMSUNG,
 };
 
 // field order matters, client_spoof.cpp uses designated initializers
@@ -32,6 +32,9 @@ struct ClientProfile {
     bool        supportsAgeBypass = false;
     bool        needsEmbedUrl     = false;
     std::string embedUrl;
+    std::string clientScreen;        // e.g. WATCH for visionOS
+    bool        useGapis          = false;  // mobile style call to youtubei.googleapis.com
+    bool        needsVisitorData  = false;  // answers only with a valid visitorData
 };
 
 struct SpoofConfig {
@@ -45,15 +48,16 @@ struct SpoofConfig {
 
     static SpoofConfig defaultConfig() {
         SpoofConfig c;
-        // ANDROID_VR answers with the whole 144p-4K ladder and wants no PO token and no login
-        c.clientOrder = {ClientType::ANDROID_VR, ClientType::TV_EMBEDDED, ClientType::TVHTML5, ClientType::ANDROID_APP, ClientType::IOS};
+        // ANDROID_VR last: its googlevideo urls are 403 for the current 1.65.10 build (yt-dlp, 2026.08.17)
+        c.clientOrder = {ClientType::VISIONOS, ClientType::ANDROID_APP, ClientType::TV_EMBEDDED, ClientType::TVHTML5,
+                         ClientType::IOS, ClientType::ANDROID_VR};
         return c;
     }
     // same list, age bypass first and kept first
     static SpoofConfig ageBypassConfig() {
         SpoofConfig c;
         c.clientOrder = {ClientType::TV_EMBEDDED, ClientType::TVHTML5_SIMPLY, ClientType::TVHTML5,
-                         ClientType::ANDROID_APP, ClientType::IOS};
+                         ClientType::TV_SAMSUNG, ClientType::ANDROID_APP, ClientType::IOS};
         return c;
     }
 };
