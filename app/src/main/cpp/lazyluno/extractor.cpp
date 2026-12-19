@@ -2,6 +2,8 @@
 // Ties it together: player request -> parse -> decipher if a stream came back with signatureCipher.
 
 #include "lazyluno/lazyluno.h"
+#include "lazyluno/embedded.h"
+#include "lazyluno/jsplayer.h"
 
 #include <algorithm>
 #include <mutex>
@@ -51,60 +53,108 @@ std::string findPlayerJsUrl(const std::string& page) {
     return url;
 }
 
+// one player js per process, an Extractor object lives for a single call
+struct PlayerCache {
+    std::mutex mu;
+    std::string url;
+    std::unordered_map<std::string, std::string> js;
+};
+PlayerCache& playerCache() {
+    static PlayerCache c;
+    return c;
+}
+
 } // namespace
 
 struct Extractor::Impl {
     ExtractorConfig cfg;
     AuthCookies auth;
     bool authenticated = false;
-    std::mutex mu;
-    std::string playerJsUrl;
-    std::unordered_map<std::string, std::string> jsCache;
 
     explicit Impl(ExtractorConfig c) : cfg(std::move(c)) {}
 
-    std::string playerJs() {
-        std::lock_guard<std::mutex> l(mu);
-        if (playerJsUrl.empty())
-            playerJsUrl = findPlayerJsUrl(httpGet("https://www.youtube.com", cfg.connectTimeoutMs,
-                                                  cfg.requestTimeoutMs, "youtube homepage"));
-        auto it = jsCache.find(playerJsUrl);
-        if (it != jsCache.end()) return it->second;
-        auto js = httpGet(playerJsUrl, cfg.connectTimeoutMs, cfg.requestTimeoutMs, "player js");
-        jsCache[playerJsUrl] = js;
+    // urlOverride: a player url found elsewhere (the embed page), becomes the current one
+    std::string playerJs(const std::string& urlOverride = {}) {
+        auto& pc = playerCache();
+        std::string url;
+        {
+            std::lock_guard<std::mutex> l(pc.mu);
+            if (!urlOverride.empty()) pc.url = urlOverride;
+            url = pc.url;
+            if (!url.empty()) {
+                auto it = pc.js.find(url);
+                if (it != pc.js.end()) return it->second;
+            }
+        }
+        if (url.empty())
+            url = findPlayerJsUrl(httpGet("https://www.youtube.com", cfg.connectTimeoutMs, cfg.requestTimeoutMs,
+                                          "youtube homepage"));
+        auto js = httpGet(url, cfg.connectTimeoutMs, cfg.requestTimeoutMs, "player js");
+        std::lock_guard<std::mutex> l(pc.mu);
+        pc.url = url;
+        if (pc.js.size() > 2) pc.js.clear();
+        pc.js[url] = js;
         return js;
     }
 
     VideoInfo doFetch(const std::string& videoId) {
-        std::string client;
-        auto json = innertube::playerRequest(videoId, cfg.spoof, authenticated ? &auth : nullptr, cfg.visitorData,
-                                             cfg.connectTimeoutMs, cfg.requestTimeoutMs, cfg.hl, cfg.gl, &client);
+        std::string client, json, note;
+        try {
+            json = innertube::playerRequest(videoId, cfg.spoof, authenticated ? &auth : nullptr, cfg.visitorData,
+                                            cfg.connectTimeoutMs, cfg.requestTimeoutMs, cfg.hl, cfg.gl, &client);
+        } catch (const Error& e) {
+            if (e.code != ErrorCode::AgeRestricted) throw;
+            // every normal client was refused: the embedded player is the way around an age gate
+            json = embedded::fetchPlayer(videoId, cfg.hl, cfg.gl, cfg.connectTimeoutMs, cfg.requestTimeoutMs,
+                                         cfg.spoof.poToken, [&](const std::string& u) { return playerJs(u); }, &note);
+            if (json.empty()) throw Error(ErrorCode::AgeRestricted, std::string(e.what()) + " | " + note);
+            client = "WEB_EMBEDDED_PLAYER";
+        }
         auto info = parser::parsePlayerResponse(json);
 
-        auto needs = [](const Stream& s) { return s.url.compare(0, 2, "s=") == 0; };
-        bool needsCipher = false;
-        for (auto& s : info.adaptiveStreams) needsCipher |= needs(s);
-        for (auto& s : info.muxedStreams) needsCipher |= needs(s);
+        // a ciphered stream is "s=..&url=.." or "url=..&s=..", a usable one starts with http
+        auto ciphered = [](const Stream& s) { return !s.url.empty() && s.url.compare(0, 4, "http") != 0; };
+        // these clients get throttled to a crawl without the n param solved, the app style ones don't care
+        const bool nClient = client != "ANDROID" && client != "IOS" && client != "ANDROID_VR" && client != "VISIONOS";
+        auto hasN = [](const Stream& s) {
+            return s.url.find("&n=") != std::string::npos || s.url.find("?n=") != std::string::npos;
+        };
 
-        if (needsCipher && cfg.fetchPlayerJs) {
+        bool needsJs = false;
+        for (auto& s : info.adaptiveStreams) needsJs |= ciphered(s) || (nClient && hasN(s));
+        for (auto& s : info.muxedStreams) needsJs |= ciphered(s) || (nClient && hasN(s));
+
+        if (needsJs && cfg.fetchPlayerJs) {
             // a cipher that can't be solved only costs those streams, the plain ones are still fine
             try {
                 auto js = playerJs();
                 auto fix = [&](Stream& s) {
-                    if (!needs(s)) return;
-                    try { s.url = cipher::decipher(s.url, js); } catch (const std::exception&) {}
+                    if (s.url.empty()) return;
+                    if (!ciphered(s) && !(nClient && hasN(s))) return;
+                    try {
+                        if (ciphered(s)) {
+                            s.url = cipher::decipher(s.url, js);
+                        } else {
+                            s.url = cipher::solveThrottle(s.url, js, &note);
+                        }
+                    } catch (const std::exception& e) {
+                        note += std::string("fix:") + e.what() + " ";
+                    }
                 };
                 for (auto& s : info.adaptiveStreams) fix(s);
                 for (auto& s : info.muxedStreams) fix(s);
-            } catch (const std::exception&) {}
+            } catch (const std::exception& e) {
+                note += std::string("js:") + e.what() + " ";
+            }
         }
         // anything still ciphered is unusable, drop it instead of handing the player a broken url
-        auto dead = [&](const Stream& s) { return s.url.empty() || needs(s); };
+        auto dead = [&](const Stream& s) { return s.url.empty() || ciphered(s); };
         info.adaptiveStreams.erase(std::remove_if(info.adaptiveStreams.begin(), info.adaptiveStreams.end(), dead),
                                    info.adaptiveStreams.end());
         info.muxedStreams.erase(std::remove_if(info.muxedStreams.begin(), info.muxedStreams.end(), dead),
                                 info.muxedStreams.end());
         info.tags.push_back("client:" + client);  // read back by the JNI layer
+        if (!note.empty()) info.tags.push_back("note:" + note);
         return info;
     }
 };
