@@ -115,6 +115,7 @@ Java_dev_sparkynox_sparkytube_extractor_LazyLuno_nativeResolve(JNIEnv* env, jobj
                 else if (n == "ANDROID_VR" || n == "VR") cfg.spoof.clientOrder.push_back(ClientType::ANDROID_VR);
                 else if (n == "WEB_CREATOR") cfg.spoof.clientOrder.push_back(ClientType::WEB_CREATOR);
                 else if (n == "WEB") cfg.spoof.clientOrder.push_back(ClientType::WEB);
+                else if (n == "TV_SAMSUNG") cfg.spoof.clientOrder.push_back(ClientType::TV_SAMSUNG);
                 else if (n == "AGE") cfg.spoof.authFirst = true;  // age-restricted: signed in clients first
                 i = j + 1;
             }
