@@ -111,9 +111,9 @@ ClientProfile getClientProfile(ClientType type) {
             .clientVersion  = "7.20260707.07.00",
             .clientId       = "7",
             .platform       = "TV",
-            .userAgent      = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) "
-                              "AppleWebKit/538.1 (KHTML, like Gecko) "
-                              "Version/6.0 TV Safari/538.1",
+            // Cobalt UA, same as yt-dlp's current "tv" client
+            .userAgent      = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold "
+                              "(unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)",
             .apiKey         = "",              // TV clients don't need key
             .innertubeHost  = "www.youtube.com",
             .requiresPoToken   = false,
@@ -181,24 +181,51 @@ ClientProfile getClientProfile(ClientType type) {
         };
 
     // ── VISIONOS ──────────────────────────────────────────────────────────────
+    // Values from NewPipeExtractor ClientsConstants (2026-12-15). No PO token, no login, complete files.
+    // Needs a valid visitorData, is called on youtubei.googleapis.com with X-Goog-Api-Format-Version: 2.
+    // "Made for kids" videos are not served by this client.
     case ClientType::VISIONOS:
         return {
             .type           = ClientType::VISIONOS,
             .clientName     = "VISIONOS",
-            // values from EchoMusic's measured client list: the only one that serves complete files, no PO token, no login
-            .clientVersion  = "0.1",
+            .clientVersion  = "1.04",
             .clientId       = "101",
             .osName         = "visionOS",
-            .osVersion      = "1.3.21O771",
+            .osVersion      = "26.6.0.23O770",
             .deviceMake     = "Apple",
-            .deviceModel    = "RealityDevice14,1",
-            .platform       = "",
-            .userAgent      = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
-                              "(KHTML, like Gecko) Version/18.0 Safari/605.1.15",
-            .apiKey         = "AIzaSyB-63vPrdThhKuerbB2N_l7Kwwcxj6yUAc",
-            .innertubeHost  = "www.youtube.com",
+            .deviceModel    = "RealityDevice17,1",
+            .platform       = "MOBILE",
+            .userAgent      = "com.google.visionos.youtube/1.04(RealityDevice17,1; U; CPU visionOS 26_6_0 "
+                              "like Mac OS X; US)",
+            .apiKey         = "",
+            .innertubeHost  = "youtubei.googleapis.com",
             .requiresPoToken   = false,
             .supportsAgeBypass = false,
+            .needsEmbedUrl     = false,
+            .clientScreen      = "WATCH",
+            .useGapis          = true,
+            .needsVisitorData  = true,
+        };
+
+    // ── TV_SAMSUNG ────────────────────────────────────────────────────────────
+    // yt-dlp's default client (tv_samsung): TVHTML5 as a Samsung Tizen TV.
+    case ClientType::TV_SAMSUNG:
+        return {
+            .type           = ClientType::TV_SAMSUNG,
+            .clientName     = "TVHTML5",
+            .clientVersion  = "5.20260707",
+            .clientId       = "7",
+            .osName         = "Tizen",
+            .osVersion      = "2.4.0",
+            .deviceMake     = "Samsung",
+            .deviceModel    = "UKS9800",
+            .platform       = "TV",
+            .userAgent      = "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 "
+                              "(KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+            .apiKey         = "",
+            .innertubeHost  = "www.youtube.com",
+            .requiresPoToken   = false,
+            .supportsAgeBypass = true,
             .needsEmbedUrl     = false,
         };
 
@@ -246,6 +273,8 @@ std::string buildInnertubeContext(const ClientProfile& p,
     if (!p.platform.empty())   client["platform"]   = p.platform;
     if (p.androidSdkVersion)   client["androidSdkVersion"] = p.androidSdkVersion;
     if (!visitorData.empty())  client["visitorData"]= visitorData;
+
+    if (!p.clientScreen.empty()) client["clientScreen"] = p.clientScreen;
 
     // TV_EMBEDDED specific: announce this is an embedded player
     if (p.needsEmbedUrl && !p.embedUrl.empty()) {
