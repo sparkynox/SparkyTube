@@ -4,6 +4,8 @@
 
 #include "lazyluno/lazyluno.h"
 
+#include <mutex>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -11,6 +13,16 @@ namespace lazyluno {
 namespace innertube {
 
 static constexpr auto INNERTUBE_BASE = "https://www.youtube.com/youtubei/v1";
+static constexpr auto INNERTUBE_GAPIS_BASE = "https://youtubei.googleapis.com/youtubei/v1";
+
+static std::string randomId(size_t n) {
+    static const char kAlpha[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    static thread_local std::mt19937 rng{std::random_device{}()};
+    std::uniform_int_distribution<size_t> d(0, sizeof(kAlpha) - 2);
+    std::string r;
+    for (size_t i = 0; i < n; ++i) r += kAlpha[d(rng)];
+    return r;
+}
 
 static std::vector<std::pair<std::string, std::string>>
 buildHeaders(const ClientProfile& client, const AuthCookies* auth, const std::string& visitorData) {
@@ -19,9 +31,13 @@ buildHeaders(const ClientProfile& client, const AuthCookies* auth, const std::st
     h.push_back({"X-YouTube-Client-Name", client.clientId});
     h.push_back({"X-YouTube-Client-Version", client.clientVersion});
     h.push_back({"User-Agent", client.userAgent});
-    h.push_back({"Origin", "https://www.youtube.com"});
-    h.push_back({"X-Origin", "https://www.youtube.com"});
-    h.push_back({"Referer", "https://www.youtube.com/"});
+    if (client.useGapis) {
+        h.push_back({"X-Goog-Api-Format-Version", "2"});
+    } else {
+        h.push_back({"Origin", "https://www.youtube.com"});
+        h.push_back({"X-Origin", "https://www.youtube.com"});
+        h.push_back({"Referer", "https://www.youtube.com/"});
+    }
     if (!visitorData.empty()) h.push_back({"X-Goog-Visitor-Id", visitorData});
 
     if (auth && auth->hasAuth()) {
@@ -68,6 +84,51 @@ static bool isVideoUnavailable(const std::string& j) {
     return j.find("\"VIDEO_NOT_FOUND\"") != std::string::npos || j.find("\"REMOVED\"") != std::string::npos;
 }
 
+// the player answered for another video (happens on bad IPs / proxies, see NewPipe#8713)
+static bool wrongVideo(const std::string& j, const std::string& videoId) {
+    auto p = j.find("\"videoDetails\"");
+    if (p == std::string::npos) return false;  // nothing to compare, leave it to the stream check
+    auto q = j.find("\"videoId\":\"", p);
+    if (q == std::string::npos) return false;
+    q += 11;
+    return j.compare(q, videoId.size(), videoId) != 0;
+}
+
+// playabilityStatus based age gate check, the text search above stays as a second net
+static bool playabilityAgeGated(const std::string& j) {
+    auto p = j.find("\"playabilityStatus\"");
+    if (p == std::string::npos) return false;
+    auto seg = j.substr(p, 600);
+    return seg.find("AGE_CHECK_REQUIRED") != std::string::npos ||
+           seg.find("AGE_VERIFICATION_REQUIRED") != std::string::npos ||
+           seg.find("desktopLegacyAgeGateReason") != std::string::npos;
+}
+
+// visitorData for the clients that refuse to answer without one. One per process, fetched once
+static std::string fetchVisitorData(const ClientProfile& profile, int connectMs, int timeoutMs, const std::string& hl,
+                                    const std::string& gl) {
+    static std::mutex mu;
+    static std::string cached;
+    std::lock_guard<std::mutex> l(mu);
+    if (!cached.empty()) return cached;
+
+    std::string body = buildInnertubeContext(profile, "", "", hl, gl);
+    http::Request req;
+    req.method = "POST";
+    req.url = std::string(profile.useGapis ? INNERTUBE_GAPIS_BASE : INNERTUBE_BASE) + "/visitor_id?prettyPrint=false";
+    req.body = body;
+    req.headers = buildHeaders(profile, nullptr, "");
+    req.connectTimeoutMs = connectMs;
+    req.timeoutMs = timeoutMs;
+    auto resp = http::perform(req);
+    if (!resp.ok()) return {};
+    auto p = resp.body.find("\"visitorData\":\"");
+    if (p == std::string::npos) return {};
+    p += 15;
+    cached = resp.body.substr(p, resp.body.find('"', p) - p);
+    return cached;
+}
+
 // the streamingData object of an answer, "" if there is none. Brace matching that skips strings
 static std::string streamingDataOf(const std::string& j) {
     auto p = j.find("\"streamingData\"");
@@ -110,20 +171,24 @@ std::string playerRequest(const std::string& videoId, const SpoofConfig& spoof, 
         // the player PO token only goes to the clients that check it
         const bool wantsPot = !spoof.poToken.empty() && t != ClientType::ANDROID_APP && t != ClientType::IOS &&
                               t != ClientType::ANDROID_VR;
-        std::string body = buildInnertubeContext(profile, visitorData, wantsPot ? spoof.poToken : std::string{}, hl, gl);
+        std::string vd = visitorData;
+        if (vd.empty() && profile.needsVisitorData) vd = fetchVisitorData(profile, connectTimeoutMs, requestTimeoutMs, hl, gl);
+        std::string body = buildInnertubeContext(profile, vd, wantsPot ? spoof.poToken : std::string{}, hl, gl);
         body.pop_back();  // drop the closing } and add the rest of the request
         body += ",\"videoId\":\"" + videoId + "\"";
+        if (profile.useGapis) body += ",\"cpn\":\"" + randomId(16) + "\"";
         body += ",\"contentCheckOk\":true,\"racyCheckOk\":true";
         body += ",\"playbackContext\":{\"contentPlaybackContext\":{\"html5Preference\":\"HTML5_PREF_WANTS\"}}}";
 
-        std::string url = std::string(INNERTUBE_BASE) + "/player";
+        std::string url = std::string(profile.useGapis ? INNERTUBE_GAPIS_BASE : INNERTUBE_BASE) + "/player";
         url += profile.apiKey.empty() ? "?prettyPrint=false" : "?key=" + profile.apiKey + "&prettyPrint=false";
+        if (profile.useGapis) url += "&t=" + randomId(12) + "&id=" + videoId;
 
         http::Request req;
         req.method = "POST";
         req.url = url;
         req.body = body;
-        req.headers = buildHeaders(profile, withAuth ? auth : nullptr, visitorData);
+        req.headers = buildHeaders(profile, withAuth ? auth : nullptr, vd);
         req.connectTimeoutMs = connectTimeoutMs;
         req.timeoutMs = requestTimeoutMs;
 
@@ -133,7 +198,11 @@ std::string playerRequest(const std::string& videoId, const SpoofConfig& spoof, 
                         (resp.error.empty() ? "" : "(" + resp.error + ")") + " ";
             return {};
         }
-        if (looksAgeGated(resp.body)) tAgeGate = true;
+        if (wrongVideo(resp.body, videoId)) {
+            lastNote += profile.clientName + ":wrong-video ";
+            return {};
+        }
+        if (playabilityAgeGated(resp.body) || looksAgeGated(resp.body)) tAgeGate = true;
         if (isVideoUnavailable(resp.body))
             throw Error(ErrorCode::VideoUnavailable, "video " + videoId + " is unavailable");
         if (!hasStreams(resp.body)) {
