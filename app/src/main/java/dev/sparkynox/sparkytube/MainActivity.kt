@@ -631,7 +631,14 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                             // failing) or we don't know which video it
                             // was -- move on instead of sitting frozen.
                             consecutivePlayerErrorCount = 0
-                            advanceToNextVideo(force = true)
+                            dev.sparkynox.sparkytube.logs.LogRecorder.w("Player", "gave up on ${failedVideoId} after repeated errors (autoplay=$lastOpenAuto): ${error.errorCodeName}")
+                            if (!lastOpenAuto && failedVideoId != null) {
+                                // you tapped this video, so another one must not start by itself: stay and offer a retry
+                                retryVideoId = failedVideoId
+                                showRetryBar("Couldn't play this video", true)
+                            } else {
+                                advanceToNextVideo(force = true)
+                            }
                         }
                     }
                 })
@@ -2192,8 +2199,6 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         pollHandler.post(urlPollRunnable)
 
         handleSendIntent(intent)
-        // once per launch (onCreate), not on every resume
-        window.decorView.postDelayed({ if (!isFinishing && !isDestroyed) showBreakNotice() }, 800)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -2268,21 +2273,6 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 resolved.title.ifBlank { videoId }, chosenOption.label, videoId
             )
         }
-    }
-
-    // dev message, shown on every launch. edit the text here, remove the call in onCreate to bring it back to normal
-    private fun showBreakNotice() {
-        dev.sparkynox.sparkytube.ui.showMessagePopup(
-            this,
-            emote = dev.sparkynox.sparkytube.ui.Emote.EMPTY,
-            title = "A message from the dev",
-            message = "SparkyNox is back!\n\n" +
-                "Thanks to everyone who stuck around during the break. " +
-                "Updates and fixes for SparkyTube are starting again.\n\n" +
-                "- SparkyNox",
-            confirmText = "OK",
-            cancelable = false,
-        )
     }
 
     private fun maybeWarnVpn() {
@@ -2654,11 +2644,17 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     }
 
     // shared by the old dialog and the player settings sheet
+    // where the video really is. While it is still loading (or stalled) the player says 0:00 although it was told to start later
+    private fun bestPosition(): Long {
+        val cur = mediaController?.currentPosition ?: 0L
+        return if (controllerVideoId != null && lastGoodPosId == controllerVideoId && cur < 2_000 && lastGoodPos > cur) lastGoodPos else cur
+    }
+
     private fun applyQuality(which: Int) {
         val chosen = currentQualities.getOrNull(which) ?: return
         currentQualityLabel = chosen.label
         val currentTitle = mediaController?.mediaMetadata?.title?.toString() ?: ""
-        val resumePosition = mediaController?.currentPosition ?: 0L
+        val resumePosition = bestPosition()
         playOnController(streamUrl = chosen.url, title = currentTitle, isHls = false, startPositionMs = resumePosition, audioUrl = chosen.audioUrl, videoId = lastResolvedVideoId)
     }
 
@@ -2712,7 +2708,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 currentAudioTrackLabel = chosen.label
                 val currentQuality = currentQualities.firstOrNull { it.label == currentQualityLabel }
                 val currentTitle = mediaController?.mediaMetadata?.title?.toString() ?: ""
-                val resumePosition = mediaController?.currentPosition ?: 0L
+                val resumePosition = bestPosition()
                 if (currentQuality != null) {
                     playOnController(
                         streamUrl = currentQuality.url,
@@ -3469,7 +3465,11 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     // autoplay / Play next while the mini player is showing: the next video plays in the mini player, the watch page stays closed
     private var keepMiniOnce = false
 
+    // true when the video running now was started by autoplay / next, not by a tap
+    private var lastOpenAuto = false
+
     private fun openVideo(videoId: String, title: String, playlistId: String? = null, auto: Boolean = false, back: Boolean = false) {
+        lastOpenAuto = auto
         restoreBars()
         val stayMini = auto && isMiniPlayerActive && videoId != lastResolvedVideoId
         // Play next while in picture-in-picture: the video keeps filling the PiP window, the watch page stays closed
@@ -4027,18 +4027,6 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
      * reaching out to a server the person hasn't turned on.
      */
     private suspend fun resolveStream(videoId: String): StreamExtractor.ResolvedStream? {
-        // Luno Server picked in the chooser: ask the yt-dlp phone first, LazyLuno takes over if it can't answer
-        if (dev.sparkynox.sparkytube.lunoserver.LunoServer.serverMode) {
-            val viaServer = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                dev.sparkynox.sparkytube.extractor.ServerFallbackResolver.resolve(videoId)
-            }
-            if (viaServer != null) {
-                StreamExtractor.cacheResolved(videoId, viaServer)
-                dev.sparkynox.sparkytube.logs.LogRecorder.i("Resolve", "Luno Server ok ($videoId)")
-                return viaServer
-            }
-            dev.sparkynox.sparkytube.logs.LogRecorder.w("Resolve", "Luno Server had no answer for $videoId, LazyLuno takes over")
-        }
         val method = dev.sparkynox.sparkytube.settings.SettingsPrefs.getExtractorMethod(this)
         val localServerEnabled = false // local servers were removed from the app
 
@@ -4720,7 +4708,6 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     override fun onStart() {
         super.onStart()
         dev.sparkynox.sparkytube.privacy.Privacy.onMainStart(this)
-        dev.sparkynox.sparkytube.lunoserver.ExtractorChooser.maybeShow(this)
         netWasUp = networkUp()
         val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return
         val cb = object : android.net.ConnectivityManager.NetworkCallback() {
