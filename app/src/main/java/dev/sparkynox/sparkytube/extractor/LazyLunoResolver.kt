@@ -264,7 +264,7 @@ object LazyLunoResolver {
     }
 
     private val RACE_CLIENTS = listOf("ANDROID_APP", "ANDROID_VR", "VISIONOS")
-    private val RESCUE_CLIENTS = listOf("TVHTML5_SIMPLY", "MWEB", "WEB_CREATOR", "IOS", "TVHTML5")
+    private val RESCUE_CLIENTS = listOf("TV_SAMSUNG", "TVHTML5_SIMPLY", "MWEB", "WEB_CREATOR", "IOS", "TVHTML5")
     private val racePool = java.util.concurrent.Executors.newCachedThreadPool()
 
     /**
