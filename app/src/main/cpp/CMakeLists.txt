@@ -41,10 +41,17 @@ add_library(lazyluno SHARED
     lazyluno/cipher.cpp
     lazyluno/url_utils.cpp
     lazyluno/auth.cpp
-    lazyluno/http.cpp)
-target_include_directories(lazyluno PRIVATE lazyluno/include third_party)
+    lazyluno/http.cpp
+    lazyluno/jsplayer.cpp
+    lazyluno/embedded.cpp
+    third_party/quickjs/quickjs.c
+    third_party/quickjs/dtoa.c
+    third_party/quickjs/libregexp.c
+    third_party/quickjs/libunicode.c)
+target_include_directories(lazyluno PRIVATE lazyluno/include third_party third_party/quickjs)
+target_compile_definitions(lazyluno PRIVATE _GNU_SOURCE)
 target_compile_options(lazyluno PRIVATE -O2 -Wall -Wno-c++20-designator)
-target_link_options(lazyluno PRIVATE -Wl,-z,max-page-size=16384)
+target_link_options(lazyluno PRIVATE -Wl,-z,max-page-size=16384 -Wl,-Bsymbolic)
 target_link_libraries(lazyluno ${log-lib})
 
 # LunoViewer: headless JS (QuickJS + a small browser shim) so the BotGuard po token doesn't need a WebView
