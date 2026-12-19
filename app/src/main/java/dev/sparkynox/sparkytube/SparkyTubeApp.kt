@@ -11,7 +11,6 @@ class SparkyTubeApp : Application() {
             runCatching { java.io.File("/proc/self/cmdline").readText().trim('\u0000') }.getOrDefault("")
         if (proc.endsWith(":phoenix")) return
         dev.sparkynox.sparkytube.privacy.Privacy.install(this)
-        dev.sparkynox.sparkytube.lunoserver.LunoServer.load(this)
 
         // Logs (Settings > Logs): starts recording a fresh session log
         // immediately, and installs the crash handler so any uncaught
