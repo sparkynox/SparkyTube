@@ -178,7 +178,10 @@ std::string playerRequest(const std::string& videoId, const SpoofConfig& spoof, 
         body += ",\"videoId\":\"" + videoId + "\"";
         if (profile.useGapis) body += ",\"cpn\":\"" + randomId(16) + "\"";
         body += ",\"contentCheckOk\":true,\"racyCheckOk\":true";
-        body += ",\"playbackContext\":{\"contentPlaybackContext\":{\"html5Preference\":\"HTML5_PREF_WANTS\"}}}";
+        std::string stsPart;
+        if (t == ClientType::TV_DOWNGRADED && !spoof.sts.empty() && spoof.sts != "0")
+            stsPart = ",\"signatureTimestamp\":" + spoof.sts;
+        body += ",\"playbackContext\":{\"contentPlaybackContext\":{\"html5Preference\":\"HTML5_PREF_WANTS\"" + stsPart + "}}}";
 
         std::string url = std::string(profile.useGapis ? INNERTUBE_GAPIS_BASE : INNERTUBE_BASE) + "/player";
         url += profile.apiKey.empty() ? "?prettyPrint=false" : "?key=" + profile.apiKey + "&prettyPrint=false";
@@ -210,12 +213,15 @@ std::string playerRequest(const std::string& videoId, const SpoofConfig& spoof, 
             return {};
         }
         if (usedClient) *usedClient = profile.clientName;
+        spoof.usedTvDowngraded = (t == ClientType::TV_DOWNGRADED);
         return resp.body;
     };
 
     // the signed in TV client is the one that plays age-restricted videos for an adult account
-    static const ClientType kAuthClients[] = {ClientType::TVHTML5, ClientType::TV_EMBEDDED, ClientType::WEB_CREATOR,
-                                              ClientType::MWEB, ClientType::WEB};
+    std::vector<ClientType> kAuthClients = {ClientType::TVHTML5, ClientType::TV_EMBEDDED, ClientType::WEB_CREATOR,
+                                            ClientType::MWEB, ClientType::WEB};
+    // the downgraded TV client only works with its sts, so it is only asked when there is one
+    if (!spoof.sts.empty()) kAuthClients.insert(kAuthClients.begin(), ClientType::TV_DOWNGRADED);
     if (spoof.authFirst && auth && auth->hasAuth()) {
         for (auto t : kAuthClients) {
             auto r = tryClient(t, true);
