@@ -207,6 +207,24 @@ ClientProfile getClientProfile(ClientType type) {
             .needsVisitorData  = true,
         };
 
+    // ── TV_DOWNGRADED ─────────────────────────────────────────────────────────
+    // yt-dlp's client for signed in sessions (age-restricted videos too): an older TVHTML5 build that still answers
+    // with direct urls. Needs the signatureTimestamp of the tcl player and the account cookies, no PO token.
+    case ClientType::TV_DOWNGRADED:
+        return {
+            .type           = ClientType::TV_DOWNGRADED,
+            .clientName     = "TVHTML5",
+            .clientVersion  = "5.20260707",
+            .clientId       = "7",
+            .platform       = "TV",
+            .userAgent      = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+            .apiKey         = "",
+            .innertubeHost  = "www.youtube.com",
+            .requiresPoToken   = false,
+            .supportsAgeBypass = true,
+            .needsEmbedUrl     = false,
+        };
+
     // ── TV_SAMSUNG ────────────────────────────────────────────────────────────
     // yt-dlp's default client (tv_samsung): TVHTML5 as a Samsung Tizen TV.
     case ClientType::TV_SAMSUNG:
