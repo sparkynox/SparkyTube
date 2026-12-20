@@ -36,7 +36,7 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
         val total = uri.getQueryParameter("clen")?.toLongOrNull()
         if (!shouldChunk(uri) || total == null || total <= 0) {
             passthrough = true
-            return upstream.open(dataSpec)
+            return openUp(dataSpec)
         }
         passthrough = false
         pos = dataSpec.position
@@ -76,11 +76,32 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
             "ANDROID" -> "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip"
             "IOS" -> "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
             "TVHTML5", "TVHTML5_SIMPLY_EMBEDDED_PLAYER", "TVHTML5_SIMPLY" ->
-                "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/6.0 TV Safari/538.1"
+                "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)"
+            "MWEB" -> "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Mobile Safari/537.36"
+            "WEB" -> "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36"
+            "WEB_EMBEDDED_PLAYER" ->
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)"
             else -> return s
         }
         if (s.httpRequestHeaders.keys.any { it.equals("User-Agent", ignoreCase = true) }) return s
         return s.buildUpon().setHttpRequestHeaders(s.httpRequestHeaders + ("User-Agent" to ua)).build()
+    }
+
+    // a refusal from googlevideo goes to the log with what the url carried, the status alone says too little
+    private fun openUp(s: DataSpec): Long {
+        try {
+            return upstream.open(s)
+        } catch (e: androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+            val u = s.uri
+            if (u.host?.endsWith("googlevideo.com") == true) {
+                val ua = s.httpRequestHeaders.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: "default"
+                dev.sparkynox.sparkytube.logs.LogRecorder.w("GVideo",
+                    "HTTP ${e.responseCode} c=${u.getQueryParameter("c")} itag=${u.getQueryParameter("itag")} " +
+                        "pot=${u.getQueryParameter("pot")?.length ?: 0} n=${u.getQueryParameter("n")} " +
+                        "sig=${u.getQueryParameter("sig") != null} ratebypass=${u.getQueryParameter("ratebypass")} ua=${ua.take(40)}")
+            }
+            throw e
+        }
     }
 
     private fun openChunk() {
@@ -98,7 +119,7 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
             .setHttpRequestHeaders(s.httpRequestHeaders)
             .setFlags(s.flags)
             .build()
-        upstream.open(chunkSpec)
+        openUp(chunkSpec)
         chunkOpen = true
     }
 
