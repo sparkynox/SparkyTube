@@ -124,7 +124,23 @@ object LazyLunoResolver {
         return result
     }
 
-    private class S(val url: String, val mime: String, val h: Int, val bitrate: Long, val kind: String)
+    private class S(
+        val url: String, val mime: String, val h: Int, val bitrate: Long, val kind: String,
+        // dub info of an audio stream (empty on single language videos)
+        val atId: String = "", val atName: String = "", val atDef: Boolean = false,
+    )
+
+    // youtube marks the dub in the url too: xtags=acont=original:lang=hi-IN
+    private fun xtags(url: String): String =
+        Regex("[?&]xtags=([^&]*)").find(url)?.groupValues?.get(1)?.let { java.net.URLDecoder.decode(it, "UTF-8") } ?: ""
+
+    private fun trackKey(s: S): String = s.atId.ifEmpty { xtags(s.url) }
+
+    private fun isOriginal(list: List<S>): Boolean =
+        list.any { it.atName.contains("original", true) || xtags(it.url).contains("acont=original") }
+
+    private fun bestAudio(list: List<S>): S? =
+        list.filter { it.mime.contains("mp4") }.maxByOrNull { it.bitrate } ?: list.maxByOrNull { it.bitrate }
 
     private fun withPot(url: String, pot: String?): String =
         // the TV clients don't take a PO token, a foreign one on their urls only risks a refusal
@@ -158,7 +174,11 @@ object LazyLunoResolver {
                         withUrl++
                         val mime = f.optString("mimeType")
                         val kind = if (isMuxed) "muxed" else if (mime.startsWith("audio")) "audio" else "video"
-                        all += S(withPot(url, pot), mime, f.optInt("height"), f.optLong("bitrate"), kind)
+                        val at = f.optJSONObject("audioTrack")
+                        all += S(
+                            withPot(url, pot), mime, f.optInt("height"), f.optLong("bitrate"), kind,
+                            at?.optString("id").orEmpty(), at?.optString("displayName").orEmpty(), at?.optBoolean("audioIsDefault") == true,
+                        )
                     }
                 }
                 scan(muxed, true)
@@ -185,7 +205,10 @@ object LazyLunoResolver {
         for (i in 0 until arr.length()) {
             val s = arr.getJSONObject(i)
             val url = s.optString("url")
-            if (url.isNotEmpty()) all += S(withPot(url, pot), s.optString("mime"), s.optInt("h"), s.optLong("bitrate"), s.optString("kind"))
+            if (url.isNotEmpty()) all += S(
+                withPot(url, pot), s.optString("mime"), s.optInt("h"), s.optLong("bitrate"), s.optString("kind"),
+                s.optString("atid"), s.optString("atname"), s.optBoolean("atdef"),
+            )
         }
         return all
     }
@@ -199,10 +222,27 @@ object LazyLunoResolver {
             return StreamExtractor.ResolvedStream(url = hls, title = title, isHls = true, durationSeconds = duration, isLive = live)
         }
 
-        val audios = all.filter { it.kind == "audio" }
+        val allAudios = all.filter { it.kind == "audio" }
+        // more than one dub: the original language plays by default (the best bitrate one is often an english dub)
+        val tracks = allAudios.filter { trackKey(it).isNotEmpty() }.groupBy { trackKey(it) }
+        val defaultTrack = tracks.entries.firstOrNull { isOriginal(it.value) }
+            ?: tracks.entries.firstOrNull { e -> e.value.any { it.atDef } }
+            ?: tracks.entries.firstOrNull()
+        val multiDub = tracks.size > 1 && defaultTrack != null
+        val audios = if (multiDub) defaultTrack!!.value else allAudios
         // m4a muxes cleanly into the download mp4, so it wins over opus when both are there
-        val audio = audios.filter { it.mime.contains("mp4") }.maxByOrNull { it.bitrate }
-            ?: audios.maxByOrNull { it.bitrate }
+        val audio = bestAudio(audios)
+        val trackOptions = if (!multiDub) emptyList() else tracks.entries.mapIndexed { i, e ->
+            val orig = isOriginal(e.value)
+            val raw = e.value.firstOrNull { it.atName.isNotEmpty() }?.atName
+                ?: Regex("lang=([^:]+)").find(xtags(e.value.first().url))?.groupValues?.get(1)
+                ?: "Track ${i + 1}"
+            StreamExtractor.AudioTrackOption(
+                label = if (orig && !raw.contains("original", true)) "$raw (original)" else raw,
+                url = bestAudio(e.value)!!.url,
+                isOriginal = orig,
+            )
+        }.sortedByDescending { it.isOriginal }
 
         val dataSaver = SettingsPrefs.isDataSaverEnabled(ctx)
         val wanted = StreamExtractor.preferredQualityTarget()
@@ -239,6 +279,7 @@ object LazyLunoResolver {
             availableQualities = list, isLive = live,
             defaultAudioUrl = def.audioUrl, defaultQualityLabel = def.label,
             downloadAudios = downloads,
+            availableAudioTracks = trackOptions,
             partial = partial,
         )
     }
