@@ -69,6 +69,19 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
 
     // googlevideo ties a url to the client that asked for it (c=ANDROID, c=IOS ...), so the UA has to match
     private fun withClientUa(s: DataSpec): DataSpec {
+        // lzua=tvd: LazyLuno's signed in TV client, it has its own UA. The marker is not a googlevideo param, drop it
+        if (s.uri.getQueryParameter("lzua") != null) {
+            val marker = s.uri.getQueryParameter("lzua")
+            val b = Uri.Builder().scheme(s.uri.scheme).encodedAuthority(s.uri.encodedAuthority).encodedPath(s.uri.encodedPath)
+            for (name in s.uri.queryParameterNames) {
+                if (name == "lzua") continue
+                for (v in s.uri.getQueryParameters(name)) b.appendQueryParameter(name, v)
+            }
+            var out = s.buildUpon().setUri(b.build())
+            if (marker == "tvd" && s.httpRequestHeaders.keys.none { it.equals("User-Agent", ignoreCase = true) })
+                out = out.setHttpRequestHeaders(s.httpRequestHeaders + ("User-Agent" to "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"))
+            return out.build()
+        }
         val c = s.uri.getQueryParameter("c") ?: return s
         val host = s.uri.host ?: return s
         if (!host.endsWith("googlevideo.com")) return s
