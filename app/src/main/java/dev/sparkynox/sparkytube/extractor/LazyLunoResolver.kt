@@ -127,7 +127,8 @@ object LazyLunoResolver {
     private class S(val url: String, val mime: String, val h: Int, val bitrate: Long, val kind: String)
 
     private fun withPot(url: String, pot: String?): String =
-        if (pot == null || !url.contains("googlevideo.com") || url.contains("pot=")) url
+        // the TV clients don't take a PO token, a foreign one on their urls only risks a refusal
+        if (pot == null || !url.contains("googlevideo.com") || url.contains("pot=") || url.contains("c=TVHTML5")) url
         else url + (if (url.contains('?')) "&" else "?") + "pot=" + android.net.Uri.encode(pot)
 
     /**
