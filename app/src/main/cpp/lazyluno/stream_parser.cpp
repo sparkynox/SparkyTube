@@ -72,6 +72,12 @@ static Stream parseFormat(const json& f) {
     s.audioSampleRate = (int) num(f, "audioSampleRate");
     s.audioChannels = (int) num(f, "audioChannels");
     if (s.type == StreamType::Audio) s.audioBitrate = (int) s.bitrate;
+    if (f.contains("audioTrack") && f["audioTrack"].is_object()) {
+        auto& at = f["audioTrack"];
+        s.audioTrackId = str(at, "id");
+        s.audioTrackName = str(at, "displayName");
+        s.audioIsDefault = at.contains("audioIsDefault") && at["audioIsDefault"].is_boolean() && at["audioIsDefault"].get<bool>();
+    }
 
     if (f.contains("initRange")) {
         s.initStart = (int) num(f["initRange"], "start");
