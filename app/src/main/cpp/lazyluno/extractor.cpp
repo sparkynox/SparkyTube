@@ -154,6 +154,7 @@ struct Extractor::Impl {
             return s.url.find("&n=") != std::string::npos || s.url.find("?n=") != std::string::npos;
         };
 
+        const size_t total = info.adaptiveStreams.size() + info.muxedStreams.size();
         bool needsJs = false;
         for (auto& s : info.adaptiveStreams) needsJs |= ciphered(s) || (nClient && hasN(s));
         for (auto& s : info.muxedStreams) needsJs |= ciphered(s) || (nClient && hasN(s));
@@ -187,6 +188,12 @@ struct Extractor::Impl {
                                    info.adaptiveStreams.end());
         info.muxedStreams.erase(std::remove_if(info.muxedStreams.begin(), info.muxedStreams.end(), dead),
                                 info.muxedStreams.end());
+        if (client == "WEB_EMBEDDED_PLAYER" && info.adaptiveStreams.empty() && info.muxedStreams.empty()) {
+            // an answer without a single usable stream is a failure, not a success
+            std::string why = "embedded: 0 usable streams (" + std::to_string(total) + " in the answer";
+            if (json.find("serverAbrStreamingUrl") != std::string::npos) why += ", sabr only";
+            throw Error(ErrorCode::AgeRestricted, why + ") " + note);
+        }
         info.tags.push_back("client:" + client);  // read back by the JNI layer
         if (!note.empty()) info.tags.push_back("note:" + note);
         return info;
