@@ -10,6 +10,7 @@
 #include <map>
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 
 namespace lazyluno {
 
@@ -163,6 +164,14 @@ struct Extractor::Impl {
             // a cipher that can't be solved only costs those streams, the plain ones are still fine
             try {
                 auto js = playerJs();
+                {
+                    // one pass over the player for everything this answer needs
+                    std::vector<std::string> sigs, ns;
+                    for (auto* v : {&info.adaptiveStreams, &info.muxedStreams})
+                        for (auto& st : *v)
+                            if (ciphered(st) || (nClient && hasN(st))) cipher::collect(st.url, sigs, ns);
+                    jsplayer::warm(js, sigs, ns);
+                }
                 int sigOk = 0, sigBad = 0, nOk = 0, nBad = 0;
                 auto addOnce = [&](const std::string& t) {
                     if (!t.empty() && note.find(t) == std::string::npos) note += t + " ";
