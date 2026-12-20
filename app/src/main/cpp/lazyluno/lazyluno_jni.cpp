@@ -62,12 +62,18 @@ http::Response callKotlin(const http::Request& r) {
 }
 
 json streamJson(const Stream& s) {
-    return {
+    json j = {
         {"itag", s.itag}, {"url", s.url}, {"mime", s.mimeType}, {"codec", s.codec},
         {"w", s.width}, {"h", s.height}, {"fps", s.fps}, {"q", s.qualityLabel},
         {"bitrate", s.bitrate}, {"len", s.contentLength},
         {"kind", s.isVideoOnly() ? "video" : s.isAudioOnly() ? "audio" : "muxed"},
     };
+    if (!s.audioTrackId.empty()) {
+        j["atid"] = s.audioTrackId;
+        j["atname"] = s.audioTrackName;
+        j["atdef"] = s.audioIsDefault;
+    }
+    return j;
 }
 
 } // namespace
