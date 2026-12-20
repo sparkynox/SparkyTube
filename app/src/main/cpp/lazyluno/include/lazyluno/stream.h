@@ -31,6 +31,10 @@ struct Stream {
     int             audioSampleRate = 0;
     int             audioChannels   = 0;
     int             audioBitrate    = 0;   // bps
+    // multi language videos: which dub this is
+    std::string     audioTrackId;
+    std::string     audioTrackName;
+    bool            audioIsDefault  = false;
 
     // Both
     int64_t         bitrate         = 0;   // bps
