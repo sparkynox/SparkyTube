@@ -118,7 +118,8 @@ object LazyLunoResolver {
         lastErrorMessage = null
         LogRecorder.i(
             TAG, "ok in ${System.currentTimeMillis() - t0} ms, client=${o.optString("client")}, " +
-                "qualities: ${result.availableQualities.joinToString { it.label }}"
+                "qualities: ${result.availableQualities.joinToString { it.label }}" +
+                o.optString("note").let { if (it.isBlank()) "" else ", note: $it" }
         )
         return result
     }
