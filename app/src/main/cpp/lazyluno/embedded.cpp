@@ -56,6 +56,7 @@ std::string fetchPlayer(const std::string& videoId, const std::string& hl, const
     page.connectTimeoutMs = connectMs;
     page.timeoutMs = timeoutMs;
     auto pr = http::perform(page);
+    if (!pr.ok()) pr = http::perform(page);  // one retry, mobile data drops now and then
     if (!pr.ok()) { say("embed-page:HTTP" + std::to_string(pr.status)); return {}; }
 
     std::string visitor = grab(pr.body, "visitorData");
@@ -71,7 +72,7 @@ std::string fetchPlayer(const std::string& videoId, const std::string& hl, const
             std::string js = getJs(jsUrl);
             if (!js.empty()) sts = jsplayer::signatureTimestamp(js);
         } catch (const std::exception& e) {
-            say(std::string("player-js:") + e.what());
+            say(std::string("player-js:") + e.what() + " [" + jsPath.substr(0, 70) + "]");
         }
     }
 
@@ -91,7 +92,7 @@ std::string fetchPlayer(const std::string& videoId, const std::string& hl, const
     cpc["html5Preference"] = "HTML5_PREF_WANTS";
     if (!sts.empty() && sts != "0") cpc["signatureTimestamp"] = std::stoi(sts);
     if (!hostFlags.empty()) cpc["encryptedHostFlags"] = hostFlags;
-    if (!poToken.empty()) body["serviceIntegrityDimensions"]["poToken"] = poToken;
+    (void)poToken;  // the GVS token is for googlevideo urls only, sending it here breaks the player request
 
     http::Request req;
     req.method = "POST";
