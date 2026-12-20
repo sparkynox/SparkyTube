@@ -163,21 +163,33 @@ struct Extractor::Impl {
             // a cipher that can't be solved only costs those streams, the plain ones are still fine
             try {
                 auto js = playerJs();
+                int sigOk = 0, sigBad = 0, nOk = 0, nBad = 0;
+                auto addOnce = [&](const std::string& t) {
+                    if (!t.empty() && note.find(t) == std::string::npos) note += t + " ";
+                };
                 auto fix = [&](Stream& s) {
                     if (s.url.empty()) return;
-                    if (!ciphered(s) && !(nClient && hasN(s))) return;
+                    const bool wasCiphered = ciphered(s);
+                    if (!wasCiphered && !(nClient && hasN(s))) return;
                     try {
-                        if (ciphered(s)) {
+                        std::string before = s.url, nNote;
+                        if (wasCiphered) {
                             s.url = cipher::decipher(s.url, js);
+                            ++sigOk;
                         } else {
-                            s.url = cipher::solveThrottle(s.url, js, &note);
+                            s.url = cipher::solveThrottle(s.url, js, &nNote);
+                            if (nNote.empty() && s.url != before) ++nOk; else { ++nBad; addOnce(nNote); }
                         }
                     } catch (const std::exception& e) {
-                        note += std::string("fix:") + e.what() + " ";
+                        ++sigBad;
+                        addOnce(std::string("sig:") + e.what());
                     }
                 };
                 for (auto& s : info.adaptiveStreams) fix(s);
                 for (auto& s : info.muxedStreams) fix(s);
+                note += "[of " + std::to_string(total) + " streams: sig " + std::to_string(sigOk) + "/" +
+                        std::to_string(sigOk + sigBad) + ", n " + std::to_string(nOk) + "/" +
+                        std::to_string(nOk + nBad) + "] ";
             } catch (const std::exception& e) {
                 note += std::string("js:") + e.what() + " ";
             }
