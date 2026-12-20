@@ -43,6 +43,7 @@ add_library(lazyluno SHARED
     lazyluno/auth.cpp
     lazyluno/http.cpp
     lazyluno/jsplayer.cpp
+    lazyluno/ejs_scripts.cpp
     lazyluno/embedded.cpp
     third_party/quickjs/quickjs.c
     third_party/quickjs/dtoa.c
