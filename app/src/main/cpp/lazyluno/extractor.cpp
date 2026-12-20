@@ -6,6 +6,8 @@
 #include "lazyluno/jsplayer.h"
 
 #include <algorithm>
+#include <chrono>
+#include <map>
 #include <mutex>
 #include <unordered_map>
 
@@ -79,17 +81,26 @@ struct Extractor::Impl {
         std::string url;
         {
             std::lock_guard<std::mutex> l(pc.mu);
-            if (!urlOverride.empty()) pc.url = urlOverride;
-            url = pc.url;
+            url = urlOverride.empty() ? pc.url : urlOverride;
             if (!url.empty()) {
                 auto it = pc.js.find(url);
-                if (it != pc.js.end()) return it->second;
+                if (it != pc.js.end()) {
+                    pc.url = url;
+                    return it->second;
+                }
             }
         }
         if (url.empty())
             url = findPlayerJsUrl(httpGet("https://www.youtube.com", cfg.connectTimeoutMs, cfg.requestTimeoutMs,
                                           "youtube homepage"));
-        auto js = httpGet(url, cfg.connectTimeoutMs, cfg.requestTimeoutMs, "player js");
+        // 2 MB over mobile data, give it more time than a normal api call and one more try
+        int slow = cfg.requestTimeoutMs < 25000 ? 25000 : cfg.requestTimeoutMs;
+        std::string js;
+        try {
+            js = httpGet(url, cfg.connectTimeoutMs, slow, "player js");
+        } catch (const std::exception&) {
+            js = httpGet(url, cfg.connectTimeoutMs, slow, "player js");
+        }
         std::lock_guard<std::mutex> l(pc.mu);
         pc.url = url;
         if (pc.js.size() > 2) pc.js.clear();
@@ -105,8 +116,31 @@ struct Extractor::Impl {
         } catch (const Error& e) {
             if (e.code != ErrorCode::AgeRestricted) throw;
             // every normal client was refused: the embedded player is the way around an age gate
-            json = embedded::fetchPlayer(videoId, cfg.hl, cfg.gl, cfg.connectTimeoutMs, cfg.requestTimeoutMs,
-                                         cfg.spoof.poToken, [&](const std::string& u) { return playerJs(u); }, &note);
+            // the racing clients all end up here at the same moment, only the first one does the work
+            static std::mutex embMu;
+            struct Seen { std::chrono::steady_clock::time_point at; std::string json, note; };
+            static std::map<std::string, Seen> seen;
+            std::lock_guard<std::mutex> l(embMu);
+            auto now = std::chrono::steady_clock::now();
+            auto it = seen.find(videoId);
+            if (it == seen.end() || now - it->second.at > std::chrono::seconds(60)) {
+                Seen sv;
+                sv.at = now;
+                auto getJs = [&](const std::string& u) {
+                    try {
+                        return playerJs(u);
+                    } catch (const std::exception&) {
+                        if (u.empty()) throw;
+                        return playerJs();  // the embed page's url failed, the homepage one still works
+                    }
+                };
+                sv.json = embedded::fetchPlayer(videoId, cfg.hl, cfg.gl, cfg.connectTimeoutMs, cfg.requestTimeoutMs,
+                                                cfg.spoof.poToken, getJs, &sv.note);
+                if (seen.size() > 8) seen.clear();
+                it = seen.insert_or_assign(videoId, std::move(sv)).first;
+            }
+            json = it->second.json;
+            note = it->second.note;
             if (json.empty()) throw Error(ErrorCode::AgeRestricted, std::string(e.what()) + " | " + note);
             client = "WEB_EMBEDDED_PLAYER";
         }
