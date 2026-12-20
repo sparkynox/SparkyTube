@@ -220,8 +220,9 @@ ClientProfile getClientProfile(ClientType type) {
             .deviceMake     = "Samsung",
             .deviceModel    = "UKS9800",
             .platform       = "TV",
-            .userAgent      = "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 "
-                              "(KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+            // same UA as TVHTML5: both come back as c=TVHTML5 and the player sends one UA per client name
+            .userAgent      = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold "
+                              "(unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)",
             .apiKey         = "",
             .innertubeHost  = "www.youtube.com",
             .requiresPoToken   = false,
