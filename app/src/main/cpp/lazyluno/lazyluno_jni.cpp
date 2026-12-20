@@ -134,10 +134,15 @@ Java_dev_sparkynox_sparkytube_extractor_LazyLuno_nativeResolve(JNIEnv* env, jobj
         VideoInfo info = ex.fetchVideo(jstr(env, jvid));
 
         std::string client;
-        for (auto& t : info.tags) if (t.rfind("client:", 0) == 0) client = t.substr(7);
+        std::string note;
+        for (auto& t : info.tags) {
+            if (t.rfind("client:", 0) == 0) client = t.substr(7);
+            else if (t.rfind("note:", 0) == 0) note = t.substr(5);
+        }
 
         out["ok"] = true;
         out["client"] = client;
+        out["note"] = note;
         out["title"] = info.title;
         out["author"] = info.channelName;
         out["durationMs"] = info.durationMs;
