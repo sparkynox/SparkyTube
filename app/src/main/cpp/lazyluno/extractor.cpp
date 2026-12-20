@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <map>
+#include <stdexcept>
 #include <mutex>
 #include <unordered_map>
 #include <vector>
@@ -77,7 +78,7 @@ struct Extractor::Impl {
     explicit Impl(ExtractorConfig c) : cfg(std::move(c)) {}
 
     // urlOverride: a player url found elsewhere (the embed page), becomes the current one
-    std::string playerJs(const std::string& urlOverride = {}) {
+    std::string playerJs(const std::string& urlOverride = {}, bool makeCurrent = true) {
         auto& pc = playerCache();
         std::string url;
         {
@@ -86,7 +87,7 @@ struct Extractor::Impl {
             if (!url.empty()) {
                 auto it = pc.js.find(url);
                 if (it != pc.js.end()) {
-                    pc.url = url;
+                    if (makeCurrent) pc.url = url;
                     return it->second;
                 }
             }
@@ -103,16 +104,48 @@ struct Extractor::Impl {
             js = httpGet(url, cfg.connectTimeoutMs, slow, "player js");
         }
         std::lock_guard<std::mutex> l(pc.mu);
-        pc.url = url;
+        if (makeCurrent) pc.url = url;
         if (pc.js.size() > 2) pc.js.clear();
         pc.js[url] = js;
         return js;
     }
 
+    // the tcl player variant of the current player id: its signatureTimestamp (8 digits, ends in 001) is what the
+    // downgraded TV client has to send, and the same js solves that client's urls
+    std::string tvDowngradedUrl() {
+        auto& pc = playerCache();
+        std::string base;
+        {
+            std::lock_guard<std::mutex> l(pc.mu);
+            base = pc.url;
+        }
+        if (base.empty())
+            base = findPlayerJsUrl(httpGet("https://www.youtube.com", cfg.connectTimeoutMs, cfg.requestTimeoutMs,
+                                           "youtube homepage"));
+        auto p = base.find("/s/player/");
+        if (p == std::string::npos) throw std::runtime_error("no player id in " + base.substr(0, 60));
+        p += 10;
+        std::string id = base.substr(p, base.find('/', p) - p);
+        // yt-dlp special-cases this id to the tv flavour of the tcl player
+        std::string path = id == "75013312" ? "tv-player-ias-tcl.vflset/tv-player-ias-tcl.js"
+                                            : "player_ias_tcl.vflset/en_US/base.js";
+        return "https://www.youtube.com/s/player/" + id + "/" + path;
+    }
+
     VideoInfo doFetch(const std::string& videoId) {
-        std::string client, json, note;
+        std::string client, json, note, tvUrl;
+        SpoofConfig spoof = cfg.spoof;
+        if (authenticated && spoof.authFirst && cfg.fetchPlayerJs) {
+            try {
+                tvUrl = tvDowngradedUrl();
+                spoof.sts = jsplayer::signatureTimestamp(playerJs(tvUrl, false));
+            } catch (const std::exception& e) {
+                note += std::string("tv-sts:") + e.what() + " ";
+                spoof.sts.clear();
+            }
+        }
         try {
-            json = innertube::playerRequest(videoId, cfg.spoof, authenticated ? &auth : nullptr, cfg.visitorData,
+            json = innertube::playerRequest(videoId, spoof, authenticated ? &auth : nullptr, cfg.visitorData,
                                             cfg.connectTimeoutMs, cfg.requestTimeoutMs, cfg.hl, cfg.gl, &client);
         } catch (const Error& e) {
             if (e.code != ErrorCode::AgeRestricted) throw;
@@ -163,7 +196,7 @@ struct Extractor::Impl {
         if (needsJs && cfg.fetchPlayerJs) {
             // a cipher that can't be solved only costs those streams, the plain ones are still fine
             try {
-                auto js = playerJs();
+                auto js = spoof.usedTvDowngraded ? playerJs(tvUrl, false) : playerJs();
                 {
                     // one pass over the player for everything this answer needs
                     std::vector<std::string> sigs, ns;
@@ -202,6 +235,12 @@ struct Extractor::Impl {
             } catch (const std::exception& e) {
                 note += std::string("js:") + e.what() + " ";
             }
+        }
+        // the player sends the UA of this client with the url, marked so ChunkedDataSource can pick it
+        if (spoof.usedTvDowngraded) {
+            for (auto* v : {&info.adaptiveStreams, &info.muxedStreams})
+                for (auto& st : *v)
+                    if (st.url.compare(0, 4, "http") == 0) st.url += "&lzua=tvd";
         }
         // anything still ciphered is unusable, drop it instead of handing the player a broken url
         auto dead = [&](const Stream& s) { return s.url.empty() || ciphered(s); };
