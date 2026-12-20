@@ -6,6 +6,7 @@
 #include "lazyluno/jsplayer.h"
 
 #include <string>
+#include <vector>
 
 namespace lazyluno {
 namespace cipher {
@@ -45,6 +46,31 @@ std::string urlEncode(const std::string& s) {
 }
 
 } // namespace
+
+void collect(const std::string& in, std::vector<std::string>& sigs, std::vector<std::string>& ns) {
+    std::string url = in;
+    if (in.compare(0, 4, "http") != 0) {
+        size_t i = 0;
+        while (i < in.size()) {
+            size_t amp = in.find('&', i);
+            if (amp == std::string::npos) amp = in.size();
+            std::string part = in.substr(i, amp - i);
+            if (part.compare(0, 2, "s=") == 0) sigs.push_back(urlDecode(part.substr(2)));
+            else if (part.compare(0, 4, "url=") == 0) url = urlDecode(part.substr(4));
+            i = amp + 1;
+        }
+    }
+    size_t q = url.find('?');
+    if (q == std::string::npos) return;
+    for (size_t i = q; i < url.size(); ++i) {
+        if ((url[i] == '?' || url[i] == '&') && url.compare(i + 1, 2, "n=") == 0) {
+            size_t end = url.find('&', i + 1);
+            if (end == std::string::npos) end = url.size();
+            ns.push_back(urlDecode(url.substr(i + 3, end - i - 3)));
+            break;
+        }
+    }
+}
 
 std::string solveThrottle(const std::string& url, const std::string& js, std::string* note) {
     // n is a query param of the googlevideo url, find it without touching the rest
