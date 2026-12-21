@@ -1039,6 +1039,7 @@
 /sponsors/ads/*$image
 /squaread.jpg$image
 /sr/*/SAFEFRAME.html?ule=$subdocument,third-party
+/static/relevantyield/*
 /stickyad.js$script
 /storage/js/videojs.sda.js$script
 /style_ad.css$stylesheet
@@ -8598,6 +8599,7 @@ _800x80_
 ||bitwarden.com/plsbl/
 ||blockworks.co/_vercel/insights/
 ||bmoharris.com/www/assets/analytics/loader.js
+||bmwblog.com/1MvdRufwopDv.js
 ||boldin.com/rails/arrival
 ||bonprix.*/ajax/landmarks/
 ||bonprix.*/ajax/marketing-parameters/
