@@ -483,6 +483,20 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 bindVideoSurface()
                 controller.addListener(object : Player.Listener {
                     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                        dev.sparkynox.sparkytube.logs.LogRecorder.d("Player", "playWhenReady=$playWhenReady reason=$reason")
+                        // first seconds of an autoplay video: a pause nobody asked for (audio focus hiccup between the
+                        // two items) is undone, a real tap on pause sets userInitiatedPause and is left alone
+                        if (!playWhenReady && reason != Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST &&
+                            !userInitiatedPause && android.os.SystemClock.elapsedRealtime() - autoStartedAt < 10_000
+                        ) {
+                            pollHandler.postDelayed({
+                                val c = mediaController
+                                if (c != null && !userInitiatedPause && !c.playWhenReady && c.currentMediaItem != null) {
+                                    dev.sparkynox.sparkytube.logs.LogRecorder.w("Player", "autoplay came up paused (reason $reason), resuming")
+                                    c.play()
+                                }
+                            }, 400L)
+                        }
                         // notification / lockscreen pause comes in as USER_REQUEST,
                         // audio focus loss etc. don't, so those can still be force-resumed
                         if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
@@ -1948,6 +1962,12 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private fun playNextFromEnd(next: dev.sparkynox.sparkytube.homefeed.HomeFeedItem) {
         val id = next.videoId ?: return
         advancePendingAt = android.os.SystemClock.elapsedRealtime()
+        autoStartedAt = advancePendingAt
+        // the finished video stays loaded while the next one resolves, a tap on play in that gap restarted it
+        mediaController?.let {
+            userInitiatedPause = false
+            it.clearMediaItems()
+        }
         val wasVisible = nav.watchVisible
         openVideo(id, next.title, next.playlistId, auto = true)
         if (!wasVisible) nav.watchVisible = false
@@ -1955,6 +1975,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     // set when autoplay picks a video, so a second "ended" for the old one can't override that pick
     private var advancePendingAt = 0L
+    private var autoStartedAt = 0L
 
     private var lastStatsAt = 0L
 
@@ -3643,7 +3664,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         restoreBars()
         nav.watchVisible = false
         nav.watchDrag = 0f
-        if (isNativePlaybackActive) {
+        // another video is still extracting while the old one sits paused in the player: that page is being closed
+        val extractingOther = isResolving && lastResolvedVideoId != null && lastResolvedVideoId != controllerVideoId
+        if (isNativePlaybackActive && !extractingOther) {
             enterMiniPlayerMode()
             if (!isMiniPlayerActive) {
                 stopNativePlayback()
@@ -3654,6 +3677,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             resolveGeneration++
             isResolving = false
             binding.loadingSpinner.visibility = View.GONE
+            dev.sparkynox.sparkytube.player.LoadingNotification.cancel(this)
+            if (isNativePlaybackActive) stopNativePlayback()
             nav.closeWatch()
         }
     }
@@ -4105,6 +4130,21 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         }
         keepMiniOnce = false
 
+        // a different video is opening: the old one stops right now, it must not keep playing underneath while this
+        // one extracts (on a slow network that is many seconds of two videos at once)
+        if (videoId != controllerVideoId) {
+            mediaController?.let { c ->
+                if (c.currentMediaItem != null && c.playWhenReady) {
+                    controllerVideoId?.let { id ->
+                        if (c.duration > 0) dev.sparkynox.sparkytube.history.WatchHistoryStore.savePosition(this, id, c.currentPosition, c.duration)
+                    }
+                    c.pause()
+                }
+            }
+        }
+        // opened through the watch page (nav knows this video): closing that page cancels the extraction
+        val viaNav = nav.watchId == videoId
+
         // every way of starting a video ends up here, so this is the one place that fetches the
         // SponsorBlock segments (they used to be fetched only from the old WebView bridge path,
         // which feed taps, autoplay and the Compose screens never go through)
@@ -4130,8 +4170,18 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         binding.exoPlayerView.findViewById<android.widget.TextView>(R.id.exo_speed_btn)?.text = formatSpeedLabel(1f)
         lifecycleScope.launch {
             val resolved = resolveStream(videoId)
-            isResolving = false
-            binding.loadingSpinner.visibility = View.GONE
+            // a stale result must not touch the state of the newer call that is running
+            if (myGeneration == resolveGeneration) {
+                isResolving = false
+                binding.loadingSpinner.visibility = View.GONE
+            }
+
+            if (myGeneration == resolveGeneration && viaNav && nav.watchId != videoId) {
+                // closed while it was extracting: close means close, nothing starts on screen afterwards
+                dev.sparkynox.sparkytube.logs.LogRecorder.d("Player", "closed during extraction, dropping $videoId")
+                dev.sparkynox.sparkytube.player.LoadingNotification.cancel(this@MainActivity)
+                return@launch
+            }
 
             if (myGeneration != resolveGeneration) {
                 // A newer video started loading while this one was still
