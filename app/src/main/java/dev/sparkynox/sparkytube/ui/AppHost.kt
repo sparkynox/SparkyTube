@@ -6,6 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.setValue
@@ -106,7 +109,24 @@ fun AppHost(
                 needsLogin = false, loggedIn = home.loggedIn, emptyHint = "Nothing here.",
                 onOpen = onOpen, onMore = onMore, onLogin = onLogin,
             )
-        } else when (nav.tab) {
+        } else androidx.compose.animation.AnimatedContent(
+            targetState = nav.tab,
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = {
+                // slide in from the side the tab sits on, a little scale and fade on top
+                val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(260, delayMillis = 60)) +
+                    androidx.compose.animation.slideInHorizontally(
+                        androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 380f),
+                    ) { it / 6 * dir } +
+                    androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(260), initialScale = 0.96f))
+                    .togetherWith(
+                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140)) +
+                            androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(200)) { -it / 8 * dir },
+                    )
+            },
+            label = "tabs",
+        ) { tab -> when (tab) {
             NavViewModel.Tab.HOME -> {
                 LaunchedEffect(Unit) { home.onShown() }
                 HomeFeedScreen(home, onOpen = onOpen, onMore = onMore, onLogin = onLogin, nav = nav, onAddAccount = onAddAccount)
@@ -135,7 +155,7 @@ fun AppHost(
                 onOpenPage = { title, browseId -> nav.push(title, FeedState.Source.Browse(browseId)) },
                 onDownloads = onOpenDownloads,
             )
-        }
+        } }
 
         nav.channels.lastOrNull()?.let { ch ->
             ChannelScreen(
@@ -351,51 +371,73 @@ private fun LibraryRow(title: String, subtitle: String, onClick: () -> Unit) {
     }
 }
 
-/** The bottom bar, in Compose now. Selection comes from [NavViewModel.tab]. Kept slim: 56dp. */
+/** The bottom bar: a floating glass pill, the highlight slides to the chosen tab on a spring. */
 @Composable
 fun AppNavBar(selected: NavViewModel.Tab, onSelect: (NavViewModel.Tab) -> Unit) {
-    androidx.compose.material3.Surface(
-        color = dev.sparkynox.sparkytube.lunokit.glass.glassColor(MaterialTheme.colorScheme.surfaceContainer, 0.6f),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-            listOf(
-                Triple(NavViewModel.Tab.HOME, R.drawable.nav_home, "Home"),
-                Triple(NavViewModel.Tab.SHORTS, R.drawable.nav_shorts, "Shorts"),
-                Triple(NavViewModel.Tab.SUBS, R.drawable.nav_subs, "Subs"),
-                Triple(NavViewModel.Tab.LIBRARY, R.drawable.nav_library, "Library"),
-            ).forEach { (tab, icon, label) ->
-                val on = selected == tab
-                val pop by androidx.compose.animation.core.animateFloatAsState(
-                    if (on) 1.12f else 1f,
-                    androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 380f),
-                    label = "navPop",
+    val tabs = listOf(
+        Triple(NavViewModel.Tab.HOME, R.drawable.nav_home, "Home"),
+        Triple(NavViewModel.Tab.SHORTS, R.drawable.nav_shorts, "Shorts"),
+        Triple(NavViewModel.Tab.SUBS, R.drawable.nav_subs, "Subs"),
+        Triple(NavViewModel.Tab.LIBRARY, R.drawable.nav_library, "Library"),
+    )
+    val idx = tabs.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+    val cs = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+        Surface(
+            shape = RoundedCornerShape(30.dp),
+            color = dev.sparkynox.sparkytube.lunokit.glass.glassColor(cs.surfaceContainerHigh, 0.86f),
+            tonalElevation = 2.dp,
+            shadowElevation = 10.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            BoxWithConstraints(Modifier.fillMaxWidth().height(62.dp).padding(5.dp)) {
+                val itemW = maxWidth / tabs.size
+                val x by androidx.compose.animation.core.animateDpAsState(
+                    itemW * idx,
+                    androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 320f),
+                    label = "navX",
                 )
-                Column(
-                    Modifier.weight(1f).fillMaxHeight()
-                        .clickable(
-                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                            indication = null,
-                        ) { onSelect(tab) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    androidx.compose.foundation.layout.Box(Modifier.graphicsLayer { scaleX = pop; scaleY = pop }) {
-                        if (on) {
-                            ShapedIconBox(34.dp, MaterialTheme.colorScheme.primaryContainer) {
-                                Icon(painterResource(icon), label, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                            }
-                        } else {
-                            androidx.compose.foundation.layout.Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-                                Icon(painterResource(icon), contentDescription = label, Modifier.size(22.dp))
-                            }
+                // the highlight that travels between the tabs
+                Box(
+                    Modifier.offset(x = x).width(itemW).fillMaxHeight()
+                        .clip(RoundedCornerShape(26.dp)).background(cs.primaryContainer),
+                )
+                Row(Modifier.fillMaxSize()) {
+                    tabs.forEachIndexed { i, (tab, icon, label) ->
+                        val sel by androidx.compose.animation.core.animateFloatAsState(
+                            if (i == idx) 1f else 0f,
+                            androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 400f),
+                            label = "navSel",
+                        )
+                        Column(
+                            Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(26.dp))
+                                .clickable(
+                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                    indication = null,
+                                ) { onSelect(tab) },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                painterResource(icon), label,
+                                Modifier.size(24.dp).graphicsLayer {
+                                    val sc = 1f + 0.14f * sel
+                                    scaleX = sc; scaleY = sc
+                                    // the unselected icon sits in the middle, the label only appears with the highlight
+                                    translationY = 7.dp.toPx() * (1f - sel)
+                                },
+                                tint = androidx.compose.ui.graphics.lerp(cs.onSurfaceVariant, cs.onPrimaryContainer, sel.coerceIn(0f, 1f)),
+                            )
+                            Text(
+                                label, style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold, color = cs.onPrimaryContainer,
+                                modifier = Modifier.graphicsLayer {
+                                    alpha = sel.coerceIn(0f, 1f)
+                                    translationY = 5.dp.toPx() * (1f - sel)
+                                },
+                            )
                         }
                     }
-                    Text(
-                        label, style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
         }
