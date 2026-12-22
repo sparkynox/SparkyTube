@@ -5,6 +5,7 @@ package dev.sparkynox.sparkytube.ui
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material.icons.filled.MoreVert
@@ -224,13 +225,29 @@ internal fun VideoCard(item: HomeFeedItem, onOpen: () -> Unit, onMore: () -> Uni
     val chId = item.channelId
     val chTap = if (chId != null) Modifier.clickable { openChannel(chId) } else Modifier
     val openMenu = LocalOpenMenu.current
-    // every card fades in and rises a little the first time it shows up
+    // every card rises, grows and fades in on a spring the first time it shows up
     val enter = remember { androidx.compose.animation.core.Animatable(0f) }
-    LaunchedEffect(Unit) { enter.animateTo(1f, androidx.compose.animation.core.tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+    LaunchedEffect(Unit) { enter.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 170f)) }
+    // and shrinks a little under the finger
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by press.collectIsPressedAsState()
+    val pressScale by androidx.compose.animation.core.animateFloatAsState(
+        if (pressed) 0.965f else 1f,
+        androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 500f),
+        label = "cardPress",
+    )
     Column(
         modifier.fillMaxWidth()
-            .graphicsLayer { alpha = enter.value; translationY = (1f - enter.value) * 48f }
-            .combinedClickable(onClick = onOpen, onLongClick = onMore).padding(horizontal = 12.dp),
+            .graphicsLayer {
+                alpha = enter.value.coerceIn(0f, 1f)
+                translationY = (1f - enter.value) * 56f
+                val sc = pressScale * (0.94f + 0.06f * enter.value)
+                scaleX = sc; scaleY = sc
+            }
+            .combinedClickable(
+                interactionSource = press, indication = androidx.compose.foundation.LocalIndication.current,
+                onClick = onOpen, onLongClick = onMore,
+            ).padding(horizontal = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(
@@ -242,7 +259,9 @@ internal fun VideoCard(item: HomeFeedItem, onOpen: () -> Unit, onMore: () -> Uni
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current).data(item.thumbnailUrl).crossfade(250).build(),
                 contentDescription = item.title,
-                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                    // the picture settles in from a slight zoom while the card lands
+                    .graphicsLayer { val z = 1.08f - 0.08f * enter.value.coerceIn(0f, 1f); scaleX = z; scaleY = z },
                 contentScale = ContentScale.Crop,
             )
             val ctx = LocalContext.current
