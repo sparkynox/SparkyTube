@@ -141,7 +141,8 @@ object Privacy {
             val dir = File(c.filesDir, "lockbg").apply { mkdirs() }
             val out = File(dir, "bg_${System.currentTimeMillis()}.$ext")
             c.contentResolver.openInputStream(uri)?.use { i -> out.outputStream().use { o -> i.copyTo(o) } } ?: return false
-            clearBackground(c)
+            // the old picture goes only now, clearBackground() here also deleted the file just saved
+            dir.listFiles()?.forEach { if (it != out) it.delete() }
             p(c).edit().putString("bg_path", out.absolutePath).putBoolean("bg_video", video).apply()
             true
         } catch (e: Exception) { false }
