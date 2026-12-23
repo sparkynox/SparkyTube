@@ -1688,6 +1688,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
         binding.miniPlayerContainer.setOnClickListener {
             exitMiniPlayerMode()
+            syncWatchPage()
             if (composeNav() && nav.watchId != null) nav.watchVisible = true
         }
         binding.miniPlayerCloseBtn.setOnClickListener {
@@ -3670,11 +3671,18 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         settleMini(true)
     }
 
+    private fun syncWatchPage() {
+        val id = controllerVideoId ?: return
+        if (!composeNav() || !isNativePlaybackActive || isResolving) return
+        nav.syncWatch(id, mediaController?.mediaMetadata?.title?.toString().orEmpty())
+    }
+
     private fun leaveWatch() {
         if (!nav.watchVisible) return
         restoreBars()
+        // watchDrag stays where it is, so the leaving page can't flash back. opening the page resets it
+        nav.watchDrag = 1f
         nav.watchVisible = false
-        nav.watchDrag = 0f
         // another video is still extracting while the old one sits paused in the player: that page is being closed
         val extractingOther = isResolving && lastResolvedVideoId != null && lastResolvedVideoId != controllerVideoId
         if (isNativePlaybackActive && !extractingOther) {
@@ -4794,6 +4802,10 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         super.onResume()
         webView.onResume()
         webView.resumeTimers()
+        syncWatchPage()
+        // full size player with nothing under it: bring the page back
+        if (composeNav() && isNativePlaybackActive && !isMiniPlayerActive && !isPlayerFullscreen &&
+            !isInPictureInPictureMode && !nav.shortsViewerOpen && nav.watchId != null) nav.watchVisible = true
         dev.sparkynox.sparkytube.net.RemoteConfig.refreshIfStale(this)
         window.decorView.postDelayed({
             if (!isFinishing && !isDestroyed) {
