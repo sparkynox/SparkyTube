@@ -487,7 +487,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                         // first seconds of an autoplay video: a pause nobody asked for (audio focus hiccup between the
                         // two items) is undone, a real tap on pause sets userInitiatedPause and is left alone
                         if (!playWhenReady && reason != Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST &&
-                            !userInitiatedPause && android.os.SystemClock.elapsedRealtime() - autoStartedAt < 10_000
+                            !userInitiatedPause && android.os.SystemClock.elapsedRealtime() - maxOf(autoStartedAt, playStartedAt) < 10_000
                         ) {
                             pollHandler.postDelayed({
                                 val c = mediaController
@@ -583,6 +583,15 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                             consecutivePlayerErrorCount = 0
                             advancePendingAt = 0L
                             nav.playerReady = true
+                            // a new video that came up paused although nobody paused it (music mode, autoplay, focus hiccup)
+                            mediaController?.let { rc ->
+                                if (!rc.playWhenReady && !userInitiatedPause &&
+                                    android.os.SystemClock.elapsedRealtime() - playStartedAt < 15_000
+                                ) {
+                                    dev.sparkynox.sparkytube.logs.LogRecorder.w("Player", "ready but paused after a start, resuming")
+                                    rc.play()
+                                }
+                            }
                             if (isNativePlaybackActive) binding.exoPlayerView.visibility = View.VISIBLE
                         }
                     }
@@ -1976,6 +1985,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     // set when autoplay picks a video, so a second "ended" for the old one can't override that pick
     private var advancePendingAt = 0L
     private var autoStartedAt = 0L
+    private var playStartedAt = 0L
 
     private var lastStatsAt = 0L
 
@@ -2769,6 +2779,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
      * MediaItem — so this extra-bundle is the bridge between the two.
      */
     private fun playOnController(streamUrl: String, title: String, isHls: Boolean, startPositionMs: Long = 0L, audioUrl: String? = null, videoId: String? = null) {
+        playStartedAt = android.os.SystemClock.elapsedRealtime()
         val controller = mediaController
         if (controller == null) {
             // Not connected yet — queue it. connectMediaController's listener
@@ -4281,7 +4292,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 android.widget.Toast.makeText(this@MainActivity, "Resumed from where you left off", android.widget.Toast.LENGTH_SHORT).show()
             }
             applyChapters(resolved.description, resolved.durationSeconds * 1000)
-            if (resolved.partial) startQualityUpgrade(videoId, resolved)
+            // on a slow connection the extra requests would only slow the playing stream down
+            if (resolved.partial && dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond().let { it <= 0 || it > 350_000 })
+                startQualityUpgrade(videoId, resolved)
             binding.exoPlayerView.visibility = View.VISIBLE
             isNativePlaybackActive = true
             prefetchedForVideoId = null
@@ -4330,12 +4343,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             currentQualities = upgraded.availableQualities
             topQuality = currentQualities.size > 1
             if (upgraded.downloadAudios.isNotEmpty()) currentDownloadAudios = upgraded.downloadAudios
-            if (currentQualityLabel != startLabel) return@withContext // they chose one already
-            val wanted = StreamExtractor.preferredQualityTarget()
-            val idx = currentQualities.indices.minByOrNull { kotlin.math.abs(currentQualities[it].resolutionValue - wanted) }
-                ?: return@withContext
-            val playingHeight = first.availableQualities.firstOrNull { it.label == startLabel }?.resolutionValue ?: 0
-            if (currentQualities[idx].resolutionValue > playingHeight) applyQuality(idx)
+            // auto means what plays first keeps playing: the picker gets the full list, the stream is never swapped
+            // underneath (a swap on a slow connection restarted the video from 0:00)
         }
     }
 
