@@ -74,6 +74,29 @@ class AboutActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) i.longVersionCode else i.versionCode.toLong()
     } catch (e: Exception) { 0L }
 
+    private var buildTaps = 0
+
+    private val confirmLock = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) {
+        if (it.resultCode == RESULT_OK) {
+            getSharedPreferences("developer", MODE_PRIVATE).edit().putBoolean("enabled", true).apply()
+            Toast.makeText(this, "Developer options enabled", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun onBuildTap() {
+        if (getSharedPreferences("developer", MODE_PRIVATE).getBoolean("enabled", false)) {
+            Toast.makeText(this, "Developer options are already enabled", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (++buildTaps < 7) return
+        buildTaps = 0
+        val km = getSystemService(android.app.KeyguardManager::class.java)
+        val intent = km?.createConfirmDeviceCredentialIntent("SparkyTube", "Confirm your screen lock")
+        if (intent != null) confirmLock.launch(intent)
+        else Toast.makeText(this, "Set a screen lock on your phone first", Toast.LENGTH_LONG).show()
+    }
+
     private fun deviceInfo(): String = buildString {
         appendLine("SparkyTube ${versionName()} (${versionCode()})")
         appendLine("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
@@ -143,6 +166,10 @@ class AboutActivity : AppCompatActivity() {
                 Credit("Return YouTube Dislike", "Dislike counts")
                 Credit("LRCLIB", "Synced lyrics")
                 Credit("Coil", "Images")
+            }
+
+            Group("Build") {
+                Line("Build number", versionCode().toString()) { onBuildTap() }
             }
 
             Group("Device info") {
