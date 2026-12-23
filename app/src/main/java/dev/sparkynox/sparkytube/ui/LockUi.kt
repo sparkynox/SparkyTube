@@ -1,5 +1,7 @@
 package dev.sparkynox.sparkytube.ui
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -389,7 +391,7 @@ private fun LoopingVideo(path: String, play: Boolean, modifier: Modifier) {
 @Composable
 fun LockPreview(look: Privacy.Look, modifier: Modifier = Modifier) {
     Box(
-        modifier.aspectRatio(9f / 16f).heightIn(max = 280.dp).clip(RoundedCornerShape(20.dp))
+        modifier.height(200.dp).aspectRatio(9f / 16f, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(20.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
@@ -432,7 +434,7 @@ fun LockLookDialog(onDismiss: () -> Unit) {
         onDismissRequest = { Privacy.saveLook(ctx, opacity, blur, videoOn); onDismiss() },
         title = { Text("Lock screen look") },
         text = {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
                 // key: a new file means a new player
                 androidx.compose.runtime.key(base.path) { LockPreview(look) }
                 Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
