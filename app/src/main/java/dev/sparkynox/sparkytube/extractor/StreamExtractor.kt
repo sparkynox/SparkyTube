@@ -426,12 +426,26 @@ object StreamExtractor {
      * MainActivity.onCreate calls it before any resolve can happen, but
      * this keeps every call site crash-safe regardless).
      */
-    fun preferredQualityTarget(): Int =
-        if (::appContextRef.isInitialized) {
-            dev.sparkynox.sparkytube.settings.SettingsPrefs.getDefaultQualityValue(appContextRef)
-        } else {
-            360
+    fun preferredQualityTarget(): Int {
+        if (!::appContextRef.isInitialized) return 360
+        // auto: what the connection carries right now. The measured speed of the last transfers wins, the
+        // phone's own estimate of the link is the fallback before anything was measured
+        val measured = dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond()
+        val kbps = if (measured > 0) measured * 8 / 1000 else linkKbps()
+        return when {
+            kbps <= 0 -> 480
+            kbps >= 12_000 -> 1080
+            kbps >= 5_000 -> 720
+            kbps >= 2_000 -> 480
+            else -> 360
         }
+    }
+
+    private fun linkKbps(): Long {
+        val cm = appContextRef.getSystemService(android.net.ConnectivityManager::class.java) ?: return 0
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return 0
+        return caps.linkDownstreamBandwidthKbps.toLong()
+    }
 
     private suspend fun tryNewPipe(videoId: String, maxAttempts: Int = 5): ResolvedStream? {
         init()
