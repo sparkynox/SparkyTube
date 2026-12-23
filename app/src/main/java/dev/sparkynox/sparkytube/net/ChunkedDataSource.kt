@@ -67,39 +67,6 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
         else -> CHUNK
     }
 
-    // googlevideo ties a url to the client that asked for it (c=ANDROID, c=IOS ...), so the UA has to match
-    private fun withClientUa(s: DataSpec): DataSpec {
-        // lzua=tvd: LazyLuno's signed in TV client, it has its own UA. The marker is not a googlevideo param, drop it
-        if (s.uri.getQueryParameter("lzua") != null) {
-            val marker = s.uri.getQueryParameter("lzua")
-            val b = Uri.Builder().scheme(s.uri.scheme).encodedAuthority(s.uri.encodedAuthority).encodedPath(s.uri.encodedPath)
-            for (name in s.uri.queryParameterNames) {
-                if (name == "lzua") continue
-                for (v in s.uri.getQueryParameters(name)) b.appendQueryParameter(name, v)
-            }
-            var out = s.buildUpon().setUri(b.build())
-            if (marker == "tvd" && s.httpRequestHeaders.keys.none { it.equals("User-Agent", ignoreCase = true) })
-                out = out.setHttpRequestHeaders(s.httpRequestHeaders + ("User-Agent" to "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"))
-            return out.build()
-        }
-        val c = s.uri.getQueryParameter("c") ?: return s
-        val host = s.uri.host ?: return s
-        if (!host.endsWith("googlevideo.com")) return s
-        val ua = when (c) {
-            "ANDROID" -> "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip"
-            "IOS" -> "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
-            "TVHTML5", "TVHTML5_SIMPLY_EMBEDDED_PLAYER", "TVHTML5_SIMPLY" ->
-                "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)"
-            "MWEB" -> "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Mobile Safari/537.36"
-            "WEB" -> "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36"
-            "WEB_EMBEDDED_PLAYER" ->
-                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)"
-            else -> return s
-        }
-        if (s.httpRequestHeaders.keys.any { it.equals("User-Agent", ignoreCase = true) }) return s
-        return s.buildUpon().setHttpRequestHeaders(s.httpRequestHeaders + ("User-Agent" to ua)).build()
-    }
-
     // a refusal from googlevideo goes to the log with what the url carried, the status alone says too little
     private fun openUp(s: DataSpec): Long {
         try {
@@ -168,4 +135,37 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
     private companion object {
         const val CHUNK = 2L * 1024 * 1024
     }
+}
+
+// googlevideo ties a url to the client that asked for it (c=ANDROID, c=IOS ...), so the UA has to match
+internal fun withClientUa(s: DataSpec): DataSpec {
+    // lzua=tvd: LazyLuno's signed in TV client, it has its own UA. The marker is not a googlevideo param, drop it
+    if (s.uri.getQueryParameter("lzua") != null) {
+        val marker = s.uri.getQueryParameter("lzua")
+        val b = Uri.Builder().scheme(s.uri.scheme).encodedAuthority(s.uri.encodedAuthority).encodedPath(s.uri.encodedPath)
+        for (name in s.uri.queryParameterNames) {
+            if (name == "lzua") continue
+            for (v in s.uri.getQueryParameters(name)) b.appendQueryParameter(name, v)
+        }
+        var out = s.buildUpon().setUri(b.build())
+        if (marker == "tvd" && s.httpRequestHeaders.keys.none { it.equals("User-Agent", ignoreCase = true) })
+            out = out.setHttpRequestHeaders(s.httpRequestHeaders + ("User-Agent" to "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"))
+        return out.build()
+    }
+    val c = s.uri.getQueryParameter("c") ?: return s
+    val host = s.uri.host ?: return s
+    if (!host.endsWith("googlevideo.com")) return s
+    val ua = when (c) {
+        "ANDROID" -> "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip"
+        "IOS" -> "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+        "TVHTML5", "TVHTML5_SIMPLY_EMBEDDED_PLAYER", "TVHTML5_SIMPLY" ->
+            "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)"
+        "MWEB" -> "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Mobile Safari/537.36"
+        "WEB" -> "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36"
+        "WEB_EMBEDDED_PLAYER" ->
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)"
+        else -> return s
+    }
+    if (s.httpRequestHeaders.keys.any { it.equals("User-Agent", ignoreCase = true) }) return s
+    return s.buildUpon().setHttpRequestHeaders(s.httpRequestHeaders + ("User-Agent" to ua)).build()
 }
