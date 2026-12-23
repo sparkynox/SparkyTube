@@ -19,7 +19,19 @@ object SegmentedDownloader {
 
     private const val UA = "Mozilla/5.0 (Linux; Android 13) SparkyTube"
     private const val MIN_SEGMENT = 512L * 1024
-    private const val MAX_SEGMENT = 4L * 1024 * 1024
+    private const val MAX_SEGMENT = 2L * 1024 * 1024
+
+    fun isGoogleVideo(url: String) = android.net.Uri.parse(url).host?.endsWith("googlevideo.com") == true
+
+    // googlevideo wants the range in the url and the UA of the client that got the link, else it throttles or 403s
+    fun rangeRequest(url: String, from: Long, to: Long): Request {
+        if (!isGoogleVideo(url)) return Request.Builder().url(url).header("User-Agent", UA).header("Range", "bytes=$from-$to").build()
+        val spec = withClientUa(androidx.media3.datasource.DataSpec(android.net.Uri.parse(url)))
+        val uri = spec.uri.buildUpon().appendQueryParameter("range", "$from-$to").build()
+        val b = Request.Builder().url(uri.toString()).header("User-Agent", UA)
+        spec.httpRequestHeaders.forEach { (k, v) -> b.header(k, v) }
+        return b.build()
+    }
 
     fun download(
         client: OkHttpClient,
@@ -75,9 +87,10 @@ object SegmentedDownloader {
             for (attempt in 0..3) {
                 if (stop.get() || isCancelled()) return
                 try {
-                    val req = Request.Builder().url(url).header("User-Agent", UA).header("Range", "bytes=$pos-$end").build()
+                    val req = rangeRequest(url, pos, end)
                     client.newCall(req).execute().use { resp ->
-                        if (resp.code != 206) throw IOException("Server ignored the range request (HTTP ${resp.code})")
+                        val ok = if (isGoogleVideo(url)) resp.isSuccessful else resp.code == 206
+                        if (!ok) throw IOException("Range request failed (HTTP ${resp.code})")
                         val body = resp.body ?: throw IOException("Empty response")
                         val buf = ByteArray(64 * 1024)
                         body.byteStream().use { input ->
@@ -110,7 +123,7 @@ object SegmentedDownloader {
             save(false)
         }
 
-        val workers = minOf(segCount, 8).coerceAtLeast(1)
+        val workers = minOf(segCount, 4).coerceAtLeast(1)
         val pool = Executors.newFixedThreadPool(workers)
         try {
             val jobs = (0 until workers).map {
