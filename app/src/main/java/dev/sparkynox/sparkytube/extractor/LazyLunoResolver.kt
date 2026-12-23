@@ -57,8 +57,20 @@ object LazyLunoResolver {
         if (liveIds.size > 200) synchronized(liveIds) { liveIds.remove(liveIds.first()) }
     }
 
-    /** Blocking. Null = failed, see lastErrorMessage. */
+    private val inFlight = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.FutureTask<StreamExtractor.ResolvedStream?>>()
+
+    /** Blocking. Null = failed, see lastErrorMessage. A second caller for the same video waits for the first. */
     fun resolve(ctx: Context, videoId: String, clients: String = ""): StreamExtractor.ResolvedStream? {
+        val key = "$videoId|$clients"
+        val mine = java.util.concurrent.FutureTask { resolveNow(ctx, videoId, clients) }
+        val running = inFlight.putIfAbsent(key, mine)
+        if (running == null) {
+            try { mine.run() } finally { inFlight.remove(key, mine) }
+        }
+        return try { (running ?: mine).get() } catch (_: Exception) { null }
+    }
+
+    private fun resolveNow(ctx: Context, videoId: String, clients: String): StreamExtractor.ResolvedStream? {
         if (!LazyLuno.available()) {
             lastErrorMessage = "liblazyluno.so didn't load on this device"
             return null
