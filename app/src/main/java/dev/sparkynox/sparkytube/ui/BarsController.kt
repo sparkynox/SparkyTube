@@ -7,7 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 
-// slides the top and bottom bar away by shrinking their height, so the content grows into the space
+// the top bar stays put. slides the bottom bar away by shrinking their height, so the content grows into the space
 // at the same speed instead of jumping. only the height is touched, visibility stays with MainActivity
 class BarsController(private val top: View, private val bottom: View) {
 
@@ -33,20 +33,15 @@ class BarsController(private val top: View, private val bottom: View) {
             interpolator = DecelerateInterpolator()
             addUpdateListener {
                 frac = it.animatedValue as Float
-                top.layoutParams.height = (topFull * (1f - frac)).toInt()
                 bottom.layoutParams.height = (bottomFull * (1f - frac)).toInt()
-                top.alpha = 1f - frac
                 bottom.alpha = 1f - frac
-                top.requestLayout()
                 bottom.requestLayout()
             }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(a: Animator) {
                     if (to == 0f) {
                         // back to the original sizes, in case the font scale or insets change later
-                        top.layoutParams.height = topFull
                         bottom.layoutParams.height = ViewGroup.LayoutParams.WRAP_CONTENT
-                        top.requestLayout()
                         bottom.requestLayout()
                     }
                 }
