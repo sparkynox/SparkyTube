@@ -172,7 +172,13 @@ class NavViewModel : ViewModel() {
 
     // ---------- Watch
 
-    var watchVisible by mutableStateOf(false)
+    private var watchShown by mutableStateOf(false)
+    var watchVisible: Boolean
+        get() = watchShown
+        set(v) {
+            if (v) watchDrag = 0f
+            watchShown = v
+        }
     var watchId by mutableStateOf<String?>(null); private set
     var watchTitle by mutableStateOf(""); private set
 
@@ -319,6 +325,18 @@ class NavViewModel : ViewModel() {
                 if (watchId == videoId && items.size > 1) { autoMix = items; autoMixTitle = title }
             }
         }
+    }
+
+    /** Make the page match what the player is playing, without opening or closing it. */
+    fun syncWatch(videoId: String, title: String) {
+        val shown = watchVisible
+        if (watchId != videoId) {
+            openWatch(videoId, title, null, false, false)
+            playerReady = true
+        } else if ((watchInfo == null && watchJob?.isActive != true) || watchInfo?.error != null) {
+            loadWatch(videoId, watchPlaylistId)
+        }
+        watchVisible = shown
     }
 
     /** Connection came back: reload the open watch page and any feed page that failed while offline. */
