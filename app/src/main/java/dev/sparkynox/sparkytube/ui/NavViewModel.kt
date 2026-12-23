@@ -13,6 +13,7 @@ import dev.sparkynox.sparkytube.homefeed.InnerTubeClient
 import dev.sparkynox.sparkytube.lunokit.channels.ChannelState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -301,6 +302,12 @@ class NavViewModel : ViewModel() {
     private fun loadWatch(videoId: String, playlistId: String?) {
         watchJob?.cancel()
         watchJob = viewModelScope.launch {
+            // the stream gets the connection first: page text and related videos (about 600 KB each) follow once the
+            // player is going, or after a while when something else plays the video
+            if (!playerReady) kotlinx.coroutines.withTimeoutOrNull(8_000) {
+                androidx.compose.runtime.snapshotFlow { playerReady }.first { it }
+            }
+            if (watchId != videoId) return@launch
             val info = InnerTubeClient.fetchWatch(videoId, playlistId)
             if (watchId != videoId) return@launch
             watchInfo = info
