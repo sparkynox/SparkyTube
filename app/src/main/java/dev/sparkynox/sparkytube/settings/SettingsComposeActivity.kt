@@ -118,12 +118,6 @@ class SettingsComposeActivity : AppCompatActivity() {
         ))
     }
 
-    // coming back from About may have just unlocked developer options
-    override fun onResume() {
-        super.onResume()
-        tick++
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         openKey = intent?.getStringExtra(EXTRA_OPEN_SECTION)?.ifBlank { null }
@@ -384,8 +378,8 @@ class SettingsComposeActivity : AppCompatActivity() {
     private fun SettingsRoot() {
         @Suppress("UNUSED_VARIABLE") val t = tick
         val key = openKey
-        val dev = getSharedPreferences("developer", MODE_PRIVATE).getBoolean("enabled", false)
-        val shown = if (dev) listOf(developerSection) + sections else sections
+        val devEnabled = getSharedPreferences("developer", MODE_PRIVATE).getBoolean("enabled", false)
+        val shown = if (devEnabled) listOf(developerSection) + sections else sections
         val section = shown.firstOrNull { it.key == key }
         val cs = MaterialTheme.colorScheme
 
