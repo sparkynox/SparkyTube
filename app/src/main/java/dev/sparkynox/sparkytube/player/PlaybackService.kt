@@ -104,7 +104,17 @@ class PlaybackService : MediaSessionService() {
         }
         renderers.setEnableDecoderFallback(true)
 
+        // Android 12+ can refuse a late foreground start (slow resolve, app already in background). log it, don't die
+        setListener(object : Listener {
+            override fun onForegroundServiceStartNotAllowedException() {
+                dev.sparkynox.sparkytube.logs.LogRecorder.w("Player", "foreground start refused by Android")
+            }
+        })
+
         val exoPlayer = ExoPlayer.Builder(this, renderers)
+            // weak phones miss the 2s default while the CPU is busy extracting
+            .setDetachSurfaceTimeoutMs(6_000)
+            .setReleaseTimeoutMs(3_000)
             .setHandleAudioBecomingNoisy(true)
             .setLoadControl(loadControl)
             .setUseLazyPreparation(false)
