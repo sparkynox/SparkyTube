@@ -33,6 +33,8 @@ object VideoDownloader {
             if (audioUrl != null) {
                 // video-only + audio-only streams, downloaded then muxed with FFmpeg
                 startAdaptiveDownloadAndMux(context, videoUrl, audioUrl, safeName, qualityLabel, videoId, release)
+            } else if (dev.sparkynox.sparkytube.net.SegmentedDownloader.isGoogleVideo(videoUrl) && videoUrl.contains("clen=")) {
+                startAdaptiveDownloadAndMux(context, videoUrl, null, safeName, qualityLabel, videoId, release, audioOnlyExt)
             } else {
                 startDirectDownload(context, videoUrl, safeName, qualityLabel, videoId, release, audioOnlyExt)
             }
@@ -56,17 +58,18 @@ object VideoDownloader {
     private fun startAdaptiveDownloadAndMux(
         context: Context,
         videoUrl: String,
-        audioUrl: String,
+        audioUrl: String?,
         safeName: String,
         qualityLabel: String,
         videoId: String?,
-        release: () -> Unit
+        release: () -> Unit,
+        singleExt: String? = null
     ) {
         val appContext = context.applicationContext
         val task = MuxTaskTracker.start(safeName, qualityLabel, videoId)
 
         Handler(Looper.getMainLooper()).post {
-            Toast.makeText(appContext, "Downloading $qualityLabel (video + audio)…", Toast.LENGTH_SHORT).show()
+            Toast.makeText(appContext, "Downloading $qualityLabel…", Toast.LENGTH_SHORT).show()
         }
 
         val worker = Thread {
@@ -92,6 +95,19 @@ object VideoDownloader {
                 }
 
                 if (task.cancelled) { cleanupCancelled(videoTemp, audioTemp, task); return@Thread }
+
+                if (audioUrl == null) {
+                    val name = "${safeName}_$qualityLabel.${singleExt ?: "mp4"}"
+                    val out = java.io.File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), name)
+                    videoTemp.copyTo(out, overwrite = true)
+                    videoTemp.delete()
+                    android.media.MediaScannerConnection.scanFile(appContext, arrayOf(out.absolutePath), null, null)
+                    task.stage = MuxTaskTracker.Stage.DONE
+                    task.outputPath = out.absolutePath
+                    MuxTaskTracker.update(task)
+                    Handler(Looper.getMainLooper()).post { Toast.makeText(appContext, "Download complete: $name", Toast.LENGTH_LONG).show() }
+                    return@Thread
+                }
 
                 task.stage = MuxTaskTracker.Stage.DOWNLOADING_AUDIO
                 MuxTaskTracker.update(task)
@@ -260,6 +276,12 @@ object VideoDownloader {
         task: MuxTaskTracker.MuxTask,
         onProgress: (downloaded: Long, total: Long) -> Unit
     ) {
+        val clen = android.net.Uri.parse(url).getQueryParameter("clen")?.toLongOrNull()
+        if (clen != null && clen > 0 && dev.sparkynox.sparkytube.net.SegmentedDownloader.isGoogleVideo(url)) {
+            dev.sparkynox.sparkytube.net.SegmentedDownloader.download(httpClient, url, destination, clen, { task.cancelled }, onProgress)
+            return
+        }
+
         // HEAD-equivalent: a tiny ranged GET (first byte only) just to
         // read Content-Length and confirm the server actually honors
         // Range requests, without committing to a full download yet.
