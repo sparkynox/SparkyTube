@@ -57,6 +57,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -150,31 +157,31 @@ class SettingsComposeActivity : AppCompatActivity() {
         val p = SettingsPrefs
         return listOf(
             Section("features", "Features", "shield", "Ad blocking, SponsorBlock, dislike counts", listOf(
-                toggle("adblock", "Ad blocking", "shield", "Blocks ad/tracker domains and hides ad slots",
+                toggle("adblock", "Ad blocking", "shield", "Blocks ad and tracker domains, hides ad slots",
                         { p.isAdBlockEnabled(this) }, { p.setAdBlockEnabled(this, it) }),
                 toggle("blocklistupdate", "Better ad block list", "shield",
-                        "Keeps the 54k-host block list fresh from GitHub. Only changed files are downloaded",
+                        "Keeps the block list fresh from GitHub, only changed files download",
                         { p.isBlocklistAutoUpdateEnabled(this) }, {
                             p.setBlocklistAutoUpdateEnabled(this, it)
                             if (it) dev.sparkynox.sparkytube.adblock.BlocklistUpdater.schedule(this)
                         }),
-                toggle("sponsorblock", "SponsorBlock", "skip", "Auto-skip sponsor segments, self-promo, interaction reminders",
+                toggle("sponsorblock", "SponsorBlock", "skip", "Skips sponsors, self-promo and reminders for you",
                         { p.isSponsorBlockEnabled(this) }, { p.setSponsorBlockEnabled(this, it) }),
                 toggle("ryd", "Return YouTube Dislike", "zap",
-                        "Shows like and dislike counts on the watch screen (video id is sent to returnyoutubedislikeapi.com)",
+                        "Like and dislike counts on the watch page. Sends the video id to returnyoutubedislikeapi.com",
                         { p.isDislikeCountEnabled(this) }, { p.setDislikeCountEnabled(this, it) }),
             )),
             Section("privacy", "Privacy", "shield", "App lock, panic lock", listOf(
                 link("applock", "App lock", "shield", {
                     val pv = dev.sparkynox.sparkytube.privacy.Privacy
-                    if (pv.lockEnabled(this)) "On, ${pv.mode(this).name.lowercase()}" else "Lock the app with your own password, PIN or pattern"
+                    if (pv.lockEnabled(this)) "On · ${pv.mode(this).name.lowercase()}" else "Protect the app with a password, PIN or pattern"
                 }) { lockDialog = "lock" },
                 link("locklook", "Lock screen look", "image", {
                     val l = dev.sparkynox.sparkytube.privacy.Privacy.look(this)
-                    if (l.path == null) "Add an image or a video behind the lock screen" else if (l.video) "Video background" else "Image background"
+                    if (l.path == null) "Put a photo or a video behind the lock screen" else if (l.video) "Video background" else "Photo background"
                 }) { lockDialog = "look" },
                 link("paniclock", "Panic lock", "zap", {
-                    if (dev.sparkynox.sparkytube.privacy.Privacy.panicSet(this)) "Set" else "A second code that wipes the app data when typed on the lock screen"
+                    if (dev.sparkynox.sparkytube.privacy.Privacy.panicSet(this)) "Set" else "A second code that wipes the app data"
                 }) { lockDialog = "panic" },
             )),
             Section("youtube", "YouTube", "ext", "Related videos, PO token", listOf(
@@ -194,19 +201,16 @@ class SettingsComposeActivity : AppCompatActivity() {
                         { p.getRelatedVideosFetcher(this).name }, { p.setRelatedVideosFetcher(this, SettingsPrefs.RelatedVideosFetcher.valueOf(it)) },
                         sub = {
                             when (it) {
-                                "JAVASCRIPT" -> "JavaScript — fastest, only works while the video's page is loaded"
-                                "NEWPIPE" -> "NewPipe — always works, one extra network request"
-                                else -> "Auto — tries JavaScript first, falls back to NewPipe"
+                                "JAVASCRIPT" -> "JavaScript, fastest, needs the video page loaded"
+                                "NEWPIPE" -> "NewPipe, always works, one extra request"
+                                else -> "Auto, JavaScript first and NewPipe as backup"
                             }
                         })
             )),
-            Section("player", "Player and quality", "play", "Default quality and data saver", listOf(
-                choice("quality", "Default video quality", "sliders",
-                        listOf("144", "240", "360", "480", "720", "1080").map { it to "${it}p" },
-                        { p.getDefaultQualityValue(this).toString() }, { p.setDefaultQualityValue(this, it.toInt()) },
-                        sub = { "${it}p — applies to new videos as they load" }),
+            Section("player", "Player", "play", "Quality and data saver", listOf(
+                info("quality", "Video quality", "sliders", { "Auto, picked for your connection. Change it per video in the player" }),
                 toggle("datasaver", "Data Saver Mode", "pulse",
-                        "Blocks YouTube telemetry, disables images, starts videos at the lowest quality",
+                        "Blocks telemetry, turns images off, starts at the lowest quality",
                         { p.isDataSaverEnabled(this) }, { p.setDataSaverEnabled(this, it); StreamExtractor.clearCache() })
             )),
             Section("downloads", "Downloads", "download", "Queue, progress and offline library", listOf(
@@ -236,10 +240,10 @@ class SettingsComposeActivity : AppCompatActivity() {
                         },
                         sub = { "Dark, Light, or follow your phone" }),
                 toggle("dynamiccolor", "Dynamic color (Material You)", "drop",
-                        "Matches app colors to your wallpaper on Android 12+. Restart app to apply.",
+                        "Colors from your wallpaper, Android 12+. Restart the app to apply",
                         { p.isDynamicColorEnabled(this) }, { p.setDynamicColorEnabled(this, it) }),
                 toggle("lunoglass", "Luno Glass", "drop",
-                        "Frosted glass sheets and a blurred video backdrop. Needs Android 12+ with window blur on",
+                        "Frosted sheets and a blurred video backdrop. Needs Android 12+ with window blur",
                         { dev.sparkynox.sparkytube.lunokit.glass.LunoGlass.isOn() }, { dev.sparkynox.sparkytube.lunokit.glass.LunoGlass.setEnabled(this, it) }),
                 toggle("customcss", "Custom CSS", "code", "Your own CSS, applied on top of SparkyTube's",
                         { p.isCustomCssEnabled(this) }, { p.setCustomCssEnabled(this, it) }),
@@ -247,7 +251,7 @@ class SettingsComposeActivity : AppCompatActivity() {
             )),
             Section("experimental", "Experimental", "spark", "Lumi AI", listOf(
                 toggle("lumiai", "Experimental features (Lumi AI)", "spark",
-                        "Staff only for now — not available to regular users yet",
+                        "Staff only for now",
                         { false }, { on ->
                             if (on) {
                                 AlertDialog.Builder(this)
@@ -263,7 +267,7 @@ class SettingsComposeActivity : AppCompatActivity() {
                         val m = dev.sparkynox.sparkytube.update.UpdateManager
                         val l = m.latest
                         when {
-                            l != null && m.hasUpdate(this) -> "Version ${l.versionName} is available, tap to update"
+                            l != null && m.hasUpdate(this) -> "Version ${l.versionName} is ready, tap to update"
                             l != null -> "Up to date"
                             else -> "Tap to check"
                         }
@@ -272,19 +276,19 @@ class SettingsComposeActivity : AppCompatActivity() {
                         "${dev.sparkynox.sparkytube.update.UpdateManager.installedName(this)} " +
                             "(${dev.sparkynox.sparkytube.update.UpdateManager.installedCode(this)})"
                     }),
-                toggle("updater", "Automatic update check", "refresh", "Checks for a new version in the background and when the app opens",
+                toggle("updater", "Automatic update check", "refresh", "Looks for a new version in the background and on open",
                         { p.isUpdaterEnabled(this) }, { p.setUpdaterEnabled(this, it) }),
-                toggle("updatenotif", "Update notifications", "bell", "Show a notification when a new version or a message arrives",
+                toggle("updatenotif", "Update notifications", "bell", "A notification when a version or a message arrives",
                         { p.isUpdateNotificationsEnabled(this) }, { p.setUpdateNotificationsEnabled(this, it) })
             )),
             Section("app", "App", "file", "Plugins, popups and logs", listOf(
-                toggle("popups", "Block all popups", "eyeoff", "Hides the contact-reminder, update, and welcome dialogs",
+                toggle("popups", "Block all popups", "eyeoff", "Hides the contact, update and welcome dialogs",
                         { p.arePopupsBlocked(this) }, { p.setPopupsBlocked(this, it) }),
-                toggle("cronet", "HTTP/3 network (Cronet)", "pulse", "Loads video through Chromium's network stack with QUIC. Needs Google Play services, restart the app to apply",
+                toggle("cronet", "HTTP/3 network (Cronet)", "pulse", "Loads video through Chromium's network stack. Needs Google Play services, restart to apply",
                         { dev.sparkynox.sparkytube.net.NetCache.isCronetEnabled(this) }, { dev.sparkynox.sparkytube.net.NetCache.setCronetEnabled(this, it) }),
-                toggle("lyrics", "Lyrics in Music Mode", "file", "Synced lyrics over the music picture. Looks the song up on lrclib.net and lyrics-api.boidu.dev, so the title and channel name are sent",
+                toggle("lyrics", "Lyrics in Music Mode", "file", "Synced lyrics over the music picture. Title and channel are sent to lrclib.net and lyrics-api.boidu.dev",
                         { p.isLyricsEnabled(this) }, { p.setLyricsEnabled(this, it) }),
-                toggle("ambient", "Ambient glow", "layers", "A soft glow in the video's colours behind the watch page",
+                toggle("ambient", "Ambient glow", "layers", "A soft glow in the video's colors behind the watch page",
                         { p.isAmbientEnabled(this) }, { p.setAmbientEnabled(this, it) }),
                 link("videofx", "Anime upscaler", "sliders", { "Sharper, cleaner anime from low-resolution video (GPU)" }) {
                         open(dev.sparkynox.sparkytube.fx.VideoFxActivity::class.java)
@@ -336,37 +340,80 @@ class SettingsComposeActivity : AppCompatActivity() {
         else -> Icons.Filled.Settings
     }
 
+    // each category has its own tint
+    @Composable
+    private fun accentFor(key: String): Pair<Color, Color> {
+        val cs = MaterialTheme.colorScheme
+        return when (key) {
+            "privacy", "appearance", "about" -> cs.tertiaryContainer to cs.onTertiaryContainer
+            "youtube" -> cs.errorContainer to cs.onErrorContainer
+            "player", "experimental", "app" -> cs.secondaryContainer to cs.onSecondaryContainer
+            else -> cs.primaryContainer to cs.onPrimaryContainer
+        }
+    }
+
+    // rises and fades in on a spring, one after the other
+    @Composable
+    private fun Stagger(index: Int, content: @Composable () -> Unit) {
+        val a = remember { androidx.compose.animation.core.Animatable(0f) }
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay((index * 40L).coerceAtMost(400L))
+            a.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 220f))
+        }
+        Box(Modifier.graphicsLayer {
+            alpha = a.value.coerceIn(0f, 1f)
+            translationY = (1f - a.value) * 36f
+        }) { content() }
+    }
+
     @Composable
     private fun SettingsRoot() {
         @Suppress("UNUSED_VARIABLE") val t = tick
         val key = openKey
         val section = sections.firstOrNull { it.key == key }
+        val cs = MaterialTheme.colorScheme
 
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Surface(Modifier.fillMaxSize(), color = cs.background) {
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                Row(Modifier.padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { if (openKey != null) openKey = null else finish() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
-                    Text(
-                        section?.title ?: "Settings",
-                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
+                    if (section != null) Text(
+                        section.title,
+                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(start = 4.dp),
                     )
                 }
-                if (section == null) {
-                    LazyColumn(
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        items(sections, key = { it.key }) { s -> CategoryCard(s) }
-                    }
-                } else {
-                    LazyColumn(
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(section.items, key = { it.id }) { item -> SettingRow(item) }
+                androidx.compose.animation.AnimatedContent(
+                    targetState = section?.key,
+                    modifier = Modifier.fillMaxSize(),
+                    transitionSpec = {
+                        val deeper = targetState != null
+                        (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(240, delayMillis = 40)) +
+                            androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(280)) { if (deeper) it / 5 else -it / 5 })
+                            .togetherWith(
+                                androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) +
+                                    androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(220)) { if (deeper) -it / 6 else it / 6 },
+                            )
+                    },
+                    label = "settingsPage",
+                ) { k ->
+                    val sec = sections.firstOrNull { it.key == k }
+                    if (sec == null) {
+                        LazyColumn(
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            item(key = "hero") { Hero() }
+                            items(sections.size, key = { sections[it].key }) { i -> Stagger(i) { CategoryCard(sections[i]) } }
+                        }
+                    } else {
+                        LazyColumn(
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
+                        ) {
+                            item(key = sec.key) { Stagger(0) { SettingGroup(sec) } }
+                        }
                     }
                 }
             }
@@ -381,36 +428,81 @@ class SettingsComposeActivity : AppCompatActivity() {
     }
 
     @Composable
+    private fun Hero() {
+        val cs = MaterialTheme.colorScheme
+        Column(Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp, bottom = 14.dp)) {
+            Text("Settings", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+            Text(
+                "SparkyTube ${appVersion()}",
+                style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+    }
+
+    @Composable
     private fun CategoryCard(s: Section) {
         @Suppress("UNUSED_VARIABLE") val t = tick
+        val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        val pressed by press.collectIsPressedAsState()
+        val scale by androidx.compose.animation.core.animateFloatAsState(
+            if (pressed) 0.97f else 1f,
+            androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 500f),
+            label = "catPress",
+        )
         Surface(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).clickable { openKey = s.key },
-            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.fillMaxWidth().graphicsLayer { scaleX = scale; scaleY = scale }
+                .clip(RoundedCornerShape(26.dp))
+                .clickable(interactionSource = press, indication = androidx.compose.foundation.LocalIndication.current) { openKey = s.key },
+            shape = RoundedCornerShape(26.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,
         ) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                RoundIcon(s.icon)
-                Column(Modifier.padding(start = 16.dp).weight(1f)) {
-                    Text(s.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                RoundIcon(s.icon, s.key, 48)
+                Column(Modifier.padding(horizontal = 16.dp).weight(1f)) {
+                    Text(s.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
-                        s.sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        s.sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
+                }
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+
+    @Composable
+    private fun RoundIcon(name: String, key: String, size: Int = 40) {
+        val (bg, fg) = accentFor(key)
+        Box(
+            Modifier.size(size.dp).clip(RoundedCornerShape((size * 0.36f).dp)).background(bg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(iconFor(name), null, Modifier.size((size * 0.5f).dp), tint = fg)
+        }
+    }
+
+    // all rows of a page in one rounded card, thin lines between them
+    @Composable
+    private fun SettingGroup(sec: Section) {
+        val cs = MaterialTheme.colorScheme
+        Surface(shape = RoundedCornerShape(28.dp), color = cs.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+            Column {
+                sec.items.forEachIndexed { i, item ->
+                    if (i > 0) Box(
+                        Modifier.fillMaxWidth().padding(start = 72.dp, end = 16.dp).height(1.dp)
+                            .background(cs.outlineVariant.copy(alpha = 0.35f)),
+                    )
+                    SettingRow(item, sec.key)
                 }
             }
         }
     }
 
     @Composable
-    private fun RoundIcon(name: String) {
-        dev.sparkynox.sparkytube.ui.ShapedIconBox(44.dp, MaterialTheme.colorScheme.primaryContainer) {
-            Icon(iconFor(name), null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
-        }
-    }
-
-    @Composable
-    private fun SettingRow(item: Item) {
+    private fun SettingRow(item: Item, sectionKey: String) {
         @Suppress("UNUSED_VARIABLE") val t = tick
+        val cs = MaterialTheme.colorScheme
         val enabled = item.enabled()
         val onClick: (() -> Unit)? = when (item.type) {
             "toggle" -> {
@@ -427,29 +519,39 @@ class SettingsComposeActivity : AppCompatActivity() {
             }
             else -> null
         }
-        Surface(
-            modifier = Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.45f)
-                .clip(RoundedCornerShape(20.dp))
-                .then(if (onClick != null && enabled) Modifier.clickable(onClick = onClick) else Modifier),
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainer,
+        Row(
+            Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.45f)
+                .then(if (onClick != null && enabled) Modifier.clickable(onClick = onClick) else Modifier)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                RoundIcon(item.icon)
-                Column(Modifier.padding(horizontal = 16.dp).weight(1f)) {
-                    Text(item.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
-                    val sub = item.sub()
-                    if (sub.isNotBlank()) Text(
-                        sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            RoundIcon(item.icon, sectionKey, 40)
+            Column(Modifier.padding(horizontal = 16.dp).weight(1f)) {
+                Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+                val sub = item.sub()
+                if (sub.isNotBlank()) Text(
+                    sub, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            when (item.type) {
+                "toggle" -> Switch(
+                    checked = (item.value() as? Boolean) == true,
+                    enabled = enabled,
+                    onCheckedChange = { item.set(it.toString()); tick++ },
+                )
+                "choice" -> {
+                    val cur = item.value()?.toString()
+                    val label = item.options.firstOrNull { it.first == cur }?.second
+                    if (label != null) Surface(shape = RoundedCornerShape(50), color = cs.secondaryContainer) {
+                        Text(
+                            label.substringBefore(" ("), style = MaterialTheme.typography.labelLarge, color = cs.onSecondaryContainer,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
                 }
-                if (item.type == "toggle") {
-                    Switch(
-                        checked = (item.value() as? Boolean) == true,
-                        enabled = enabled,
-                        onCheckedChange = { item.set(it.toString()); tick++ },
-                    )
-                }
+                "link", "css" -> Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = cs.onSurfaceVariant)
             }
         }
     }
