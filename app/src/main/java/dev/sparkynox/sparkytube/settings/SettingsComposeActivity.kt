@@ -110,6 +110,20 @@ class SettingsComposeActivity : AppCompatActivity() {
 
     private val sections: List<Section> by lazy { buildSections() }
 
+    private val developerSection by lazy {
+        Section("developer", "Developer Options", "code", "For later updates", listOf(
+            link("devsoon", "Developer tools", "code", { "Nothing here yet" }) {
+                android.widget.Toast.makeText(this, "This is coming in a later update", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        ))
+    }
+
+    // coming back from About may have just unlocked developer options
+    override fun onResume() {
+        super.onResume()
+        tick++
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         openKey = intent?.getStringExtra(EXTRA_OPEN_SECTION)?.ifBlank { null }
@@ -370,7 +384,9 @@ class SettingsComposeActivity : AppCompatActivity() {
     private fun SettingsRoot() {
         @Suppress("UNUSED_VARIABLE") val t = tick
         val key = openKey
-        val section = sections.firstOrNull { it.key == key }
+        val dev = getSharedPreferences("developer", MODE_PRIVATE).getBoolean("enabled", false)
+        val shown = if (dev) listOf(developerSection) + sections else sections
+        val section = shown.firstOrNull { it.key == key }
         val cs = MaterialTheme.colorScheme
 
         Surface(Modifier.fillMaxSize(), color = cs.background) {
@@ -399,14 +415,14 @@ class SettingsComposeActivity : AppCompatActivity() {
                     },
                     label = "settingsPage",
                 ) { k ->
-                    val sec = sections.firstOrNull { it.key == k }
+                    val sec = shown.firstOrNull { it.key == k }
                     if (sec == null) {
                         LazyColumn(
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             item(key = "hero") { Hero() }
-                            items(sections.size, key = { sections[it].key }) { i -> Stagger(i) { CategoryCard(sections[i]) } }
+                            items(shown.size, key = { shown[it].key }) { i -> Stagger(i) { CategoryCard(shown[i]) } }
                         }
                     } else {
                         LazyColumn(
