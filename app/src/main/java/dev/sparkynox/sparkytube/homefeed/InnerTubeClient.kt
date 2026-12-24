@@ -769,9 +769,26 @@ object InnerTubeClient {
                             ?.takeIf { it.isNotBlank() }?.let { return it }
                     }
                 }
+                // newer lockup cards keep the menu as view models
+                node.optJSONObject("listItemViewModel")?.let { m ->
+                    if (m.optJSONObject("leadingImage")?.toString()?.contains("\"NOT_INTERESTED\"") == true) {
+                        findFeedbackToken(m)?.let { return it }
+                    }
+                }
                 node.keys().forEach { k -> findNotInterestedToken(node.opt(k))?.let { return it } }
             }
             is JSONArray -> for (i in 0 until node.length()) findNotInterestedToken(node.opt(i))?.let { return it }
+        }
+        return null
+    }
+
+    private fun findFeedbackToken(node: Any?): String? {
+        when (node) {
+            is JSONObject -> {
+                node.optJSONObject("feedbackEndpoint")?.optString("feedbackToken")?.takeIf { it.isNotBlank() }?.let { return it }
+                node.keys().forEach { k -> findFeedbackToken(node.opt(k))?.let { return it } }
+            }
+            is JSONArray -> for (i in 0 until node.length()) findFeedbackToken(node.opt(i))?.let { return it }
         }
         return null
     }
@@ -818,7 +835,8 @@ object InnerTubeClient {
         return if (isVideo) {
             // the new layout keeps YouTube's watched line in its own overlay model
             val seen = findFirst(thumbRoot, "thumbnailOverlayProgressBarViewModel")?.optInt("startPercent", 0) ?: 0
-            HomeFeedItem(id, null, title, channel, thumb, avatar, badge ?: "", rest, channelId = findChannelId(l), watchedPercent = seen)
+            HomeFeedItem(id, null, title, channel, thumb, avatar, badge ?: "", rest, channelId = findChannelId(l),
+                feedbackToken = findNotInterestedToken(l), watchedPercent = seen)
         } else {
             val firstVideo = findFirst(l, "watchEndpoint")?.optString("videoId")?.takeIf { it.length == 11 }
             HomeFeedItem(firstVideo, id, title, channel, thumb, avatar, "", rest, itemCountText = badge, channelId = findChannelId(l))
