@@ -57,3 +57,6 @@
 ## LazyLuno: liblazyluno.so calls LazyLunoNet.request by name and implements LazyLuno.nativeResolve
 -keep class dev.sparkynox.sparkytube.extractor.LazyLunoNet { *; }
 -keep class dev.sparkynox.sparkytube.extractor.LazyLuno { *; }
+
+# readable crash logs, the code is on github anyway
+-dontobfuscate
