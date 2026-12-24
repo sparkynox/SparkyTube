@@ -4081,6 +4081,10 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             return StreamExtractor.resolveViaLocalServer(videoId, baseUrl, apiKey)
         }
 
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            dev.sparkynox.sparkytube.extractor.LazyAria.resolve(this@MainActivity, videoId)
+        }?.let { return it }
+
         return when (method) {
             dev.sparkynox.sparkytube.settings.SettingsPrefs.ExtractorMethod.LOCAL_SERVER ->
                 StreamExtractor.resolvePlayableUrl(videoId) // old setting, local servers are gone
