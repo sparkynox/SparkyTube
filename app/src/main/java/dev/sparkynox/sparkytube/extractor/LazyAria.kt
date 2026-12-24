@@ -9,7 +9,9 @@ import java.util.concurrent.TimeUnit
 
 // testing server, switched on from Developer Options
 object LazyAria {
-    private val http = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).callTimeout(30, TimeUnit.SECONDS).build()
+    private val http = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS)
+        // yt-dlp on half a core takes a while to answer the first time
+        .readTimeout(60, TimeUnit.SECONDS).callTimeout(70, TimeUnit.SECONDS).build()
 
     // blocking. null = off or failed, the normal extractor takes over
     fun resolve(ctx: Context, videoId: String): StreamExtractor.ResolvedStream? {
@@ -19,32 +21,56 @@ object LazyAria {
         if (base.isEmpty()) return null
         return try {
             val url = "$base/resolve?v=$videoId&key=${android.net.Uri.encode(prefs.getString("aria_key", ""))}"
-            http.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-                if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                val json = JSONObject(resp.body!!.string())
-                val list = json.getJSONArray("qualities")
-                val qualities = (0 until list.length()).map {
-                    val q = list.getJSONObject(it)
-                    val h = q.getInt("height")
-                    StreamExtractor.QualityOption("${h}p", base + q.getString("url"), h,
-                        if (q.isNull("audio")) null else base + q.getString("audio"))
-                }
-                val pick = qualities.firstOrNull { it.resolutionValue <= 360 } ?: qualities.last()
-                LogRecorder.i("LazyAria", "ok, ${qualities.size} qualities ($videoId)")
-                StreamExtractor.ResolvedStream(
-                    url = pick.url,
-                    title = json.getString("title"),
-                    isHls = false,
-                    durationSeconds = json.getLong("duration"),
-                    availableQualities = qualities,
-                    defaultAudioUrl = pick.audioUrl,
-                    defaultQualityLabel = pick.label,
-                    description = json.getString("description")
-                )
-            }
+            val json = fetch(url)
+            val qualities = java.util.concurrent.CopyOnWriteArrayList(parse(base, json))
+            if (json.optBoolean("more")) addRest("$url&full=1", base, qualities)
+            val pick = qualities.firstOrNull { it.resolutionValue <= 360 } ?: qualities.last()
+            LogRecorder.i("LazyAria", "ok, ${qualities.size} qualities ($videoId)")
+            StreamExtractor.ResolvedStream(
+                url = pick.url,
+                title = json.getString("title"),
+                isHls = false,
+                durationSeconds = json.getLong("duration"),
+                availableQualities = qualities,
+                defaultAudioUrl = pick.audioUrl,
+                defaultQualityLabel = pick.label,
+                description = json.getString("description")
+            )
         } catch (e: Exception) {
             LogRecorder.w("LazyAria", "failed: ${e.message}")
             null
         }
+    }
+
+    private fun fetch(url: String): JSONObject =
+        http.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            JSONObject(resp.body!!.string())
+        }
+
+    private fun parse(base: String, json: JSONObject): List<StreamExtractor.QualityOption> {
+        val list = json.getJSONArray("qualities")
+        return (0 until list.length()).map {
+            val q = list.getJSONObject(it)
+            val h = q.getInt("height")
+            StreamExtractor.QualityOption("${h}p", base + q.getString("url"), h,
+                if (q.isNull("audio")) null else base + q.getString("audio"))
+        }
+    }
+
+    // the player holds this same list, so new qualities just show up in the menu
+    private fun addRest(url: String, base: String, into: MutableList<StreamExtractor.QualityOption>) {
+        Thread {
+            try {
+                for (q in parse(base, fetch(url))) {
+                    if (into.any { it.resolutionValue == q.resolutionValue }) continue
+                    val at = into.indexOfFirst { it.resolutionValue < q.resolutionValue }
+                    into.add(if (at < 0) into.size else at, q)
+                }
+                LogRecorder.i("LazyAria", "full list, ${into.size} qualities")
+            } catch (e: Exception) {
+                LogRecorder.w("LazyAria", "rest of the list failed: ${e.message}")
+            }
+        }.start()
     }
 }
