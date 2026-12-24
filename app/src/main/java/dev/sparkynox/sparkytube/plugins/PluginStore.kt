@@ -191,7 +191,7 @@ object PluginStore {
                 if (e.isDirectory) continue
                 if (++count > 20) throw IllegalArgumentException("Too many files in the zip")
                 val name = e.name.substringAfterLast('/')   // flat, folders in the zip are ignored
-                val data = zin.readBytes()
+                val data = zin.readCapped(MAX_CODE)
                 if (data.size > MAX_CODE) throw IllegalArgumentException("$name is too big")
                 when (name) {
                     "plugin.json" -> manifest = String(data, Charsets.UTF_8)
@@ -296,7 +296,9 @@ object PluginStore {
             if (!r.isSuccessful) throw IllegalStateException("Server said ${r.code}")
             val body = r.body ?: throw IllegalStateException("Empty response")
             if (body.contentLength() > 8 * 1024 * 1024) throw IllegalArgumentException("File is too big")
-            return installAuto(c, body.bytes(), url.substringBefore('?').substringAfterLast('/'))
+            val bytes = body.byteStream().readCapped(8 * 1024 * 1024)
+            if (bytes.size > 8 * 1024 * 1024) throw IllegalArgumentException("File is too big")
+            return installAuto(c, bytes, url.substringBefore('?').substringAfterLast('/'))
         }
     }
 
@@ -338,4 +340,16 @@ object PluginStore {
         }
         return out
     }
+}
+
+// stops one byte past the limit, the caller only has to check the size
+private fun java.io.InputStream.readCapped(max: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(16 * 1024)
+    while (out.size() <= max) {
+        val n = read(buf, 0, minOf(buf.size, max + 1 - out.size()))
+        if (n < 0) break
+        out.write(buf, 0, n)
+    }
+    return out.toByteArray()
 }
