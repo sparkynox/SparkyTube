@@ -34,6 +34,7 @@ _FAST = ["webpage", "configs", "initial_data"]
 _SAFE = ["configs"]
 
 # data saver: android client only, ends up at 360p
+_saver_lock = threading.Lock()
 _saver = (_make(["android"], _FAST), _make(["android"], _SAFE))
 # full: android_vr (adaptive streams) + android (muxed 360p). each client gets its own
 # warm instance built once at import, and the two run on separate threads so the
@@ -108,14 +109,15 @@ def resolve_json(video_id, data_saver=True):
         info["_sparky_path"] = "parallel"
         return json.dumps(info, default=str)
 
-    fast, safe = _saver
-    path = "fast"
-    try:
-        info = fast.extract_info(url, download=False)
-        if not info or not info.get("formats"):
-            raise ValueError("no formats")
-    except Exception:
-        path = "safe"
-        info = safe.extract_info(url, download=False)
+    with _saver_lock:
+        fast, safe = _saver
+        path = "fast"
+        try:
+            info = fast.extract_info(url, download=False)
+            if not info or not info.get("formats"):
+                raise ValueError("no formats")
+        except Exception:
+            path = "safe"
+            info = safe.extract_info(url, download=False)
     info["_sparky_path"] = path
     return json.dumps(info, default=str)
