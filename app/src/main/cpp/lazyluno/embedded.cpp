@@ -90,7 +90,7 @@ std::string fetchPlayer(const std::string& videoId, const std::string& hl, const
     body["racyCheckOk"] = true;
     auto& cpc = body["playbackContext"]["contentPlaybackContext"];
     cpc["html5Preference"] = "HTML5_PREF_WANTS";
-    if (!sts.empty() && sts != "0") cpc["signatureTimestamp"] = std::stoi(sts);
+    if (!sts.empty() && sts != "0") cpc["signatureTimestamp"] = std::strtol(sts.c_str(), nullptr, 10);
     if (!hostFlags.empty()) cpc["encryptedHostFlags"] = hostFlags;
     (void)poToken;  // the GVS token is for googlevideo urls only, sending it here breaks the player request
 
