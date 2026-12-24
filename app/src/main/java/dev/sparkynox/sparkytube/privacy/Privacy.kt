@@ -180,7 +180,8 @@ object Privacy {
             override fun onActivityResumed(a: Activity) {}
             override fun onActivityPaused(a: Activity) {}
             override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
-            override fun onActivityDestroyed(a: Activity) {}
+            // a recreated activity needs its own lock screen, forget the one that died with the old activity
+            override fun onActivityDestroyed(a: Activity) { if (overlay?.context === a) overlay = null }
         })
     }
 
