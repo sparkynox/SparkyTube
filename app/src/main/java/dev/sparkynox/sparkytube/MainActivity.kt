@@ -4278,7 +4278,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             }
 
             currentQualities = resolved.availableQualities
-            dev.sparkynox.sparkytube.telemetry.Telemetry.video(this, resolved.title, resolved.durationSeconds)
+            dev.sparkynox.sparkytube.telemetry.Telemetry.video(this@MainActivity, resolved.title, resolved.durationSeconds)
             currentDownloadAudios = resolved.downloadAudios
             val isDataSaverOn = dev.sparkynox.sparkytube.settings.SettingsPrefs.isDataSaverEnabled(this@MainActivity)
             // Data Saver: start at the lowest available resolution instead
