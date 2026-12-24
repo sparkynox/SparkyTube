@@ -315,7 +315,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         AlertDialog.Builder(this)
             .setTitle("Chapters")
             .setItems(labels) { _, which ->
-                mediaController?.seekTo(currentChapters[which].startMs)
+                currentChapters.getOrNull(which)?.let { mediaController?.seekTo(it.startMs) }
             }
             .setNegativeButton("Close", null)
             .show()
@@ -2736,7 +2736,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         AlertDialog.Builder(this)
             .setTitle("Audio track")
             .setSingleChoiceItems(labels, currentIndex) { dialog, which ->
-                val chosen = currentAudioTracks[which]
+                val chosen = currentAudioTracks.getOrNull(which) ?: return@setSingleChoiceItems
                 currentAudioTrackLabel = chosen.label
                 val currentQuality = currentQualities.firstOrNull { it.label == currentQualityLabel }
                 val currentTitle = mediaController?.mediaMetadata?.title?.toString() ?: ""
@@ -4849,7 +4849,12 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     override fun onDestroy() {
         stopWaitingForNetwork()
         dev.sparkynox.sparkytube.fx.LunoVideoFx.surfaceHook = null
-        pollHandler.removeCallbacks(urlPollRunnable)
+        pollHandler.removeCallbacksAndMessages(null)
+        loginHandler.removeCallbacksAndMessages(null)
+        // these singletons outlive the activity
+        dev.sparkynox.sparkytube.player.PlaybackService.onSkipNext = null
+        dev.sparkynox.sparkytube.player.PlaybackService.onSkipPrevious = null
+        dev.sparkynox.sparkytube.ui.BarsScroll.onDirection = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         mediaController = null
         binding.webViewContainer.removeView(webView)
