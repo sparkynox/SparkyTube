@@ -1,8 +1,10 @@
 #include <jni.h>
+#include "../jni_str.h"
 #include <android/log.h>
 #include "lunojs.h"
 
 static std::string str(JNIEnv* env, jstring s) {
+    if (!s) return {};
     const char* c = env->GetStringUTFChars(s, nullptr);
     std::string out = c ? c : "";
     if (c) env->ReleaseStringUTFChars(s, c);
@@ -28,12 +30,12 @@ JNIEXPORT jstring JNICALL Java_dev_sparkynox_sparkytube_extractor_LunoJs_nativeR
     std::string out, err;
     bool ok = js->runAsync(str(env, code), (long)timeoutMs, out, err);
     std::string res = ok ? "OK:" + out : "ERR:" + err;
-    return env->NewStringUTF(res.c_str());
+    return newJString(env, res);
 }
 
 JNIEXPORT jstring JNICALL Java_dev_sparkynox_sparkytube_extractor_LunoJs_nativeTakeLog(JNIEnv* env, jobject, jlong h) {
     LunoJs* js = reinterpret_cast<LunoJs*>(h);
-    return env->NewStringUTF(js ? js->takeLog().c_str() : "");
+    return newJString(env, js ? js->takeLog() : std::string());
 }
 
 JNIEXPORT void JNICALL Java_dev_sparkynox_sparkytube_extractor_LunoJs_nativeDestroy(JNIEnv*, jobject, jlong h) {
