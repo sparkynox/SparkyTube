@@ -159,12 +159,13 @@ public:
 
     void process(const int16_t* in, int16_t* out, int frames) {
         Snap s;
+        // version first: acquire pairs with the setter's fetch_add, so the values read after are at least that new
+        uint32_t v = gP.version.load(std::memory_order_acquire);
         takeSnap(s);
-        uint32_t v = gP.version.load(std::memory_order_relaxed);
         if (v != seen) { seen = v; rebuild(s); }
 
         if (!s.on || !anyEffect) {
-            std::memcpy(out, in, (size_t) frames * nch * sizeof(int16_t));
+            std::memmove(out, in, (size_t) frames * nch * sizeof(int16_t));
             return;
         }
 
@@ -381,13 +382,16 @@ Java_dev_sparkynox_sparkytube_fx_NativeFx_nativeProcess(JNIEnv* env, jobject, jl
     uint8_t* ip = (uint8_t*) env->GetDirectBufferAddress(in);
     uint8_t* op = (uint8_t*) env->GetDirectBufferAddress(out);
     if (!ip || !op) return 0;
+    if (inOff < 0 || outOff < 0 || bytes < 0 ||
+        (jlong) inOff + bytes > env->GetDirectBufferCapacity(in) ||
+        (jlong) outOff + bytes > env->GetDirectBufferCapacity(out)) return 0;
     int frameBytes = 2 * (channels == 1 ? 1 : 2);
     int frames = bytes / frameBytes;
     ip += inOff;
     op += outOff;
     ((Engine*) h)->process((const int16_t*) ip, (int16_t*) op, frames);
     int rest = bytes - frames * frameBytes;
-    if (rest > 0) std::memcpy(op + frames * frameBytes, ip + frames * frameBytes, (size_t) rest);
+    if (rest > 0) std::memmove(op + frames * frameBytes, ip + frames * frameBytes, (size_t) rest);
     return bytes;
 }
 
