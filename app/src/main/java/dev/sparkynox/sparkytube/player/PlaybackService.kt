@@ -77,7 +77,7 @@ class PlaybackService : MediaSessionService() {
                 // meaningful chunk of the "takes a while to actually show
                 // anything" delay reported at low quality.
                 /* bufferForPlaybackMs = */ 500,
-                /* bufferForPlaybackAfterRebufferMs = */ 1_000
+                /* bufferForPlaybackAfterRebufferMs = */ 2_000
             )
             // Don't wait to build up a big buffer before allowing playback
             // to actually begin -- prioritize starting fast over starting
@@ -189,7 +189,7 @@ class PlaybackService : MediaSessionService() {
 
         mediaSession = MediaSession.Builder(this, skipPlayer)
             .setSessionActivity(sessionActivityPendingIntent)
-            .setBitmapLoader(ThumbBitmapLoader())
+            .setBitmapLoader(thumbs)
             .build()
 
         // Explicit: makes sure this service's notification always uses
@@ -305,6 +305,8 @@ class PlaybackService : MediaSessionService() {
         super.onTaskRemoved(rootIntent)
     }
 
+    private val thumbs by lazy { ThumbBitmapLoader() }
+
     override fun onDestroy() {
         currentPlayer = null
         dev.sparkynox.sparkytube.widget.NowPlayingWidget.refresh(this)
@@ -315,6 +317,7 @@ class PlaybackService : MediaSessionService() {
             release()
             mediaSession = null
         }
+        thumbs.release()
         super.onDestroy()
     }
 }

@@ -24,6 +24,8 @@ class ThumbBitmapLoader : BitmapLoader {
         .readTimeout(6, TimeUnit.SECONDS)
         .build()
 
+    fun release() { pool.shutdownNow() }
+
     override fun supportsMimeType(mimeType: String): Boolean = mimeType.startsWith("image/")
 
     override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> = pool.submit(Callable {
