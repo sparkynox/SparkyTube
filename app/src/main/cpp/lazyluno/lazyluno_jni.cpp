@@ -3,6 +3,7 @@
 // LazyLunoNet.request() in Kotlin (OkHttp), so there is no TLS stack in here.
 
 #include <jni.h>
+#include "../jni_str.h"
 
 #include <nlohmann/json.hpp>
 
@@ -26,6 +27,7 @@ std::once_flag gInit;
 std::string jstr(JNIEnv* env, jstring s) {
     if (!s) return {};
     const char* c = env->GetStringUTFChars(s, nullptr);
+    if (!c) return {};
     std::string out(c);
     env->ReleaseStringUTFChars(s, c);
     return out;
@@ -38,10 +40,14 @@ http::Response callKotlin(const http::Request& r) {
     std::string hdrs;
     for (auto& h : r.headers) hdrs += h.first + ": " + h.second + "\n";
 
-    jstring jm = env->NewStringUTF(r.method.c_str());
-    jstring ju = env->NewStringUTF(r.url.c_str());
-    jstring jh = env->NewStringUTF(hdrs.c_str());
-    jstring jb = env->NewStringUTF(r.body.c_str());
+    jstring jm = newJString(env, r.method);
+    jstring ju = newJString(env, r.url);
+    jstring jh = newJString(env, hdrs);
+    jstring jb = newJString(env, r.body);
+    if (env->ExceptionCheck()) {  // out of memory while building the strings
+        env->ExceptionClear();
+        return {0, {}, "jni strings failed"};
+    }
     jstring res = (jstring) env->CallStaticObjectMethod(gNet, gRequest, jm, ju, jh, jb, r.connectTimeoutMs, r.timeoutMs);
     env->DeleteLocalRef(jm); env->DeleteLocalRef(ju); env->DeleteLocalRef(jh); env->DeleteLocalRef(jb);
     if (env->ExceptionCheck()) {
@@ -167,5 +173,5 @@ Java_dev_sparkynox_sparkytube_extractor_LazyLuno_nativeResolve(JNIEnv* env, jobj
         out = {{"ok", false}, {"error", "lazyluno: unknown error"}, {"code", -1}};
     }
     tEnv = nullptr;
-    return env->NewStringUTF(out.dump().c_str());
+    return newJString(env, out.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
 }
