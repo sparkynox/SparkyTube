@@ -2,6 +2,7 @@
 // supports: ||host anchors, | anchors, * and ^, @@ exceptions, $third-party/$~third-party,
 // resource types, $domain=, $important. rules are indexed by host or by a token of the pattern
 // so a request only looks at a handful of rules, not all of them
+#include <memory>
 #include <jni.h>
 #include <cstdint>
 #include <cstdio>
@@ -346,7 +347,8 @@ public:
     }
 };
 
-Engine* gEngine = nullptr;
+// swapped with atomic_store, a running match keeps the old list alive until it returns
+std::shared_ptr<Engine> gEngine;
 
 std::string lower(const char* s) {
     std::string r(s);
@@ -367,15 +369,14 @@ Java_dev_sparkynox_sparkytube_adblock_NativeFilter_nativeLoad(JNIEnv* env, jobje
     bool ok = e->loadFile(p);
     env->ReleaseStringUTFChars(path, p);
     if (!ok) { delete e; return -1; }
-    Engine* old = gEngine;
-    gEngine = e;          // the old one is left alone on purpose, a request may still be using it
-    (void) old;
-    return e->count;
+    int count = e->count;
+    std::atomic_store(&gEngine, std::shared_ptr<Engine>(e));
+    return count;
 }
 
 JNIEXPORT jint JNICALL
 Java_dev_sparkynox_sparkytube_adblock_NativeFilter_nativeMatch(JNIEnv* env, jobject, jstring url, jstring page, jint type) {
-    Engine* e = gEngine;
+    std::shared_ptr<Engine> e = std::atomic_load(&gEngine);
     if (!e || !url) return 0;
     const char* u = env->GetStringUTFChars(url, nullptr);
     if (!u) return 0;
