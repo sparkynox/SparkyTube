@@ -61,7 +61,7 @@ bool mapFile(const char* path, Map& m) {
     uint32_t ver, cnt;
     memcpy(&ver, b + 4, 4);
     memcpy(&cnt, b + 8, 4);
-    bool ok = memcmp(b, "STHB", 4) == 0 && ver == 1 && len == 16 + (size_t) cnt * 8;
+    bool ok = memcmp(b, "STHB", 4) == 0 && ver == 1 && len >= 16 && (len - 16) % 8 == 0 && (len - 16) / 8 == cnt;
     if (ok) {
         const uint64_t* it = (const uint64_t*) (b + 16);
         for (uint32_t i = 1; i < cnt; i++) {
@@ -95,6 +95,7 @@ bool blockedHost(const Map& m, const char* h, size_t n) {
 extern "C" JNIEXPORT jint JNICALL
 Java_dev_sparkynox_sparkytube_adblock_HostIndex_nativeOpen(JNIEnv* env, jobject, jstring jpath) {
     const char* path = env->GetStringUTFChars(jpath, nullptr);
+    if (!path) return -1;
     Map fresh;
     bool ok = mapFile(path, fresh);
     env->ReleaseStringUTFChars(jpath, path);
@@ -108,6 +109,7 @@ Java_dev_sparkynox_sparkytube_adblock_HostIndex_nativeOpen(JNIEnv* env, jobject,
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_dev_sparkynox_sparkytube_adblock_HostIndex_nativeBlocked(JNIEnv* env, jobject, jstring jhost) {
+    if (!jhost) return JNI_FALSE;
     jsize n = env->GetStringUTFLength(jhost);
     if (n <= 0 || n > 253) return JNI_FALSE;
     char buf[256];
@@ -123,11 +125,11 @@ Java_dev_sparkynox_sparkytube_adblock_HostIndex_nativeHasExact(JNIEnv* env, jobj
     const char* host = env->GetStringUTFChars(jhost, nullptr);
     Map m;
     bool found = false;
-    if (mapFile(path, m)) {
+    if (path && host && mapFile(path, m)) {
         found = has(m, fnv(host, strlen(host)));
         munmap(m.base, m.len);
     }
-    env->ReleaseStringUTFChars(jpath, path);
-    env->ReleaseStringUTFChars(jhost, host);
+    if (path) env->ReleaseStringUTFChars(jpath, path);
+    if (host) env->ReleaseStringUTFChars(jhost, host);
     return found ? JNI_TRUE : JNI_FALSE;
 }
