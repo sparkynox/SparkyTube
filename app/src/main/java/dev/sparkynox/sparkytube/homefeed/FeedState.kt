@@ -33,6 +33,7 @@ class FeedState(private val scope: CoroutineScope, private val source: Source) {
     /** Account changed: forget everything so the next onShown loads the new account's data. */
     fun reset() {
         job?.cancel()
+        moreJob?.cancel()
         items = emptyList(); continuation = null; error = null
         loading = false; refreshing = false; loadingMore = false
     }
@@ -43,6 +44,8 @@ class FeedState(private val scope: CoroutineScope, private val source: Source) {
 
     fun refresh(pull: Boolean = false) {
         job?.cancel()
+        moreJob?.cancel()
+        loadingMore = false
         job = scope.launch {
             if (pull) refreshing = true else loading = true
             error = null
@@ -66,10 +69,12 @@ class FeedState(private val scope: CoroutineScope, private val source: Source) {
         }
     }
 
+    private var moreJob: kotlinx.coroutines.Job? = null
+
     fun loadMore() {
         val token = continuation ?: return
         if (loadingMore || loading || refreshing) return
-        scope.launch {
+        moreJob = scope.launch {
             loadingMore = true
             try {
                 val r = when (source) {

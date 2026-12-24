@@ -36,6 +36,8 @@ class HomeFeedViewModel : ViewModel() {
 
     fun refresh(pull: Boolean = false) {
         loadJob?.cancel()
+        moreJob?.cancel()
+        loadingMore = false
         loadJob = viewModelScope.launch {
             if (pull) refreshing = true else loading = true
             error = null
@@ -69,10 +71,12 @@ class HomeFeedViewModel : ViewModel() {
         refresh()
     }
 
+    private var moreJob: kotlinx.coroutines.Job? = null
+
     fun loadMore() {
         val token = continuation ?: return
         if (loadingMore || loading || refreshing) return
-        viewModelScope.launch {
+        moreJob = viewModelScope.launch {
             loadingMore = true
             try {
                 val r = InnerTubeClient.fetchHomeFeedContinuation(token)
