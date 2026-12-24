@@ -111,11 +111,31 @@ class SettingsComposeActivity : AppCompatActivity() {
     private val sections: List<Section> by lazy { buildSections() }
 
     private val developerSection by lazy {
-        Section("developer", "Developer Options", "code", "For later updates", listOf(
-            link("devsoon", "Developer tools", "code", { "Nothing here yet" }) {
-                android.widget.Toast.makeText(this, "This is coming in a later update", android.widget.Toast.LENGTH_SHORT).show()
-            }
+        val prefs = getSharedPreferences("developer", MODE_PRIVATE)
+        fun ask(key: String, title: String) {
+            val box = android.widget.EditText(this).apply { setText(prefs.getString(key, "")) }
+            AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(box)
+                .setPositiveButton("Save") { _, _ ->
+                    prefs.edit().putString(key, box.text.toString().trim()).apply()
+                    tick++
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+        Section("developer", "Developer Options", "code", "Testing server", listOf(
+            toggle("aria_on", "Use LazyAria server", "code", "Testing. Falls back to the normal extractor",
+                { prefs.getBoolean("aria_on", false) }, { on -> prefs.edit().putBoolean("aria_on", on).apply(); tick++ }),
+            link("aria_url", "Server URL", "code", { prefs.getString("aria_url", "").orEmpty().ifEmpty { "Not set" } }) { ask("aria_url", "Server URL") },
+            link("aria_key", "Server key", "code", { if (prefs.getString("aria_key", "").isNullOrEmpty()) "Not set" else "Saved" }) { ask("aria_key", "Server key") }
         ))
+    }
+
+    // coming back from About may have just unlocked developer options
+    override fun onResume() {
+        super.onResume()
+        tick++
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -378,8 +398,8 @@ class SettingsComposeActivity : AppCompatActivity() {
     private fun SettingsRoot() {
         @Suppress("UNUSED_VARIABLE") val t = tick
         val key = openKey
-        val devEnabled = getSharedPreferences("developer", MODE_PRIVATE).getBoolean("enabled", false)
-        val shown = if (devEnabled) listOf(developerSection) + sections else sections
+        val dev = getSharedPreferences("developer", MODE_PRIVATE).getBoolean("enabled", false)
+        val shown = if (dev) listOf(developerSection) + sections else sections
         val section = shown.firstOrNull { it.key == key }
         val cs = MaterialTheme.colorScheme
 
