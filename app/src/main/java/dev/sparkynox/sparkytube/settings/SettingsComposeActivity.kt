@@ -431,6 +431,12 @@ class SettingsComposeActivity : AppCompatActivity() {
                         ) {
                             item(key = "hero") { Hero() }
                             items(shown.size, key = { shown[it].key }) { i -> Stagger(i) { CategoryCard(shown[i]) } }
+                            item(key = "feedback") {
+                                androidx.compose.material3.FilledTonalButton(
+                                    onClick = { startActivity(android.content.Intent(this@SettingsComposeActivity, dev.sparkynox.sparkytube.telemetry.FeedbackActivity::class.java)) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { Text("Feedback / Report") }
+                            }
                         }
                     } else {
                         LazyColumn(
