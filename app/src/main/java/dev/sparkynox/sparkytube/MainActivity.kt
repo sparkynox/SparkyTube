@@ -760,6 +760,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     private fun toggleMusicMode() {
         isMusicModeActive = !isMusicModeActive
+        if (isMusicModeActive) dev.sparkynox.sparkytube.telemetry.Telemetry.count(this, "music_mode")
         // Global setting -- persists across videos and app restarts
         // until the user explicitly turns it off again, not a
         // per-video/per-session flag.
@@ -1439,6 +1440,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
      * qualities that will just fail with the same explanation.
      */
     private fun showDownloadQualityPicker() {
+        dev.sparkynox.sparkytube.telemetry.Telemetry.count(this, "download_menu")
         if (currentQualities.isEmpty()) {
             AlertDialog.Builder(this)
                 .setTitle("No download available")
@@ -1644,6 +1646,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
      * down its Surface.
      */
     private fun enterMiniPlayerMode() {
+        dev.sparkynox.sparkytube.telemetry.Telemetry.count(this, "mini_player")
         if (isMiniPlayerActive || isPlayerFullscreen) return
         if (!isNativePlaybackActive) return
 
@@ -2651,6 +2654,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     }
 
     private fun openSearch() {
+        dev.sparkynox.sparkytube.telemetry.Telemetry.count(this, "search")
         nav.searchVisible = true
         leaveWatch()
         showComposeHost()
@@ -4274,6 +4278,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             }
 
             currentQualities = resolved.availableQualities
+            dev.sparkynox.sparkytube.telemetry.Telemetry.video(this, resolved.title, resolved.durationSeconds)
             currentDownloadAudios = resolved.downloadAudios
             val isDataSaverOn = dev.sparkynox.sparkytube.settings.SettingsPrefs.isDataSaverEnabled(this@MainActivity)
             // Data Saver: start at the lowest available resolution instead
@@ -4795,6 +4800,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     override fun onStart() {
         super.onStart()
+        dev.sparkynox.sparkytube.telemetry.Telemetry.start()
+        if (!dev.sparkynox.sparkytube.telemetry.Telemetry.chosen(this)) startActivity(Intent(this, dev.sparkynox.sparkytube.telemetry.ConsentActivity::class.java))
+        else dev.sparkynox.sparkytube.telemetry.Telemetry.sendCrash(this)
         dev.sparkynox.sparkytube.privacy.Privacy.onMainStart(this)
         netWasUp = networkUp()
         val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return
@@ -4812,6 +4820,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     }
 
     override fun onStop() {
+        dev.sparkynox.sparkytube.telemetry.Telemetry.stop(this)
         liveNetCb?.let { try { getSystemService(android.net.ConnectivityManager::class.java)?.unregisterNetworkCallback(it) } catch (_: Exception) { } }
         liveNetCb = null
         super.onStop()
