@@ -9,6 +9,8 @@ class UpdateWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         return try {
             UpdateManager.backgroundCheck(applicationContext)
             Result.success()
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.retry()
         }

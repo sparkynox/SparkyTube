@@ -86,7 +86,7 @@ private fun fmtBytes(b: Long): String = when {
 private fun UpdateScreen(prompt: Boolean, onCheck: () -> Unit, onClose: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     // the manager's fields are plain volatiles, a counter makes compose re-read them
-    var tick by mutableIntStateOf(0)
+    var tick by androidx.compose.runtime.remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         if (UpdateManager.latest == null) onCheck()
         while (true) { delay(400); tick++ }
