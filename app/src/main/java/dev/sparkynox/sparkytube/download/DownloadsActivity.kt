@@ -160,7 +160,7 @@ class DownloadsActivity : AppCompatActivity() {
     private fun readDownloadManagerRows(): List<DownloadRowUi> {
         val query = DownloadManager.Query() // no filter -- every download this app has ever enqueued
         val cursor = try {
-            downloadManager.query(query)
+            downloadManager.query(query) ?: return emptyList()
         } catch (e: Exception) {
             return emptyList()
         }

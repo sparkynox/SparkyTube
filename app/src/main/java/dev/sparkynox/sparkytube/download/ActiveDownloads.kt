@@ -15,7 +15,7 @@ object ActiveDownloads {
         val queuedCount: Int
     )
 
-    private val seen = HashMap<String, Pair<Long, Long>>()
+    private val seen = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>>()
 
     private fun speed(key: String, bytes: Long): Long {
         val now = System.currentTimeMillis()

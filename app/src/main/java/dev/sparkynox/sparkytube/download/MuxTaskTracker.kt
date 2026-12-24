@@ -43,6 +43,7 @@ object MuxTaskTracker {
         return task
     }
 
+    @Synchronized
     fun update(task: MuxTask) {
         // Don't let a background thread's stale update() call resurrect a
         // task the user already deleted -- this was the bug where a
@@ -63,6 +64,7 @@ object MuxTaskTracker {
      * immediately, rather than just hiding it and letting the thread
      * silently continue in the background wasting bandwidth.
      */
+    @Synchronized
     fun remove(id: Long) {
         tasks[id]?.cancelled = true
         tasks.remove(id)

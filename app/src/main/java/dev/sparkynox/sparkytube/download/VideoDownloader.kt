@@ -432,7 +432,7 @@ object VideoDownloader {
 
                 val query = DownloadManager.Query().setFilterById(downloadId)
                 val cursor = downloadManager.query(query)
-                cursor.use {
+                cursor?.use {
                     if (it.moveToFirst()) {
                         val statusIndex = it.getColumnIndex(DownloadManager.COLUMN_STATUS)
                         val reasonIndex = it.getColumnIndex(DownloadManager.COLUMN_REASON)
