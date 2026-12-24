@@ -377,6 +377,17 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         }
     }
 
+    // autoplay sometimes lands paused at 0:00 with everything loaded
+    private fun kickIfStuckPaused(id: String) {
+        val c = mediaController ?: return
+        if (id != controllerVideoId || userInitiatedPause || !isNativePlaybackActive) return
+        if (c.playWhenReady && c.playbackState != Player.STATE_IDLE) return
+        if (c.currentMediaItem == null) return
+        dev.sparkynox.sparkytube.logs.LogRecorder.w("Player", "new video sat paused (state ${c.playbackState}), starting it")
+        if (c.playbackState == Player.STATE_IDLE) c.prepare()
+        c.play()
+    }
+
     // audio runs but no picture came: give the surface back to the player and nudge it
     private fun checkFirstFrame(id: String, tries: Int) {
         if (id != lastResolvedVideoId || firstFrameSeen || !isNativePlaybackActive || isMusicModeActive) return
@@ -2841,7 +2852,13 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         prepareDesc = "${if (isHls) "hls" else if (audioUrl != null) "adaptive video+audio" else "muxed mp4"}, ${currentQualityLabel ?: "?"}"
         controller.prepare()
         if (startPositionMs > 0) controller.seekTo(startPositionMs)
+        // our own pause of the previous video counts as "user request" too, clear it or nothing resumes this one
+        userInitiatedPause = false
+        playStartedAt = android.os.SystemClock.elapsedRealtime()
         controller.play()
+        if (!videoId.isNullOrBlank()) for (wait in longArrayOf(1500L, 4000L, 9000L)) {
+            pollHandler.postDelayed({ kickIfStuckPaused(videoId) }, wait)
+        }
         firstFrameSeen = false
         endStuckTicks = 0
         if (!videoId.isNullOrBlank()) pollHandler.postDelayed({ checkFirstFrame(videoId, 0) }, 3000L)
