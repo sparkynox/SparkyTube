@@ -191,10 +191,12 @@ bool LunoJs::runAsync(const std::string& code, long timeoutMs, std::string& out,
         Timer t = timers[best];
         if (t.every >= 0) timers[best].due = lunoNowMs() + t.every;
         else timers.erase(timers.begin() + best);
-        JSValue res = JS_Call(ctx, t.fn, JS_UNDEFINED, 0, nullptr);
+        // our own ref: the callback may clearInterval() itself while running
+        JSValue fn = t.every < 0 ? t.fn : JS_DupValue(ctx, t.fn);
+        JSValue res = JS_Call(ctx, fn, JS_UNDEFINED, 0, nullptr);
         if (JS_IsException(res)) addLog("timer threw: " + errorText(JS_GetException(ctx)));
         JS_FreeValue(ctx, res);
-        if (t.every < 0) JS_FreeValue(ctx, t.fn);
+        JS_FreeValue(ctx, fn);
     }
     JS_FreeValue(ctx, p);
     deadline = 0;
