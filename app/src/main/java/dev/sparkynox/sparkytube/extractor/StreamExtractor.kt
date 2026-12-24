@@ -37,7 +37,10 @@ object StreamExtractor {
     // twice for the same video during a fast page transition). Stream URLs
     // YouTube issues are signed and expire, so this is intentionally short —
     // NOT a permanent cache.
-    private val cache = LinkedHashMap<String, Pair<Long, ResolvedStream>>()
+    private val cache: MutableMap<String, Pair<Long, ResolvedStream>> =
+        java.util.Collections.synchronizedMap(LinkedHashMap<String, Pair<Long, ResolvedStream>>())
+    // shared lookups live here, so one caller giving up doesn't cancel the others
+    private val resolveScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
     private const val CACHE_TTL_MS = 5 * 60 * 1000L
     private const val CACHE_MAX_ENTRIES = 20
 
@@ -73,15 +76,10 @@ object StreamExtractor {
         // of starting a second one (this is what makes pre-caching safe to
         // call speculatively without wasting a duplicate network request
         // if playback catches up to it).
-        inFlight[videoId]?.let { return@coroutineScope it.await() }
-
-        val deferred = async(Dispatchers.IO) { doResolve(videoId) }
-        inFlight[videoId] = deferred
-        try {
-            deferred.await()
-        } finally {
-            inFlight.remove(videoId)
-        }
+        val mine = resolveScope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) { doResolve(videoId) }
+        val running = inFlight.putIfAbsent(videoId, mine)
+        if (running == null) mine.invokeOnCompletion { inFlight.remove(videoId, mine) } else mine.cancel()
+        (running ?: mine).await()
     }
 
     /**
@@ -183,8 +181,8 @@ object StreamExtractor {
     }
 
     fun cacheResolved(videoId: String, resolved: ResolvedStream) {
-        if (cache.size >= CACHE_MAX_ENTRIES) {
-            cache.remove(cache.keys.first())
+        synchronized(cache) {
+            if (cache.size >= CACHE_MAX_ENTRIES) cache.remove(cache.keys.first())
         }
         cache[videoId] = System.currentTimeMillis() to resolved
         dev.sparkynox.sparkytube.net.NetCache.warm(resolved.url)
@@ -604,8 +602,8 @@ object StreamExtractor {
                 }
 
                 if (result != null) {
-                    if (cache.size >= CACHE_MAX_ENTRIES) {
-                        cache.remove(cache.keys.first())
+                    synchronized(cache) {
+                        if (cache.size >= CACHE_MAX_ENTRIES) cache.remove(cache.keys.first())
                     }
                     cache[videoId] = System.currentTimeMillis() to result
                     return result

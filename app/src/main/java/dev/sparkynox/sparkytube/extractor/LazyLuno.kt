@@ -11,14 +11,18 @@ import java.util.concurrent.TimeUnit
 object LazyLunoNet {
     private val base = OkHttpClient.Builder().followRedirects(true).build()
 
+    private val clients = java.util.concurrent.ConcurrentHashMap<Pair<Int, Int>, OkHttpClient>()
+
     // called from C++ (lazyluno_jni.cpp), the signature there has to match this one
     @JvmStatic
     fun request(method: String, url: String, headers: String, body: String, connectMs: Int, timeoutMs: Int): String {
         return try {
-            val client = base.newBuilder()
-                .connectTimeout(connectMs.toLong(), TimeUnit.MILLISECONDS)
-                .callTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
-                .build()
+            val client = clients.getOrPut(connectMs to timeoutMs) {
+                base.newBuilder()
+                    .connectTimeout(connectMs.toLong(), TimeUnit.MILLISECONDS)
+                    .callTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+                    .build()
+            }
             val rb = Request.Builder().url(url)
             for (line in headers.lineSequence()) {
                 val i = line.indexOf(": ")

@@ -343,8 +343,8 @@ object LazyLunoResolver {
         var otherAt = 0L
         while (left > 0) {
             var wait = deadline - System.currentTimeMillis()
-            // somebody else answered: the preferred one gets 2 s more, not the whole deadline
-            if (other != null) wait = minOf(wait, otherAt + 2_000 - System.currentTimeMillis())
+            // somebody else answered: the preferred one gets half a second more, not the whole deadline
+            if (other != null) wait = minOf(wait, otherAt + 500 - System.currentTimeMillis())
             if (wait <= 0) break
             val (client, r) = done.poll(wait, java.util.concurrent.TimeUnit.MILLISECONDS) ?: break
             left--

@@ -69,13 +69,24 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
     @Volatile private var minterReady = false
     @Volatile private var validUntil = 0L
 
-    private val destroyer = Runnable {
-        webView?.destroy()
-        webView = null
-        quick?.close()
-        quick = null
-        minterReady = false
-        LogRecorder.i(TAG, "engine released (idle)")
+    private val destroyer: Runnable = object : Runnable {
+        override fun run() {
+            // a mint is running: never block the main thread on it, try again later
+            if (!mutex.tryLock()) {
+                main.postDelayed(this, IDLE_MS)
+                return
+            }
+            try {
+                webView?.destroy()
+                webView = null
+                quick?.close()
+                quick = null
+                minterReady = false
+                LogRecorder.i(TAG, "engine released (idle)")
+            } finally {
+                mutex.unlock()
+            }
+        }
     }
 
     inner class Bridge {

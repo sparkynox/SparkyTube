@@ -26,6 +26,9 @@ object PoTokenService {
     private val warming = AtomicBoolean(false)
     private var provider: BotGuardTokenProvider? = null
 
+    @Synchronized
+    private fun provider(ctx: Context) = provider ?: BotGuardTokenProvider(ctx).also { provider = it }
+
     @Volatile private var visitorData: String? = null
     @Volatile private var token: String? = null
     @Volatile private var until = 0L
@@ -49,7 +52,7 @@ object PoTokenService {
         scope.launch {
             val t0 = System.currentTimeMillis()
             try {
-                val p = provider ?: BotGuardTokenProvider(ctx).also { provider = it }
+                val p = provider(ctx)
                 val vd = visitorData ?: loadVisitorData(ctx) ?: run {
                     LogRecorder.w(TAG, "no visitorData, can't make a token")
                     return@launch
@@ -82,7 +85,7 @@ object PoTokenService {
     fun forVideo(context: Context, videoId: String, gvsBinding: String? = null): Triple<String, String, String>? = kotlinx.coroutines.runBlocking {
         kotlinx.coroutines.withTimeoutOrNull(12_000) {
             val ctx = context.applicationContext
-            val p = provider ?: BotGuardTokenProvider(ctx).also { provider = it }
+            val p = provider(ctx)
             val vd = visitorData ?: loadVisitorData(ctx) ?: return@withTimeoutOrNull null
             p.mintPair(videoId, vd, gvsBinding ?: vd)?.let { (player, gvs) -> Triple(vd, player, gvs) }
         }
