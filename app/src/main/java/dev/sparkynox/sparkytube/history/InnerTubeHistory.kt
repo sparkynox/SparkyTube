@@ -25,13 +25,13 @@ class InnerTubeHistory(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private var seenId: String? = null
+    @Volatile private var seenId: String? = null
     private var playedMs = 0L
     private var lastTick = 0L
     private var lastPosSec = 0L
     private var lastSentSec = 0L
     private var lastWatchtimeAt = 0L
-    private var retryAt = 0L
+    @Volatile private var retryAt = 0L
 
     @Volatile private var tracking: Api.Tracking? = null
     @Volatile private var started = false
