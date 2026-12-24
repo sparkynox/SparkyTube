@@ -30,6 +30,7 @@ Java_dev_sparkynox_sparkytube_net_NativeIo_nativeOpen(JNIEnv* env, jobject, jstr
 
 JNIEXPORT jint JNICALL
 Java_dev_sparkynox_sparkytube_net_NativeIo_nativeWrite(JNIEnv* env, jobject, jint fd, jbyteArray buf, jint len, jlong off) {
+    if (!buf || len < 0 || len > env->GetArrayLength(buf)) return -EINVAL;
     jbyte* b = env->GetByteArrayElements(buf, nullptr);
     if (!b) return -ENOMEM;
     jint done = 0;
