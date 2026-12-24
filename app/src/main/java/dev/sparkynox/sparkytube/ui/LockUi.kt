@@ -333,7 +333,7 @@ fun LockSettingsDialog(panic: Boolean, onDismiss: () -> Unit) {
 }
 
 
-// ---------- lock screen background: image, or a muted video that loops
+// ---------- lock screen background: image, or a video that loops
 
 @Composable
 fun LockBackground(look: Privacy.Look, modifier: Modifier = Modifier) {
@@ -357,14 +357,31 @@ fun LockBackground(look: Privacy.Look, modifier: Modifier = Modifier) {
 private fun LoopingVideo(path: String, play: Boolean, modifier: Modifier) {
     val ctx = LocalContext.current
     val player = remember(path) {
-        androidx.media3.exoplayer.ExoPlayer.Builder(ctx).build().apply {
+        // local file, no reason to buffer seconds of it before the first frame
+        val quickStart = androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(1_000, 5_000, 100, 200).build()
+        // stay quiet if music is already playing
+        val busy = (ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager).isMusicActive
+        androidx.media3.exoplayer.ExoPlayer.Builder(ctx).setLoadControl(quickStart).build().apply {
             setMediaItem(androidx.media3.common.MediaItem.fromUri(android.net.Uri.fromFile(java.io.File(path))))
             repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
-            volume = 0f
+            volume = if (busy) 0f else 1f
             prepare()
         }
     }
-    DisposableEffect(player) { onDispose { player.release() } }
+    val playWanted = androidx.compose.runtime.rememberUpdatedState(play)
+    // no sound once the app leaves the screen
+    DisposableEffect(player) {
+        val life = (ctx as? androidx.activity.ComponentActivity)?.lifecycle
+        val watcher = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) player.pause()
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_START) player.playWhenReady = playWanted.value
+        }
+        life?.addObserver(watcher)
+        onDispose {
+            life?.removeObserver(watcher)
+            player.release()
+        }
+    }
     androidx.compose.runtime.LaunchedEffect(play, player) { player.playWhenReady = play }
     AndroidView(
         modifier = modifier,
