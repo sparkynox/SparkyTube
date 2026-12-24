@@ -138,7 +138,12 @@ object SegmentedDownloader {
             }
             jobs.forEach { it.get() }
         } finally {
+            stop.set(true)
             pool.shutdownNow()
+            try {
+                pool.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+            }
             try {
                 sink.sync()
             } catch (_: Exception) {
@@ -161,9 +166,11 @@ object SegmentedDownloader {
             val sb = StringBuilder()
             sb.append("v1\n").append(total).append('\n').append(segSize).append('\n')
             for (i in 0 until done.length()) sb.append(if (done.get(i) == 1) '1' else '0')
-            val tmp = File(f.path + ".tmp")
-            tmp.writeText(sb.toString())
-            tmp.renameTo(f)
+            synchronized(this) {
+                val tmp = File(f.path + ".tmp")
+                tmp.writeText(sb.toString())
+                tmp.renameTo(f)
+            }
         } catch (_: Exception) {
         }
     }

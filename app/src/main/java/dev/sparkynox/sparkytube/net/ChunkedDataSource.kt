@@ -23,6 +23,9 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
     private var chunkEnd = 0L
     private var chunkOpen = false
     private var counter = 0
+    private var cap = CHUNK
+    private var chunkFrom = 0L
+    private var chunkAt = 0L
 
     override fun addTransferListener(transferListener: TransferListener) {
         upstream.addTransferListener(transferListener)
@@ -57,7 +60,7 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
     }
 
     // starts tiny so the first bytes show up right away, then grows. every seek starts the ramp again
-    private fun chunkSize(): Long = when (counter) {
+    private fun chunkSize(): Long = minOf(cap, when (counter) {
         0 -> 32L * 1024
         1 -> 64L * 1024
         2 -> 128L * 1024
@@ -65,7 +68,7 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
         4 -> 512L * 1024
         5 -> 1024L * 1024
         else -> CHUNK
-    }
+    })
 
     // a refusal from googlevideo goes to the log with what the url carried, the status alone says too little
     private fun openUp(s: DataSpec): Long {
@@ -99,6 +102,8 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
             .setHttpRequestHeaders(s.httpRequestHeaders)
             .setFlags(s.flags)
             .build()
+        chunkFrom = pos
+        chunkAt = System.currentTimeMillis()
         openUp(chunkSpec)
         chunkOpen = true
     }
@@ -108,15 +113,32 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
         if (length == 0) return 0
         if (pos >= end) return C.RESULT_END_OF_INPUT
         if (pos >= chunkEnd) {
-            upstream.close()
-            chunkOpen = false
-            openChunk()
+            // slow line: smaller requests, about 2 seconds of data each
+            val speed = (pos - chunkFrom) * 1000 / maxOf(1L, System.currentTimeMillis() - chunkAt)
+            cap = (speed * 2).coerceIn(256L * 1024, CHUNK)
+            reopen()
         }
         val want = minOf(length.toLong(), chunkEnd - pos).toInt()
-        val n = upstream.read(buffer, offset, want)
-        if (n == C.RESULT_END_OF_INPUT) throw IOException("chunk ended early at $pos of $chunkEnd")
+        var n = try {
+            upstream.read(buffer, offset, want)
+        } catch (e: IOException) {
+            if (Thread.currentThread().isInterrupted) throw e
+            C.RESULT_END_OF_INPUT
+        }
+        if (n == C.RESULT_END_OF_INPUT) {
+            // dropped mid chunk: ask again once from the same byte
+            reopen()
+            n = upstream.read(buffer, offset, minOf(length.toLong(), chunkEnd - pos).toInt())
+            if (n == C.RESULT_END_OF_INPUT) throw IOException("chunk ended early at $pos of $chunkEnd")
+        }
         pos += n
         return n
+    }
+
+    private fun reopen() {
+        upstream.close()
+        chunkOpen = false
+        openChunk()
     }
 
     override fun getUri(): Uri? = if (passthrough) upstream.uri else spec?.uri

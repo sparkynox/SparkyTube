@@ -52,7 +52,7 @@ object NetCache {
     private val cronetExecutor = Executors.newFixedThreadPool(4)
 
     @Volatile private var cronet: CronetEngine? = null
-    private var cronetTried = false
+    @Volatile private var cronetTried = false
 
     fun isCronetEnabled(c: Context): Boolean = c.getSharedPreferences("sparky_net", Context.MODE_PRIVATE).getBoolean("cronet", true)
     fun setCronetEnabled(c: Context, on: Boolean) = c.getSharedPreferences("sparky_net", Context.MODE_PRIVATE).edit().putBoolean("cronet", on).apply()
@@ -63,9 +63,11 @@ object NetCache {
         if (cronetTried) return cronet
         synchronized(cacheLock) {
             if (cronetTried) return cronet
-            cronetTried = true
             val ctx = appContext ?: return null
-            if (!isCronetEnabled(ctx)) return null
+            if (!isCronetEnabled(ctx)) {
+                cronetTried = true
+                return null
+            }
             cronet = try {
                 val real = CronetProvider.getAllProviders(ctx).any { it.isEnabled && it.name != CronetProvider.PROVIDER_NAME_FALLBACK }
                 if (!real) null else CronetEngine.Builder(ctx)
@@ -79,6 +81,7 @@ object NetCache {
                 LogRecorder.w(TAG, "Cronet failed to start", t)
                 null
             }
+            cronetTried = true
             LogRecorder.i(TAG, if (cronet != null) "network: Cronet (HTTP/3 ready)" else "network: OkHttp")
             return cronet
         }

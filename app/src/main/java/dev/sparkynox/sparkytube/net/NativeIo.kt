@@ -21,15 +21,25 @@ object NativeIo {
     private external fun nativeClose(fd: Int)
 
     class Sink internal constructor(private val fd: Int, private val raf: RandomAccessFile?) {
+        // a straggler thread must never write into a closed file (the fd number gets reused)
+        private val lock = java.util.concurrent.locks.ReentrantReadWriteLock()
+        private var closed = false
+
         fun write(buf: ByteArray, len: Int, off: Long) {
-            if (raf != null) {
-                synchronized(raf) {
-                    raf.seek(off)
-                    raf.write(buf, 0, len)
+            lock.readLock().lock()
+            try {
+                if (closed) throw IOException("file already closed")
+                if (raf != null) {
+                    synchronized(raf) {
+                        raf.seek(off)
+                        raf.write(buf, 0, len)
+                    }
+                } else {
+                    val r = nativeWrite(fd, buf, len, off)
+                    if (r < 0) throw IOException("write failed (errno ${-r})")
                 }
-            } else {
-                val r = nativeWrite(fd, buf, len, off)
-                if (r < 0) throw IOException("write failed (errno ${-r})")
+            } finally {
+                lock.readLock().unlock()
             }
         }
 
@@ -38,7 +48,13 @@ object NativeIo {
         }
 
         fun close() {
-            if (raf != null) raf.close() else nativeClose(fd)
+            lock.writeLock().lock()
+            try {
+                closed = true
+                if (raf != null) raf.close() else nativeClose(fd)
+            } finally {
+                lock.writeLock().unlock()
+            }
         }
     }
 
