@@ -81,6 +81,18 @@
             android:theme="@style/Theme.SparkyTube.NoActionBar" />
 
         <activity
+            android:name=".telemetry.ConsentActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.SparkyTube.NoActionBar" />
+
+        <activity
+            android:name=".telemetry.FeedbackActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.SparkyTube.NoActionBar" />
+
+        <activity
             android:name=".settings.AboutActivity"
             android:exported="false"
             android:theme="@style/Theme.SparkyTube.NoActionBar" />
