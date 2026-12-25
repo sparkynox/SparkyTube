@@ -1462,6 +1462,7 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 ||affirm.com/api/v2/cookie_sent
 ||affirm.com/api/v2/session/touch_track
 ||afterpay.com^*/v1/event
+||airwallex.com/airtracker/
 ||akamaihd.net/p1lakjen.gif
 ||akamaized.net/cookie_check/
 ||alby.net/tracking-service/
@@ -1542,9 +1543,11 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 ||api.pearcommerce.com/v1/page_load?
 ||api.picox.bendingspoons.com/v1/events
 ||api.sardine.ai/assets/loader.min.js$third-party
+||api.sdk.letscooee.com/v1/event/track-page-unload
 ||api.sided.co/embed/registerDebateEvent
 ||api.sided.co/embed/updateSession
 ||api.sovendus.com/js/landing.js
+||api.tagembed.com/embed/log-uri
 ||api.tally.so/forms/*/events
 ||api.transtore.app/api/v2/storefront/tracking
 ||api.usestoryteller.com/api/app/activity/recordActivity?
@@ -1607,6 +1610,7 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 ||assets.apollo.io/micro/website-tracker/
 ||assets.hearstapps.com/commerce/release/affiliate-bundle.
 ||assets.jimstatic.com/at.js
+||assets.mailerlite.com/jsonp/*/track-view
 ||assets.market-storefront.envato-static.com/storefront/assets/gtm_measurements-
 ||assets.minutemediacdn.com/mm-cwv-tracker/
 ||assets.moneymade.io/js/fp.min.js
@@ -1910,6 +1914,7 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 ||dealerfire.com/analytics/
 ||debales.ai/api/analytic/
 ||debales.ai/ingest/
+||delivery.consentmanager.net/delivery/consent.php?id=$image
 ||delivra.com/tracking/$third-party
 ||dell.com/TAG/tag.aspx?$third-party
 ||delvenetworks.com/player/plugins/analytics/
@@ -2793,6 +2798,7 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 ||static.myshlf.us/Affiliates/sms_aff_clicktrack-deciem.js
 ||static.rebelboost.com/tracking/
 ||static.shopmy.us/Affiliates/sms_aff_clicktrack.js
+||static.slatecdn.net/mixpanel/
 ||staticmoly.me/metric.php
 ||stats.sender.net/ping
 ||statuspage.io/embed/frame
@@ -3522,6 +3528,8 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 ||1abzar.ir/abzar/tools/stat/
 ||webgozar.com/c.aspx*&t=counter
 ||webgozar.ir/c.aspx*&t=counter
+||app.refericon.pl/api/campaigns/*/event
+||app.refericon.pl/api/campaigns/*/visit
 ||cafenews.pl/mpl/static/static.js?
 ||hypemarketing.pl/cdn/fhmm-tracker.js
 ||liczniki.org/hit.php
@@ -3950,6 +3958,7 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 /analytics/click?
 /analytics/collect?
 /analytics/comscore.js
+/analytics/data-collector.
 /analytics/dist/analytics.min.js
 /analytics/embed/*
 /analytics/event$domain=~app.diagrams.net
@@ -4862,6 +4871,7 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 /gtm/gtm-
 /gtm4wp-$script
 /gtmDataLayer.js
+/gtmetrics/*
 /gtmTracking.js
 /gv-analytics/riveted.js
 /h.gif?
@@ -6650,7 +6660,6 @@ $third-party,xmlhttprequest,domain=opensubtitles.org
 ://data.*/v1/interact?
 ://data.*=L2cvY29sbGVjd
 ://datacollector.*/event
-://dd.*/tags.js
 ://dwh-prod.*/de.npg/
 ://elqtrk.
 ://fallback.*/collector
@@ -7583,8 +7592,10 @@ $third-party,xmlhttprequest,domain=mega4upload.net
 ||gpt.mail.yahoo.net/sandbox$subdocument,domain=mail.yahoo.com
 ||graphicdesignforums.co.uk/banners/
 ||greatandhra.com/images/landing/
+||gridinsoft.com/assets/*/report-entry.js
 ||gridinsoft.com/assets/js/report-ad-frequency.js
 ||gridinsoft.com/assets/js/report-ads.js
+||gridinsoft.com/assets/js/trojan-scanner-report-banner.js
 ||grow.gab.com/galahad/
 ||gsmarena.com/top-skin.min.js
 ||guessthe.game/ads/
@@ -7776,6 +7787,7 @@ $third-party,xmlhttprequest,domain=mega4upload.net
 ||nitter.space/js/ads.js
 ||nordstromrack.com/sponsoredads/
 ||northsidesun.com/init-2.min.js
+||northstar.cr/js/s.js
 ||norwaypost.no/images/banners/
 ||nrl.com/siteassets/sponsorship/
 ||nrl.com^*/sponsors/
@@ -8061,7 +8073,7 @@ $third-party,xmlhttprequest,domain=mega4upload.net
 ||blockchain.info/explorer-gateway/advertisements
 ||caffeine.tv/embed.js
 ||cdn.thejournal.ie/media/hpto/$image
-||content.viralize.tv/display^$domain=~fr.de|~merkur.de
+||content.viralize.tv/display^$domain=~fr.de|~merkur.de|~op-online.de|~suedwest24.de
 ||delivery.vidible.tv/jsonp/
 ||floridasportsman.com/video_iframev9.aspx
 ||fwcdn1.com/js/fwn.js
@@ -8413,6 +8425,7 @@ _800x80_
 ||9gag.com/track/
 ||a.sputniknews.com/js/sputnik.js
 ||a.streamed.pk/js/script.js
+||a.www.walmart.com/analytics
 ||aa.com/aileron/api/log
 ||aawsat.com/pageview/
 ||about.me/track?
@@ -8497,6 +8510,7 @@ _800x80_
 ||apester.com/cookie/bundle.js
 ||api-router.kaspersky-labs.com/logger2/metrics/
 ||api.audio.com/analytics/event
+||api.browser.lol/*/client/logs
 ||api.channel.io/*/events
 ||api.deepai.org/log_stat
 ||api.doodle.com/data-layer/track
@@ -8847,6 +8861,7 @@ _800x80_
 ||extendoffice.com/analytics.js
 ||extremetech.com/js/ga.js
 ||ezoicanalytics.com/analytics.js
+||ezremove.ai/common/js/ga.js
 ||facebook.com/a/bz?
 ||facebook.com/ajax/*/log.php
 ||facebook.com/ajax/*logging.
@@ -9829,6 +9844,7 @@ _800x80_
 ||weare.kueez.com/nvhc9u4gxsagNjgyMmY4ZDU0ODljNDJhNTU3MmVkN2Q1/
 ||web.snapchat.com/web-analytics-v2/web/events
 ||web.whatsapp.com/wam
+||webapi.tresorit.com/v1/weblogformdata/
 ||webbff.eu.4game.com/api/exporter/events
 ||webd-assets.cdn4dd.com/s.js$domain=doordash.com
 ||webmd.com/static/v/c?
@@ -10969,6 +10985,7 @@ $csp=child-src 'none'; frame-src *; worker-src 'none',domain=thepiratebay.org|vi
 ||nyxcosmetics.com/IZ/PXLZNv2dn4/init.js
 ||octopart.com/kdRQnL15/init.js
 ||oshkosh.com/0F3091f3/init.js
+||pix11.com/CvbtpUrj/init.js
 ||priceline.com/9aTjSd0n/init.js
 ||ralphlauren.com^*/init.js
 ||realtor.com/rdc_user_check/init.js
