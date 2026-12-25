@@ -75,6 +75,10 @@ class PlayerControlsHost(
     val sleepPause: () -> Unit,
     val onAudioFx: () -> Unit,
     val isLive: () -> Boolean = { false },
+    val fullscreenResizeMode: () -> dev.sparkynox.sparkytube.settings.SettingsPrefs.FullscreenResizeMode = {
+        dev.sparkynox.sparkytube.settings.SettingsPrefs.FullscreenResizeMode.ZOOM
+    },
+    val setFullscreenResizeMode: (dev.sparkynox.sparkytube.settings.SettingsPrefs.FullscreenResizeMode) -> Unit = {},
 )
 
 // The native controller stays in the PlayerView but is invisible (see exo_player_controls.xml),
