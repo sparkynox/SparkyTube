@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.sparkynox.sparkytube.ui.SparkyTheme
@@ -17,6 +18,12 @@ class ConsentActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             SparkyTheme {
+                // people who already answered get only the thank-you note
+                var note by remember { mutableStateOf(Telemetry.chosen(this) && !Telemetry.thanked(this)) }
+                if (note) {
+                    ThankYou()
+                    return@SparkyTheme
+                }
                 BackHandler { moveTaskToBack(true) }
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp)) {
@@ -30,16 +37,33 @@ class ConsentActivity : ComponentActivity() {
                                 "The app works the same if you decline. You can change this later from Feedback / Report."
                         )
                         Spacer(Modifier.height(24.dp))
-                        Button(onClick = { done(true) }, Modifier.fillMaxWidth()) { Text("Accept") }
-                        OutlinedButton(onClick = { done(false) }, Modifier.fillMaxWidth()) { Text("Decline") }
+                        Button(onClick = { Telemetry.choose(this@ConsentActivity, true); if (Telemetry.thanked(this@ConsentActivity)) finish() else note = true }, Modifier.fillMaxWidth()) { Text("Accept") }
+                        OutlinedButton(onClick = { Telemetry.choose(this@ConsentActivity, false); if (Telemetry.thanked(this@ConsentActivity)) finish() else note = true }, Modifier.fillMaxWidth()) { Text("Decline") }
                     }
                 }
             }
         }
     }
 
-    private fun done(yes: Boolean) {
-        Telemetry.choose(this, yes)
-        finish()
+    @Composable
+    private fun ThankYou() {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Thank you ❤️") },
+            text = {
+                Text(
+                    "To everyone who kept using SparkyTube, even through my break: thank you, from the heart.\n\n" +
+                        "I know there have been a lot of bugs, crashes and glitches. I'm back now, and I'll try my best to fix them.\n\n" +
+                        "If you'd like to help the project, I may add optional support ads inside the app, or a support link " +
+                        "if ads don't work out. Don't worry, it will never be forced.\n\n" +
+                        "Every bug report and bit of feedback helps too. You'll find Feedback / Report at the bottom of Settings.\n\n" +
+                        "Enjoy v2.8!\n— SparkyNox",
+                    Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { Telemetry.setThanked(this); finish() }) { Text("You're welcome") }
+            },
+        )
     }
 }
