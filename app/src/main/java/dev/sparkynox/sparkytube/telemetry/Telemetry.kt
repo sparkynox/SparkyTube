@@ -22,6 +22,11 @@ object Telemetry {
     fun chosen(c: Context) = prefs(c).contains("allowed")
     fun allowed(c: Context) = prefs(c).getBoolean("allowed", false)
 
+    // own prefs file, declining wipes the other one
+    private fun notes(c: Context) = c.getSharedPreferences("notes", Context.MODE_PRIVATE)
+    fun thanked(c: Context) = notes(c).getBoolean("thanks_28", false)
+    fun setThanked(c: Context) = notes(c).edit().putBoolean("thanks_28", true).apply()
+
     fun choose(c: Context, yes: Boolean) {
         // declining wipes what was counted
         if (!yes) prefs(c).edit().clear().apply()
