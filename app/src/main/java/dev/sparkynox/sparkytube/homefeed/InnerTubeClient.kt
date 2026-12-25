@@ -39,10 +39,10 @@ object InnerTubeClient {
     private const val API_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
 
     // Only used until a login has stored the real version out of the page's ytcfg.
-    private const val FALLBACK_CLIENT_VERSION = "2.20250101.00.00"
+    private const val FALLBACK_CLIENT_VERSION = "2.20261201.00.00"
 
     private const val UA =
-        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
     private const val TAG = "InnerTube"
 
@@ -62,25 +62,44 @@ object InnerTubeClient {
     )
 
     /** First page of the home feed. */
-    suspend fun fetchHomeFeed(): HomeFeedResult = load { post("browse", JSONObject().put("browseId", "FEwhat_to_watch")) }
+    suspend fun fetchHomeFeed(): HomeFeedResult =
+        load { inc -> post("browse", JSONObject().put("browseId", "FEwhat_to_watch"), includeOnBehalfOfUser = inc) }
 
     /** Next page, or the feed for a selected chip (chips are continuation tokens too). */
     suspend fun fetchHomeFeedContinuation(token: String): HomeFeedResult =
-        load { post("browse", JSONObject().put("continuation", token)) }
+        load { inc -> post("browse", JSONObject().put("continuation", token), includeOnBehalfOfUser = inc) }
 
-    private suspend fun load(request: () -> JSONObject): HomeFeedResult = withContext(Dispatchers.IO) {
+    private fun isServerLoggedOut(root: JSONObject): Boolean =
+        root.optJSONObject("responseContext")
+            ?.optJSONObject("mainAppWebResponseContext")
+            ?.optBoolean("loggedOut", false) == true
+
+    private suspend fun load(request: (includeOnBehalfOfUser: Boolean) -> JSONObject): HomeFeedResult = withContext(Dispatchers.IO) {
         val loggedIn = Session.loggedIn
         try {
-            val root = request()
+            var root = request(true)
+            var serverLoggedOut = loggedIn && isServerLoggedOut(root)
+            if (serverLoggedOut && Session.dataSyncId != null) {
+                LogRecorder.w(TAG, "feed came back loggedOut with onBehalfOfUser; retrying without it")
+                val retry = request(false)
+                if (!isServerLoggedOut(retry)) {
+                    root = retry
+                    serverLoggedOut = false
+                }
+            }
+            if (serverLoggedOut) {
+                LogRecorder.w(TAG, "YouTube treated signed-in request as logged out (returning generic feed)")
+            }
+            val effectiveAuth = loggedIn && !serverLoggedOut
             val items = ArrayList<HomeFeedItem>()
             collect(root, items)
             val result = HomeFeedResult(
                 items = items.distinctBy { it.videoId ?: it.playlistId },
-                isLoggedIn = loggedIn,
+                isLoggedIn = effectiveAuth,
                 continuationToken = findContinuationToken(root),
                 chips = parseChips(root),
             )
-            LogRecorder.d(TAG, "feed: ${result.items.size} items, ${result.chips.size} chips, more=${result.continuationToken != null}, auth=$loggedIn")
+            LogRecorder.d(TAG, "feed: ${result.items.size} items, ${result.chips.size} chips, more=${result.continuationToken != null}, auth=$effectiveAuth (local=$loggedIn)")
             if (result.items.isEmpty()) LogRecorder.w(TAG, "feed came back with 0 items (response shape may have changed)")
             result
         } catch (e: IOException) {
@@ -111,17 +130,17 @@ object InnerTubeClient {
 
     /** Any browse page: FEsubscriptions, FEhistory, VLLL (liked), VLWL (watch later), VL<playlist id>... */
     suspend fun fetchBrowse(browseId: String): HomeFeedResult =
-        load { post("browse", JSONObject().put("browseId", browseId)) }
+        load { inc -> post("browse", JSONObject().put("browseId", browseId), includeOnBehalfOfUser = inc) }
 
     /** More related videos under a watch page (continuation tokens there belong to the `next` endpoint). */
     suspend fun fetchNextContinuation(token: String): HomeFeedResult =
-        load { post("next", JSONObject().put("continuation", token)) }
+        load { inc -> post("next", JSONObject().put("continuation", token), includeOnBehalfOfUser = inc) }
 
     suspend fun fetchSearch(query: String): HomeFeedResult =
-        load { post("search", JSONObject().put("query", query)) }
+        load { inc -> post("search", JSONObject().put("query", query), includeOnBehalfOfUser = inc) }
 
     suspend fun fetchSearchContinuation(token: String): HomeFeedResult =
-        load { post("search", JSONObject().put("continuation", token)) }
+        load { inc -> post("search", JSONObject().put("continuation", token), includeOnBehalfOfUser = inc) }
 
     /**
      * Shorts for the Shorts tab. YouTube has no plain "shorts home" browse id for the web client, so
@@ -332,8 +351,25 @@ object InnerTubeClient {
     suspend fun unsubscribe(channelId: String) =
         action("subscription/unsubscribe", JSONObject().put("channelIds", JSONArray().put(channelId)).put("params", "CgIIAhgA"))
 
-    suspend fun notInterested(token: String) =
-        action("feedback", JSONObject().put("feedbackTokens", JSONArray().put(token)))
+    suspend fun notInterested(token: String) = sendFeedback(token, "not_interested")
+    suspend fun dontRecommendChannel(token: String) = sendFeedback(token, "dont_recommend")
+
+    private suspend fun sendFeedback(token: String, label: String): Boolean = withContext(Dispatchers.IO) {
+        if (!Session.loggedIn) return@withContext false
+        try {
+            val body = JSONObject()
+                .put("feedbackTokens", JSONArray().put(token))
+                .put("isFeedbackTokenUnencrypted", false)
+                .put("shouldMerge", false)
+            val r = post("feedback", body)
+            val processed = r.optJSONArray("feedbackResponses")?.optJSONObject(0)?.optBoolean("isProcessed", true) ?: true
+            LogRecorder.d(TAG, "feedback($label) processed=$processed")
+            processed
+        } catch (e: Exception) {
+            LogRecorder.w(TAG, "feedback($label) failed: ${e.message}")
+            false
+        }
+    }
 
     // ---------- playlists
 
@@ -534,6 +570,7 @@ object InnerTubeClient {
         body: JSONObject,
         clientName: String = "WEB",
         clientNameId: String = "1",
+        includeOnBehalfOfUser: Boolean = true,
     ): JSONObject {
         val client = JSONObject()
             .put("clientName", clientName)
@@ -544,7 +581,7 @@ object InnerTubeClient {
 
         val ctx = JSONObject().put("client", client)
         // brand accounts: act as the account that was picked at login
-        if (Session.loggedIn) Session.dataSyncId?.let { ctx.put("user", JSONObject().put("onBehalfOfUser", it)) }
+        if (includeOnBehalfOfUser && Session.loggedIn) Session.dataSyncId?.let { ctx.put("user", JSONObject().put("onBehalfOfUser", it)) }
         body.put("context", ctx)
 
         val rb = Request.Builder()
@@ -612,9 +649,41 @@ object InnerTubeClient {
     // The tree is walked for known renderers instead of following fixed paths, YouTube keeps
     // moving the wrappers around them.
 
+    private val adContainers = setOf(
+        "adSlotRenderer",
+        "promotedSparklesWebRenderer",
+        "inFeedAdLayoutRenderer",
+        "promotedVideoRenderer",
+        "searchPyvRenderer",
+        "displayAdRenderer",
+        "statementBannerRenderer",
+        "brandVideoSingletonRenderer",
+        "companionAdRenderer",
+    )
+
     private fun collect(node: Any?, out: MutableList<HomeFeedItem>) {
         when (node) {
             is JSONObject -> {
+                node.optJSONObject("richItemRenderer")?.let { rich ->
+                    val before = out.size
+                    collect(rich.opt("content"), out)
+                    if (out.size > before) {
+                        val fallbackNi = findNotInterestedToken(rich)
+                        val fallbackDr = findDontRecommendToken(rich)
+                        if (fallbackNi != null || fallbackDr != null) {
+                            for (idx in before until out.size) {
+                                val cur = out[idx]
+                                if (cur.feedbackToken == null || cur.dontRecommendToken == null) {
+                                    out[idx] = cur.copy(
+                                        feedbackToken = cur.feedbackToken ?: fallbackNi,
+                                        dontRecommendToken = cur.dontRecommendToken ?: fallbackDr,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    return
+                }
                 node.optJSONObject("videoRenderer")?.let { parseVideoRenderer(it)?.let(out::add) }
                 node.optJSONObject("gridVideoRenderer")?.let { parseVideoRenderer(it)?.let(out::add) }
                 node.optJSONObject("lockupViewModel")?.let { parseLockup(it)?.let(out::add) }
@@ -652,10 +721,14 @@ object InnerTubeClient {
                     ?.let { parsePost(it)?.let(out::add) }
                 (node.optJSONObject("playlistRenderer") ?: node.optJSONObject("compactPlaylistRenderer") ?: node.optJSONObject("gridPlaylistRenderer"))
                     ?.let { parsePlaylistLike(it)?.let(out::add) }
-                // shelves and posts are handled above, going into them again would repeat their videos
+                // shelves, posts, and ad wrappers are handled/skipped above
                 node.keys().forEach { k ->
-                    if (k != "richShelfRenderer" && k != "reelShelfRenderer" && k != "postRenderer" && k != "backstagePostRenderer")
+                    if (k != "richShelfRenderer" && k != "reelShelfRenderer" &&
+                        k != "postRenderer" && k != "backstagePostRenderer" &&
+                        k !in adContainers
+                    ) {
                         collect(node.opt(k), out)
+                    }
                 }
             }
             is JSONArray -> for (i in 0 until node.length()) collect(node.opt(i), out)
@@ -751,36 +824,58 @@ object InnerTubeClient {
             viewCountText = listOf(views, age).filter { it.isNotBlank() }.joinToString(" • "),
             channelId = findChannelId(r),
             feedbackToken = findNotInterestedToken(r),
+            dontRecommendToken = findDontRecommendToken(r),
             watchedPercent = r.optJSONArray("thumbnailOverlays")?.objs()
                 ?.firstNotNullOfOrNull { it.optJSONObject("thumbnailOverlayResumePlaybackRenderer") }
-                ?.optInt("percentDurationWatched", 0) ?: 0,
+                ?.optInt("percentDurationWatched", 0)?.coerceIn(0, 100) ?: 0,
             ageRestricted = r.optJSONArray("badges")?.toString()?.let {
                 it.contains("18+") || it.contains("ge-restricted", ignoreCase = true)
             } ?: false,
         )
     }
 
-    private fun findNotInterestedToken(node: Any?): String? {
+    private fun findMenuFeedbackToken(
+        node: Any?,
+        iconMatch: (String) -> Boolean,
+        textMatch: (String) -> Boolean,
+    ): String? {
         when (node) {
             is JSONObject -> {
-                node.optJSONObject("menuServiceItemRenderer")?.let { m ->
-                    if (m.optJSONObject("icon")?.optString("iconType") == "NOT_INTERESTED") {
-                        m.optJSONObject("serviceEndpoint")?.optJSONObject("feedbackEndpoint")?.optString("feedbackToken")
-                            ?.takeIf { it.isNotBlank() }?.let { return it }
+                (node.optJSONObject("menuServiceItemRenderer") ?: node.optJSONObject("menuNavigationItemRenderer"))?.let { m ->
+                    val icon = m.optJSONObject("icon")?.optString("iconType").orEmpty()
+                    val label = text(m.optJSONObject("text")).orEmpty().lowercase(Locale.ROOT)
+                    if (iconMatch(icon) || textMatch(label)) {
+                        findFeedbackToken(m)?.let { return it }
                     }
                 }
                 // newer lockup cards keep the menu as view models
                 node.optJSONObject("listItemViewModel")?.let { m ->
-                    if (m.optJSONObject("leadingImage")?.toString()?.contains("\"NOT_INTERESTED\"") == true) {
+                    val iconJson = m.optJSONObject("leadingImage")?.toString().orEmpty()
+                    val label = m.optJSONObject("title")?.optString("content").orEmpty().lowercase(Locale.ROOT)
+                    if (iconMatch(iconJson) || textMatch(label)) {
                         findFeedbackToken(m)?.let { return it }
                     }
                 }
-                node.keys().forEach { k -> findNotInterestedToken(node.opt(k))?.let { return it } }
+                node.keys().forEach { k -> findMenuFeedbackToken(node.opt(k), iconMatch, textMatch)?.let { return it } }
             }
-            is JSONArray -> for (i in 0 until node.length()) findNotInterestedToken(node.opt(i))?.let { return it }
+            is JSONArray -> for (i in 0 until node.length()) {
+                findMenuFeedbackToken(node.opt(i), iconMatch, textMatch)?.let { return it }
+            }
         }
         return null
     }
+
+    private fun findNotInterestedToken(node: Any?): String? = findMenuFeedbackToken(
+        node,
+        iconMatch = { it.contains("NOT_INTERESTED") || it == "HIDE" || it.contains("\"HIDE\"") },
+        textMatch = { it.contains("not interested") },
+    )
+
+    private fun findDontRecommendToken(node: Any?): String? = findMenuFeedbackToken(
+        node,
+        iconMatch = { it.contains("REMOVE_CIRCLE") || it.contains("DO_NOT_RECOMMEND") || it.contains("DO_NOT_DISTURB") },
+        textMatch = { it.contains("don't recommend") || it.contains("do not recommend") },
+    )
 
     private fun findFeedbackToken(node: Any?): String? {
         when (node) {
@@ -832,14 +927,19 @@ object InnerTubeClient {
         val avatar = findFirst(meta.optJSONObject("image"), "avatarViewModel")
             ?.optJSONObject("image")?.optJSONArray("sources")?.optJSONObject(0)?.optString("url")?.takeIf { it.isNotBlank() }
 
+        val niToken = findNotInterestedToken(l)
+        val drToken = findDontRecommendToken(l)
+
         return if (isVideo) {
-            // the new layout keeps YouTube's watched line in its own overlay model
-            val seen = findFirst(thumbRoot, "thumbnailOverlayProgressBarViewModel")?.optInt("startPercent", 0) ?: 0
+            // the new layout keeps YouTube's watched line under thumbnailBottomOverlayViewModel
+            val progressRoot = findFirst(thumbRoot, "thumbnailBottomOverlayViewModel") ?: thumbRoot
+            val seen = (findFirst(progressRoot, "thumbnailOverlayProgressBarViewModel")?.optInt("startPercent", 0) ?: 0).coerceIn(0, 100)
             HomeFeedItem(id, null, title, channel, thumb, avatar, badge ?: "", rest, channelId = findChannelId(l),
-                feedbackToken = findNotInterestedToken(l), watchedPercent = seen)
+                feedbackToken = niToken, dontRecommendToken = drToken, watchedPercent = seen)
         } else {
             val firstVideo = findFirst(l, "watchEndpoint")?.optString("videoId")?.takeIf { it.length == 11 }
-            HomeFeedItem(firstVideo, id, title, channel, thumb, avatar, "", rest, itemCountText = badge, channelId = findChannelId(l))
+            HomeFeedItem(firstVideo, id, title, channel, thumb, avatar, "", rest, itemCountText = badge,
+                channelId = findChannelId(l), feedbackToken = niToken, dontRecommendToken = drToken)
         }
     }
 
