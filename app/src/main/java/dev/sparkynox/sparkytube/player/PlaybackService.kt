@@ -67,17 +67,12 @@ class PlaybackService : MediaSessionService() {
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 15_000,
+                /* minBufferMs = */ 10_000,
                 /* maxBufferMs = */ 50_000,
-                // Lowered from 1000/2000 -- these were forcing ExoPlayer to
-                // sit on a fully-buffered chunk before it would even start
-                // rendering the first frame, which is backwards for "start
-                // playing fast": 500ms of buffered 144p video is more than
-                // enough to start smoothly, and cutting this in half was a
-                // meaningful chunk of the "takes a while to actually show
-                // anything" delay reported at low quality.
-                /* bufferForPlaybackMs = */ 500,
-                /* bufferForPlaybackAfterRebufferMs = */ 2_000
+                // Start playback as soon as ~250ms is buffered so slow links (50-300 KB/s)
+                // render the first frame quickly instead of stalling at 0:00.
+                /* bufferForPlaybackMs = */ 250,
+                /* bufferForPlaybackAfterRebufferMs = */ 1_000
             )
             // Don't wait to build up a big buffer before allowing playback
             // to actually begin -- prioritize starting fast over starting

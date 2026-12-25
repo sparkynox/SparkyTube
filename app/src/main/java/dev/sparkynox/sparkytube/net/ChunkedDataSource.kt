@@ -62,11 +62,11 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
     // starts tiny so the first bytes show up right away, then grows. every seek starts the ramp again
     private fun chunkSize(): Long = minOf(cap, when (counter) {
         0 -> 32L * 1024
-        1 -> 64L * 1024
-        2 -> 128L * 1024
-        3 -> 256L * 1024
-        4 -> 512L * 1024
-        5 -> 1024L * 1024
+        1 -> 48L * 1024
+        2 -> 64L * 1024
+        3 -> 128L * 1024
+        4 -> 256L * 1024
+        5 -> 512L * 1024
         else -> CHUNK
     })
 
@@ -113,9 +113,9 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
         if (length == 0) return 0
         if (pos >= end) return C.RESULT_END_OF_INPUT
         if (pos >= chunkEnd) {
-            // slow line: smaller requests, about 2 seconds of data each
+            // slow line (50-300 KB/s): keep chunks small (~1.5s of data, down to 64 KB) so playback doesn't stall
             val speed = (pos - chunkFrom) * 1000 / maxOf(1L, System.currentTimeMillis() - chunkAt)
-            cap = (speed * 2).coerceIn(256L * 1024, CHUNK)
+            cap = (speed * 3 / 2).coerceIn(64L * 1024, CHUNK)
             reopen()
         }
         val want = minOf(length.toLong(), chunkEnd - pos).toInt()

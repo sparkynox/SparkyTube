@@ -13,7 +13,12 @@ object LazyAria {
         // yt-dlp on half a core takes a while to answer the first time
         .readTimeout(60, TimeUnit.SECONDS).callTimeout(70, TimeUnit.SECONDS).build()
 
-    // last resort when every extractor failed. url (no slash at the end) to key, unfilled ones are skipped
+    const val PREF_BACKUP_ON = "backup_servers_on"
+    const val PREF_BACKUP_CHOICE = "backup_server_choice"
+
+    data class BackupServer(val id: String, val label: String, val baseUrl: String, val key: String)
+
+    // last resort when every extractor failed (or when "Use BackUp Servers" is enabled in Developer Options)
     private val SERVERS = listOf(
         "https://wgy8j6oy9b32.ramnaymcloud.com/" to "SparkyNoxFans",
         "https://hp3jhv0wazoq.ramnaymcloud.com/" to "SparkyNoxFans",
@@ -23,13 +28,23 @@ object LazyAria {
         "https://kjar6mehxgzr.ramnaymcloud.com/" to "SparkyNoxFans",
     )
 
+    fun backupServers(): List<BackupServer> = SERVERS
+        .filter { it.first.startsWith("http") }
+        .mapIndexed { idx, (url, key) ->
+            val id = (idx + 1).toString()
+            BackupServer(id = id, label = "Server $id", baseUrl = url.trimEnd('/'), key = key)
+        }
+
+    fun backupOptions(): List<Pair<String, String>> =
+        listOf("auto" to "Auto (random)") + backupServers().map { it.id to it.label }
+
     private val served = java.util.concurrent.ConcurrentHashMap<String, String>() // video -> server
     private val paused = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    private fun resting(base: String) = android.os.SystemClock.elapsedRealtime() < (paused[base] ?: 0L)
+    private fun resting(base: String) = android.os.SystemClock.elapsedRealtime() < (paused[base.trimEnd('/')] ?: 0L)
 
     private fun rest(base: String) {
-        paused[base] = android.os.SystemClock.elapsedRealtime() + 10 * 60_000
+        paused[base.trimEnd('/')] = android.os.SystemClock.elapsedRealtime() + 10 * 60_000
     }
 
     // that server's links didn't play, leave it alone for a while
@@ -40,47 +55,74 @@ object LazyAria {
         return true
     }
 
-    // blocking. the Developer Options server, used before the normal extractors
+    // blocking. the custom Developer Options server, used before the normal extractors
     fun resolve(ctx: Context, videoId: String): StreamExtractor.ResolvedStream? {
         val prefs = ctx.getSharedPreferences("developer", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("aria_on", false)) return null
         val base = prefs.getString("aria_url", "").orEmpty().trimEnd('/')
         if (base.isEmpty() || resting(base)) return null
-        return ask(base, prefs.getString("aria_key", "").orEmpty(), videoId)
+        return ask(base, prefs.getString("aria_key", "").orEmpty(), videoId, label = "Custom")
     }
 
-    // blocking. random order so users don't all pile on server 1
-    fun fallback(videoId: String): StreamExtractor.ResolvedStream? {
-        val giveUp = android.os.SystemClock.elapsedRealtime() + 90_000
-        for ((base, key) in SERVERS.filter { it.first.startsWith("http") }.shuffled()) {
+    // blocking. Developer Options -> "Use BackUp Servers" (uses the chosen Server N first, then the rest)
+    fun resolveBackup(ctx: Context, videoId: String): StreamExtractor.ResolvedStream? {
+        val prefs = ctx.getSharedPreferences("developer", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(PREF_BACKUP_ON, false)) return null
+        val choice = prefs.getString(PREF_BACKUP_CHOICE, "auto").orEmpty().ifBlank { "auto" }
+        val all = backupServers()
+        val ordered = if (choice == "auto") {
+            all.shuffled()
+        } else {
+            val picked = all.firstOrNull { it.id == choice }
+            if (picked != null) listOf(picked) + all.filterNot { it.id == choice }.shuffled()
+            else all.shuffled()
+        }
+        val giveUp = android.os.SystemClock.elapsedRealtime() + 45_000
+        for (srv in ordered) {
             if (android.os.SystemClock.elapsedRealtime() > giveUp) break
-            if (!resting(base)) ask(base, key, videoId)?.let { return it }
+            if (srv.id != choice && resting(srv.baseUrl)) continue
+            ask(srv.baseUrl, srv.key, videoId, label = srv.label)?.let { return it }
         }
         return null
     }
 
-    private fun ask(base: String, key: String, videoId: String): StreamExtractor.ResolvedStream? =
+    // blocking. random order (or chosen backup server first if set) so users don't all pile on server 1
+    fun fallback(videoId: String): StreamExtractor.ResolvedStream? {
+        val giveUp = android.os.SystemClock.elapsedRealtime() + 90_000
+        for (srv in backupServers().shuffled()) {
+            if (android.os.SystemClock.elapsedRealtime() > giveUp) break
+            if (!resting(srv.baseUrl)) ask(srv.baseUrl, srv.key, videoId, label = srv.label)?.let { return it }
+        }
+        return null
+    }
+
+    private fun ask(base: String, key: String, videoId: String, label: String): StreamExtractor.ResolvedStream? =
         try {
-            val url = "$base/resolve?v=$videoId&key=${android.net.Uri.encode(key)}"
+            val cleanBase = base.trimEnd('/')
+            val url = "$cleanBase/resolve?v=$videoId&key=${android.net.Uri.encode(key)}"
             val json = fetch(url)
-            val qualities = java.util.concurrent.CopyOnWriteArrayList(parse(base, json))
-            if (json.optBoolean("more")) addRest("$url&full=1", base, qualities)
-            val pick = qualities.firstOrNull { it.resolutionValue <= 360 } ?: qualities.last()
-            served[videoId] = base
-            LogRecorder.i("LazyAria", "ok, ${qualities.size} qualities ($videoId)")
+            val qualities = java.util.concurrent.CopyOnWriteArrayList(parse(cleanBase, json))
+            if (qualities.isEmpty()) error("no qualities")
+            if (json.optBoolean("more")) addRest("$url&full=1", cleanBase, qualities)
+            val target = StreamExtractor.preferredQualityTarget()
+            val pick = qualities.filter { it.resolutionValue <= target }.maxByOrNull { it.resolutionValue }
+                ?: qualities.minByOrNull { it.resolutionValue }
+                ?: qualities.last()
+            served[videoId] = cleanBase
+            LogRecorder.i("LazyAria", "$label ok, ${qualities.size} qualities ($videoId), picked ${pick.label}")
             StreamExtractor.ResolvedStream(
                 url = pick.url,
-                title = json.getString("title"),
+                title = json.optString("title", ""),
                 isHls = false,
-                durationSeconds = json.getLong("duration"),
+                durationSeconds = json.optLong("duration", 0L),
                 availableQualities = qualities,
                 defaultAudioUrl = pick.audioUrl,
                 defaultQualityLabel = pick.label,
-                description = json.getString("description")
+                description = json.optString("description", ""),
             )
         } catch (e: Exception) {
-            // the server name stays out of the log, people share logs
-            LogRecorder.w("LazyAria", "server failed: ${e.javaClass.simpleName}")
+            // the server host stays out of the log, people share logs
+            LogRecorder.w("LazyAria", "$label failed: ${e.javaClass.simpleName}")
             rest(base)
             null
         }
@@ -92,12 +134,17 @@ object LazyAria {
         }
 
     private fun parse(base: String, json: JSONObject): List<StreamExtractor.QualityOption> {
-        val list = json.getJSONArray("qualities")
-        return (0 until list.length()).map {
-            val q = list.getJSONObject(it)
-            val h = q.getInt("height")
-            StreamExtractor.QualityOption("${h}p", base + q.getString("url"), h,
-                if (q.isNull("audio")) null else base + q.getString("audio"))
+        val cleanBase = base.trimEnd('/')
+        val list = json.optJSONArray("qualities") ?: return emptyList()
+        return (0 until list.length()).mapNotNull { i ->
+            val q = list.optJSONObject(i) ?: return@mapNotNull null
+            val h = q.optInt("height", 0)
+            val rawUrl = q.optString("url", "")
+            if (rawUrl.isBlank()) return@mapNotNull null
+            val fullUrl = if (rawUrl.startsWith("http")) rawUrl else cleanBase + (if (rawUrl.startsWith("/")) rawUrl else "/$rawUrl")
+            val rawAudio = if (q.isNull("audio")) "" else q.optString("audio", "")
+            val fullAudio = if (rawAudio.isBlank()) null else if (rawAudio.startsWith("http")) rawAudio else cleanBase + (if (rawAudio.startsWith("/")) rawAudio else "/$rawAudio")
+            StreamExtractor.QualityOption("${h}p", fullUrl, h, fullAudio)
         }
     }
 

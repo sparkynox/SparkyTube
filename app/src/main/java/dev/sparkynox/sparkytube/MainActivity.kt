@@ -214,18 +214,26 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     // reload the same video (fresh urls), it picks up where it was
     private fun retryCurrentVideo(keepBar: Boolean = false) {
         val id = retryVideoId ?: lastResolvedVideoId ?: nav.watchId ?: return
+        val wasMini = isMiniPlayerActive
+        val title = mediaController?.mediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() } ?: nav.watchTitle
         stopWaitingForNetwork()
         if (!keepBar) retrySnackbar?.dismiss()
         consecutivePlayerErrorCount = 0
         if (!keepBar) reviveInnerTube()
         rememberSpot(id)
         dev.sparkynox.sparkytube.extractor.StreamExtractor.invalidate(id)
+        keepMiniOnce = wasMini
         lastResolvedVideoId = null
-        resolveAndPlayNative(id, fallbackTitle = "")
+        resolveAndPlayNative(id, fallbackTitle = title)
         lastResolvedVideoId = id
     }
     private var lastErroredVideoId: String? = null
     private var isResolving = false
+    private var userPickedQuality = false
+    private var bufferingSinceMs = 0L
+    private var lastSmartSwitchAt = 0L
+    private var currentDurationMs = 0L
+    private var pendingUpgrade: Pair<String, StreamExtractor.ResolvedStream>? = null
     // Bumped on every resolveAndPlayNative() call -- if a slower, older
     // resolve (yt-dlp especially can take several seconds since it's a
     // Python subprocess) finishes AFTER a newer one already started, its
@@ -261,6 +269,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             checkCurrentUrlForVideo()
             maybePrefetchNextVideo()
             maybeSkipSponsorSegment()
+            maybeSmartDowngradeQuality()
             maybeSaveWatchPosition()
             updateDownloadCard()
             updatePluginSnapshot()
@@ -568,9 +577,20 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                         }
                     }
 
-                    override fun onRenderedFirstFrame() { firstFrameSeen = true }
+                    override fun onRenderedFirstFrame() {
+                        firstFrameSeen = true
+                        pendingUpgrade?.let { (uid, first) ->
+                            pendingUpgrade = null
+                            if (uid == lastResolvedVideoId && isNativePlaybackActive) startQualityUpgrade(uid, first)
+                        }
+                    }
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (playbackState == Player.STATE_BUFFERING) {
+                            if (bufferingSinceMs == 0L) bufferingSinceMs = android.os.SystemClock.elapsedRealtime()
+                        } else {
+                            bufferingSinceMs = 0L
+                        }
                         if (playbackState == Player.STATE_READY) netRetryCount = 0
                         if (playbackState == Player.STATE_READY && prepareAtMs > 0) {
                             dev.sparkynox.sparkytube.logs.LogRecorder.i(
@@ -628,11 +648,13 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                             return
                         }
                         val failedVideoId = lastResolvedVideoId
+                        val failedTitle = mediaController?.mediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() } ?: nav.watchTitle
                         if (failedVideoId != null && dev.sparkynox.sparkytube.extractor.LazyAria.failed(failedVideoId)) {
                             rememberSpot(failedVideoId)
                             dev.sparkynox.sparkytube.extractor.StreamExtractor.invalidate(failedVideoId)
+                            keepMiniOnce = isMiniPlayerActive
                             lastResolvedVideoId = null
-                            resolveAndPlayNative(failedVideoId, fallbackTitle = "")
+                            resolveAndPlayNative(failedVideoId, fallbackTitle = failedTitle)
                             lastResolvedVideoId = failedVideoId
                             return
                         }
@@ -665,8 +687,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                             }
                             rememberSpot(failedVideoId)
                             dev.sparkynox.sparkytube.extractor.StreamExtractor.invalidate(failedVideoId)
+                            keepMiniOnce = isMiniPlayerActive
                             lastResolvedVideoId = null
-                            resolveAndPlayNative(failedVideoId, fallbackTitle = "")
+                            resolveAndPlayNative(failedVideoId, fallbackTitle = failedTitle)
                             lastResolvedVideoId = failedVideoId
                         } else {
                             // Either genuinely broken (retried twice, still
@@ -956,6 +979,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                     dev.sparkynox.sparkytube.settings.SettingsPrefs.setFullscreenResizeMode(this, mode)
                     if (isPlayerFullscreen) applyFullscreenResizeMode(mode)
                 },
+                fallbackDurationMs = { currentDurationMs },
                 onPlayPause = {
                     mediaController?.let { c ->
                         userInitiatedPause = c.isPlaying
@@ -1675,16 +1699,99 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
      * a View to a new parent within the same Activity/Window doesn't tear
      * down its Surface.
      */
+    private fun closeMiniPlayer() {
+        miniAnimator?.cancel()
+        miniAnimator = null
+        resetMiniTransforms()
+        exitMiniPlayerMode(animate = false)
+        binding.miniPlayerContainer.animate().cancel()
+        binding.miniPlayerContainer.visibility = View.GONE
+        binding.miniPlayerContainer.alpha = 1f
+        binding.miniPlayerContainer.translationY = 0f
+        stopNativePlayback()
+        nav.closeWatch()
+    }
+
+    /** Reconciles view hierarchy and visibility if slow-network retries, PiP, or animations left player/mini-bar out of sync. */
+    private fun ensurePlayerContainerMatchesState() {
+        if (!composeNav() || isPlayerFullscreen || isInPictureInPictureMode || minimizing) return
+        if (!isNativePlaybackActive) {
+            if (isMiniPlayerActive || binding.miniPlayerContainer.visibility != View.GONE ||
+                binding.exoPlayerView.parent === binding.miniPlayerContainer
+            ) {
+                exitMiniPlayerMode(animate = false)
+                binding.miniPlayerContainer.visibility = View.GONE
+            }
+            binding.exoPlayerView.visibility = View.GONE
+            return
+        }
+        if (isMiniPlayerActive) {
+            if (binding.exoPlayerView.parent !== binding.miniPlayerContainer) {
+                (binding.exoPlayerView.parent as? ViewGroup)?.removeView(binding.exoPlayerView)
+                val d = resources.displayMetrics.density
+                binding.miniPlayerContainer.addView(
+                    binding.exoPlayerView,
+                    1,
+                    android.widget.FrameLayout.LayoutParams((96 * d).toInt(), (54 * d).toInt()).apply {
+                        gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+                        marginStart = (6 * d).toInt()
+                    },
+                )
+                binding.exoPlayerView.useController = false
+            }
+            binding.miniPlayerContainer.visibility = View.VISIBLE
+            binding.miniPlayerContainer.alpha = 1f
+            binding.miniPlayerContainer.translationY = 0f
+            nav.watchVisible = false
+        } else {
+            if (binding.miniPlayerContainer.visibility != View.GONE) {
+                binding.miniPlayerContainer.animate().cancel()
+                binding.miniPlayerContainer.visibility = View.GONE
+            }
+            if (binding.exoPlayerView.parent !== binding.webViewContainer) {
+                (binding.exoPlayerView.parent as? ViewGroup)?.removeView(binding.exoPlayerView)
+                val restoredParams = originalPlayerLayoutParams
+                    ?: android.widget.FrameLayout.LayoutParams(
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                        (220 * resources.displayMetrics.density).toInt(),
+                    )
+                binding.webViewContainer.addView(binding.exoPlayerView, restoredParams)
+                binding.exoPlayerView.useController = true
+                binding.exoPlayerView.clipToOutline = false
+                binding.exoPlayerView.alpha = 1f
+                binding.exoPlayerView.translationY = 0f
+            }
+            if (!nav.shortsViewerOpen && nav.watchId != null && !nav.watchVisible) {
+                nav.watchVisible = true
+            }
+        }
+    }
+
     private fun enterMiniPlayerMode() {
         dev.sparkynox.sparkytube.telemetry.Telemetry.count(this, "mini_player")
-        if (isMiniPlayerActive || isPlayerFullscreen) return
+        if (isPlayerFullscreen) return
         if (!isNativePlaybackActive) return
+        if (isMiniPlayerActive && binding.exoPlayerView.parent === binding.miniPlayerContainer) {
+            binding.miniPlayerContainer.visibility = View.VISIBLE
+            binding.miniPlayerContainer.setOnClickListener {
+                exitMiniPlayerMode()
+                syncWatchPage()
+                if (composeNav() && nav.watchId != null) nav.watchVisible = true
+            }
+            binding.miniPlayerCloseBtn.setOnClickListener { closeMiniPlayer() }
+            return
+        }
 
+        miniAnimator?.cancel()
+        miniAnimator = null
         normalizePlayer()
         isMiniPlayerActive = true
         binding.exoPlayerView.animate().cancel()
         binding.exoPlayerView.alpha = 1f
         binding.exoPlayerView.translationY = 0f
+        binding.exoPlayerView.translationX = 0f
+        binding.exoPlayerView.scaleX = 1f
+        binding.exoPlayerView.scaleY = 1f
 
         if (originalPlayerLayoutParams == null) {
             originalPlayerLayoutParams = binding.exoPlayerView.layoutParams as android.widget.FrameLayout.LayoutParams
@@ -1735,11 +1842,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             syncWatchPage()
             if (composeNav() && nav.watchId != null) nav.watchVisible = true
         }
-        binding.miniPlayerCloseBtn.setOnClickListener {
-            exitMiniPlayerMode()
-            stopNativePlayback()
-            nav.closeWatch()
-        }
+        binding.miniPlayerCloseBtn.setOnClickListener { closeMiniPlayer() }
         musicArt.sync()
     }
 
@@ -1749,19 +1852,30 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
      * mini-player box itself, or by navigating back to a URL that resolves
      * to the same video (handled elsewhere).
      */
-    private fun exitMiniPlayerMode() {
-        if (!isMiniPlayerActive) return
+    private fun exitMiniPlayerMode(animate: Boolean = true) {
+        val desynced = binding.exoPlayerView.parent === binding.miniPlayerContainer ||
+            binding.miniPlayerContainer.visibility != View.GONE
+        if (!isMiniPlayerActive && !desynced) return
+        miniAnimator?.cancel()
+        miniAnimator = null
+        resetMiniTransforms()
         isMiniPlayerActive = false
         normalizePlayer()
+        binding.exoPlayerView.animate().cancel()
         binding.exoPlayerView.scaleX = 1f
         binding.exoPlayerView.scaleY = 1f
         binding.exoPlayerView.translationX = 0f
+        binding.exoPlayerView.translationY = 0f
+        binding.exoPlayerView.alpha = 1f
 
         binding.miniPlayerContainer.setOnClickListener(null)
         unbindMiniBar()
         binding.exoPlayerView.clipToOutline = false
         (binding.exoPlayerView.parent as? ViewGroup)?.removeView(binding.exoPlayerView)
+        binding.miniPlayerContainer.animate().cancel()
         binding.miniPlayerContainer.visibility = View.GONE
+        binding.miniPlayerContainer.alpha = 1f
+        binding.miniPlayerContainer.translationY = 0f
 
         val restoredParams = originalPlayerLayoutParams
             ?: android.widget.FrameLayout.LayoutParams(
@@ -1770,11 +1884,13 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             )
         binding.webViewContainer.addView(binding.exoPlayerView, restoredParams) // appended at the end -- exact index doesn't matter here, just needs to sit above webView (index 0) to stay visible
         binding.exoPlayerView.useController = true
-        // rises into place from the bar
-        binding.exoPlayerView.alpha = 0f
-        binding.exoPlayerView.translationY = 120 * resources.displayMetrics.density
-        binding.exoPlayerView.animate().alpha(1f).translationY(0f).setDuration(240)
-            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        if (animate) {
+            // rises into place from the bar
+            binding.exoPlayerView.alpha = 0f
+            binding.exoPlayerView.translationY = 120 * resources.displayMetrics.density
+            binding.exoPlayerView.animate().alpha(1f).translationY(0f).setDuration(240)
+                .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        }
         musicArt.sync()
     }
 
@@ -2204,6 +2320,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         if (composeNav()) showComposeHost()
         setupTopBar()
         setupPlayerZoomGesture()
+        binding.miniPlayerCloseBtn.setOnClickListener { closeMiniPlayer() }
 
         requestNotificationPermissionIfNeeded()
         connectMediaController()
@@ -2727,12 +2844,57 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         return if (controllerVideoId != null && lastGoodPosId == controllerVideoId && cur < 2_000 && lastGoodPos > cur) lastGoodPos else cur
     }
 
-    private fun applyQuality(which: Int) {
+    private fun applyQuality(which: Int, fromSmartAuto: Boolean = false) {
         val chosen = currentQualities.getOrNull(which) ?: return
+        if (!fromSmartAuto) userPickedQuality = true
         currentQualityLabel = chosen.label
         val currentTitle = mediaController?.mediaMetadata?.title?.toString() ?: ""
         val resumePosition = bestPosition()
         playOnController(streamUrl = chosen.url, title = currentTitle, isHls = false, startPositionMs = resumePosition, audioUrl = chosen.audioUrl, videoId = lastResolvedVideoId)
+    }
+
+    /** Smart Auto: if buffering drags out or measured speed drops below what the current quality needs,
+     *  automatically step down (1080p -> 720p -> 480p -> 360p -> 240p -> 144p). */
+    private fun maybeSmartDowngradeQuality() {
+        if (userPickedQuality || !isNativePlaybackActive || isLiveStream || isResolving) return
+        val c = mediaController ?: return
+        if (!c.playWhenReady || userInitiatedPause) return
+        if (currentQualities.size <= 1) return
+
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastSmartSwitchAt < 6_000L) return
+
+        val curIdx = currentQualities.indexOfFirst { it.label == currentQualityLabel }
+        if (curIdx < 0) return
+        val cur = currentQualities[curIdx]
+        val lowerCandidates = currentQualities.filter { it.resolutionValue in 1 until cur.resolutionValue }
+        if (lowerCandidates.isEmpty()) return
+
+        val bps = dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond()
+        val stalledMs = if (c.playbackState == Player.STATE_BUFFERING && bufferingSinceMs > 0L) now - bufferingSinceMs else 0L
+        val neededBps = dev.sparkynox.sparkytube.extractor.StreamExtractor.minBytesPerSecFor(cur.resolutionValue)
+        val tooSlowForRes = bps > 0 && neededBps > 0 && bps < (neededBps * 7 / 10)
+        val stalledTooLong = stalledMs >= (if (cur.resolutionValue >= 720) 3_500L else 4_500L)
+
+        if (!stalledTooLong && !(tooSlowForRes && stalledMs >= 1_500L)) return
+
+        // Jump directly to a quality the measured speed can carry (or step down one rung if unmeasured/none fit).
+        val smartTarget = dev.sparkynox.sparkytube.extractor.StreamExtractor.preferredQualityTarget()
+        val next = (if (bps > 0) lowerCandidates.filter { it.resolutionValue <= smartTarget } else emptyList())
+            .maxWithOrNull(compareBy<StreamExtractor.QualityOption> { it.resolutionValue }.thenBy { it.audioUrl == null })
+            ?: lowerCandidates.maxWithOrNull(compareBy<StreamExtractor.QualityOption> { it.resolutionValue }.thenBy { it.audioUrl == null })
+            ?: return
+        val nextIdx = currentQualities.indexOf(next)
+        if (nextIdx < 0) return
+
+        lastSmartSwitchAt = now
+        bufferingSinceMs = now
+        dev.sparkynox.sparkytube.logs.LogRecorder.i(
+            "SmartAuto",
+            "downgrade ${cur.label} -> ${next.label} (stalled=${stalledMs}ms, speed=${bps / 1024} KB/s)",
+        )
+        applyQuality(nextIdx, fromSmartAuto = true)
+        android.widget.Toast.makeText(this, "Switched to ${next.label} (slow network)", android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private fun showQualityPicker() {
@@ -2877,15 +3039,19 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             else clearVideoSizeConstraints()
         }.build()
 
-        controller.setMediaItem(itemBuilder.build())
+        if (startPositionMs > 0) {
+            controller.setMediaItem(itemBuilder.build(), startPositionMs)
+        } else {
+            controller.setMediaItem(itemBuilder.build())
+        }
         controllerVideoId = videoId
         dev.sparkynox.sparkytube.captions.Captions.onVideo(videoId)
         lastGoodPos = startPositionMs
         lastGoodPosId = videoId
         prepareAtMs = android.os.SystemClock.elapsedRealtime()
+        bufferingSinceMs = prepareAtMs
         prepareDesc = "${if (isHls) "hls" else if (audioUrl != null) "adaptive video+audio" else "muxed mp4"}, ${currentQualityLabel ?: "?"}"
         controller.prepare()
-        if (startPositionMs > 0) controller.seekTo(startPositionMs)
         // our own pause of the previous video counts as "user request" too, clear it or nothing resumes this one
         userInitiatedPause = false
         playStartedAt = android.os.SystemClock.elapsedRealtime()
@@ -4135,6 +4301,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             dev.sparkynox.sparkytube.extractor.LazyAria.resolve(this@MainActivity, videoId)
         }?.let { return it }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            dev.sparkynox.sparkytube.extractor.LazyAria.resolveBackup(this@MainActivity, videoId)
+        }?.let { return it }
 
         val found = try {
           when (method) {
@@ -4212,12 +4381,16 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         // while a second resolve happens underneath it.
         if (isMiniPlayerActive && videoId != lastResolvedVideoId && !keepMiniOnce) {
             exitMiniPlayerMode()
+            if (composeNav() && !nav.shortsViewerOpen && nav.watchId != null) {
+                nav.watchVisible = true
+            }
         }
         keepMiniOnce = false
 
         // a different video is opening: the old one stops right now, it must not keep playing underneath while this
         // one extracts (on a slow network that is many seconds of two videos at once)
         if (videoId != controllerVideoId) {
+            pendingUpgrade = null
             mediaController?.let { c ->
                 if (c.currentMediaItem != null && c.playWhenReady) {
                     controllerVideoId?.let { id ->
@@ -4318,20 +4491,24 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 return@launch
             }
 
+            userPickedQuality = false
+            bufferingSinceMs = 0L
+            pendingUpgrade = null
+            currentDurationMs = resolved.durationSeconds * 1000L
             currentQualities = resolved.availableQualities
             dev.sparkynox.sparkytube.telemetry.Telemetry.video(this@MainActivity, resolved.title, resolved.durationSeconds)
             currentDownloadAudios = resolved.downloadAudios
             val isDataSaverOn = dev.sparkynox.sparkytube.settings.SettingsPrefs.isDataSaverEnabled(this@MainActivity)
-            // Data Saver: start at the lowest available resolution instead
-            // of the ~360p default doResolve()/toQualityOption already
-            // picked. This decides the actual playback URL below (not just
-            // the displayed label) -- the person can still bump the
-            // quality up from the picker for this one video same as usual.
-            val dataSaverQuality = if (isDataSaverOn) {
-                resolved.availableQualities.minByOrNull { it.resolutionValue }
+            // Smart Auto & Data Saver: pick a quality the current (or cold-start safe) speed can carry
+            // instead of starting blindly at 1080p when lower resolutions (480/360/240/144p) are available.
+            val chosenQuality = if (!resolved.isHls) {
+                dev.sparkynox.sparkytube.extractor.StreamExtractor.pickSmartQuality(
+                    resolved.availableQualities,
+                    isDataSaverOn,
+                )
             } else null
 
-            currentQualityLabel = dataSaverQuality?.label
+            currentQualityLabel = chosenQuality?.label
                 ?: resolved.defaultQualityLabel ?: resolved.availableQualities.firstOrNull()?.label ?: ""
             topQuality = currentQualities.size > 1
 
@@ -4356,22 +4533,36 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             val savedPosition = if (isLiveStream) 0L else if (resumeOverride >= 0) resumeOverride
                 else maxOf(localPos, ytPos).takeIf { durMs <= 0 || it < durMs - 20_000 } ?: 0L
             playOnController(
-                streamUrl = dataSaverQuality?.url ?: resolved.url,
+                streamUrl = chosenQuality?.url ?: resolved.url,
                 title = resolved.title.ifBlank { fallbackTitle },
                 isHls = resolved.isHls,
                 startPositionMs = savedPosition,
-                audioUrl = dataSaverQuality?.audioUrl ?: resolved.defaultAudioUrl,
+                audioUrl = chosenQuality?.audioUrl ?: resolved.defaultAudioUrl,
                 videoId = videoId
             )
             if (savedPosition > 0 && resumeOverride < 0) {
                 android.widget.Toast.makeText(this@MainActivity, "Resumed from where you left off", android.widget.Toast.LENGTH_SHORT).show()
             }
             applyChapters(resolved.description, resolved.durationSeconds * 1000)
-            // on a slow connection the extra requests would only slow the playing stream down
-            if (resolved.partial && dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond().let { it <= 0 || it > 350_000 })
-                startQualityUpgrade(videoId, resolved)
-            binding.exoPlayerView.visibility = View.VISIBLE
             isNativePlaybackActive = true
+            ensurePlayerContainerMatchesState()
+            binding.exoPlayerView.visibility = View.VISIBLE
+            // Defer background ladder/NewPipe upgrades until the first frame renders (or 4s fallback)
+            // so extra HTTP calls don't steal slow-network bandwidth during initial buffering.
+            if (resolved.partial) {
+                val minRes = resolved.availableQualities.minOfOrNull { it.resolutionValue } ?: 0
+                val bps = dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond()
+                if (bps <= 0 || bps > 350_000 || minRes > 360) {
+                    val upgradePair = videoId to resolved
+                    pendingUpgrade = upgradePair
+                    pollHandler.postDelayed({
+                        if (pendingUpgrade === upgradePair && lastResolvedVideoId == videoId && isNativePlaybackActive) {
+                            pendingUpgrade = null
+                            startQualityUpgrade(videoId, resolved)
+                        }
+                    }, 4_000L)
+                }
+            }
             prefetchedForVideoId = null
             emitPluginEvent(
                 "videostart",
@@ -4380,7 +4571,6 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             applyMusicModeVisual()
             // a new video starts with the controls shown (they may have auto-hidden on the last one)
             dev.sparkynox.sparkytube.ui.PlayerControlsVisibility.poke()
-            binding.exoPlayerView.visibility = View.VISIBLE
         }
     }
 
@@ -4418,8 +4608,32 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             currentQualities = upgraded.availableQualities
             topQuality = currentQualities.size > 1
             if (upgraded.downloadAudios.isNotEmpty()) currentDownloadAudios = upgraded.downloadAudios
-            // auto means what plays first keeps playing: the picker gets the full list, the stream is never swapped
-            // underneath (a swap on a slow connection restarted the video from 0:00)
+            // If Auto started on a higher quality and is still buffering when the upgrade reveals lower
+            // options that fit the current target, switch down right away instead of staying stuck at 0:00.
+            if (!userPickedQuality && !isLiveStream) {
+                val c = mediaController
+                val curIdx = currentQualities.indexOfFirst { it.label == currentQualityLabel }
+                val curRes = if (curIdx >= 0) currentQualities[curIdx].resolutionValue else {
+                    first.availableQualities.firstOrNull { it.label == currentQualityLabel }?.resolutionValue ?: 0
+                }
+                val smartTarget = dev.sparkynox.sparkytube.extractor.StreamExtractor.preferredQualityTarget()
+                if (c != null && c.playbackState == Player.STATE_BUFFERING && curRes > smartTarget) {
+                    val lower = currentQualities
+                        .filter { it.resolutionValue in 1..smartTarget && it.resolutionValue < curRes }
+                        .maxWithOrNull(compareBy<StreamExtractor.QualityOption> { it.resolutionValue }.thenBy { it.audioUrl == null })
+                    if (lower != null) {
+                        val lowerIdx = currentQualities.indexOf(lower)
+                        if (lowerIdx >= 0) {
+                            lastSmartSwitchAt = android.os.SystemClock.elapsedRealtime()
+                            bufferingSinceMs = lastSmartSwitchAt
+                            dev.sparkynox.sparkytube.logs.LogRecorder.i(
+                                "SmartAuto", "upgrade revealed lower ${lower.label} while buffering on ${curRes}p, switching",
+                            )
+                            applyQuality(lowerIdx, fromSmartAuto = true)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -4485,6 +4699,21 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         innerHistory.stop()
         isLiveStream = false
         nav.watchLive = false
+        pendingUpgrade = null
+        bufferingSinceMs = 0L
+        currentDurationMs = 0L
+        userPickedQuality = false
+        miniAnimator?.cancel()
+        miniAnimator = null
+        resetMiniTransforms()
+        binding.exoPlayerView.animate().cancel()
+        binding.miniPlayerContainer.animate().cancel()
+        if (isMiniPlayerActive || binding.miniPlayerContainer.visibility != View.GONE) {
+            exitMiniPlayerMode(animate = false)
+            binding.miniPlayerContainer.visibility = View.GONE
+            binding.miniPlayerContainer.alpha = 1f
+            binding.miniPlayerContainer.translationY = 0f
+        }
         if (!isNativePlaybackActive) return
         // final save before the controller gets torn down, so leaving a
         // video mid-way always keeps the latest position, not just the
@@ -4874,9 +5103,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         webView.onResume()
         webView.resumeTimers()
         syncWatchPage()
-        // full size player with nothing under it: bring the page back
-        if (composeNav() && isNativePlaybackActive && !isMiniPlayerActive && !isPlayerFullscreen &&
-            !isInPictureInPictureMode && !nav.shortsViewerOpen && nav.watchId != null) nav.watchVisible = true
+        // Reconcile player container parent, mini-bar visibility, and watch page if anything drifted.
+        ensurePlayerContainerMatchesState()
         dev.sparkynox.sparkytube.net.RemoteConfig.refreshIfStale(this)
         window.decorView.postDelayed({
             if (!isFinishing && !isDestroyed) {

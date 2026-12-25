@@ -426,17 +426,52 @@ object StreamExtractor {
      */
     fun preferredQualityTarget(): Int {
         if (!::appContextRef.isInitialized) return 360
-        // auto: what the connection carries right now. The measured speed of the last transfers wins, the
-        // phone's own estimate of the link is the fallback before anything was measured
+        // Smart Auto: real measured throughput wins. linkDownstreamBandwidthKbps reports theoretical
+        // tower capacity (often 50+ Mbps even when getting 50-300 KB/s), so cold starts begin safely
+        // at 360p (or lower if link estimate itself is tiny) and never jump straight to 1080p unmeasured.
         val measured = dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond()
-        val kbps = if (measured > 0) measured * 8 / 1000 else linkKbps()
+        if (measured > 0) {
+            val kbps = measured * 8 / 1000
+            return when {
+                kbps >= 12_000 -> 1080   // >= 1.5 MB/s
+                kbps >= 5_000 -> 720     // >= 625 KB/s
+                kbps >= 2_400 -> 480     // >= 300 KB/s
+                kbps >= 1_200 -> 360     // >= 150 KB/s
+                kbps >= 600 -> 240       // >= 75 KB/s
+                else -> 144              // < 75 KB/s (50 KB/s range)
+            }
+        }
+        val est = linkKbps()
         return when {
-            kbps <= 0 -> 480
-            kbps >= 12_000 -> 1080
-            kbps >= 5_000 -> 720
-            kbps >= 2_000 -> 480
+            est in 1..600 -> 144
+            est in 601..1_200 -> 240
             else -> 360
         }
+    }
+
+    /** Picks the highest quality at or below target (or lowest available if none fit).
+     *  On slow networks or Data Saver, prefers lower resolutions (480 -> 360 -> 240 -> 144p). */
+    fun pickSmartQuality(qualities: List<QualityOption>, dataSaver: Boolean): QualityOption? {
+        if (qualities.isEmpty()) return null
+        if (dataSaver) return qualities.minByOrNull { it.resolutionValue }
+        val target = preferredQualityTarget()
+        val atOrBelow = qualities.filter { it.resolutionValue > 0 && it.resolutionValue <= target }
+        return if (atOrBelow.isNotEmpty()) {
+            // prefer progressive (single HTTP request) when bitrate/resolution is <= 360p
+            atOrBelow.maxWithOrNull(compareBy<QualityOption> { it.resolutionValue }.thenBy { it.audioUrl == null })
+        } else {
+            qualities.minByOrNull { if (it.resolutionValue > 0) it.resolutionValue else Int.MAX_VALUE }
+        }
+    }
+
+    /** Required measured bytes/sec before a resolution is considered safe without stalling. */
+    fun minBytesPerSecFor(resolutionValue: Int): Long = when {
+        resolutionValue >= 1080 -> 900_000L
+        resolutionValue >= 720 -> 450_000L
+        resolutionValue >= 480 -> 220_000L
+        resolutionValue >= 360 -> 110_000L
+        resolutionValue >= 240 -> 55_000L
+        else -> 0L
     }
 
     private fun linkKbps(): Long {

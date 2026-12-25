@@ -257,27 +257,46 @@ object LazyLunoResolver {
         }.sortedByDescending { it.isOriginal }
 
         val dataSaver = SettingsPrefs.isDataSaverEnabled(ctx)
+        val measuredBps = dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond()
+        val isSlowNet = measuredBps in 1..350_000L
         val wanted = StreamExtractor.preferredQualityTarget()
         val cap = if (dataSaver) minOf(wanted, 360) else Int.MAX_VALUE
 
-        val byHeight = LinkedHashMap<Int, StreamExtractor.QualityOption>()
-        if (audio != null) {
-            // best h264 (mp4) first, it decodes on every phone
-            all.filter { it.kind == "video" && it.h > 0 && it.h <= cap }
-                .sortedWith(compareByDescending<S> { it.mime.contains("mp4") }.thenByDescending { it.bitrate })
-                .forEach { v -> byHeight.putIfAbsent(v.h, StreamExtractor.QualityOption("${v.h}p", v.url, v.h, audio.url)) }
+        // pick a lighter audio stream when slow so the first frame isn't starved by 160-256 kbps audio
+        val chosenAudio = if (isSlowNet) {
+            audios.filter { it.mime.contains("mp4") }.minByOrNull { it.bitrate } ?: audios.minByOrNull { it.bitrate }
+        } else {
+            audio
         }
-        // muxed ones fill the heights the adaptive list doesn't have
+
+        val byHeight = LinkedHashMap<Int, StreamExtractor.QualityOption>()
+        val preferMuxedFirst = !live && duration < LONG_VIDEO_SECONDS && (isSlowNet || wanted <= 360)
+        if (preferMuxedFirst) {
+            all.filter { it.kind == "muxed" && it.h > 0 && it.h <= minOf(cap, 360) }
+                .forEach { m -> byHeight.putIfAbsent(m.h, StreamExtractor.QualityOption("${m.h}p", m.url, m.h, null)) }
+        }
+        if (chosenAudio != null) {
+            // h264 (mp4) first for universal hardware decode; lower bitrate on slow links so playback starts instantly
+            val videoSort = if (isSlowNet) {
+                compareByDescending<S> { it.mime.contains("mp4") }.thenBy { it.bitrate }
+            } else {
+                compareByDescending<S> { it.mime.contains("mp4") }.thenByDescending { it.bitrate }
+            }
+            all.filter { it.kind == "video" && it.h > 0 && it.h <= cap }
+                .sortedWith(videoSort)
+                .forEach { v -> byHeight.putIfAbsent(v.h, StreamExtractor.QualityOption("${v.h}p", v.url, v.h, chosenAudio.url)) }
+        }
+        // muxed ones fill any heights the adaptive list doesn't have
         all.filter { it.kind == "muxed" && it.h > 0 && it.h <= cap }
             .forEach { m -> byHeight.putIfAbsent(m.h, StreamExtractor.QualityOption("${m.h}p", m.url, m.h, null)) }
         if (dataSaver && byHeight.size > 1) {
-            val keep = byHeight.values.minByOrNull { kotlin.math.abs(it.resolutionValue - wanted) }!!
+            val keep = byHeight.values.minByOrNull { it.resolutionValue }!!
             byHeight.clear(); byHeight[keep.resolutionValue] = keep
         }
         if (byHeight.isEmpty()) return null
 
         val list = byHeight.values.sortedByDescending { it.resolutionValue }
-        val def = list.minByOrNull { kotlin.math.abs(it.resolutionValue - wanted) } ?: list.first()
+        val def = StreamExtractor.pickSmartQuality(list, dataSaver) ?: list.last()
 
         val downloads = audios.sortedByDescending { it.bitrate }.mapNotNull { a ->
             val kbps = (a.bitrate / 1000).toInt()
@@ -305,13 +324,14 @@ object LazyLunoResolver {
             resolve(ctx, videoId, LIVE_CLIENTS)?.let { return it }
             return resolve(ctx, videoId, "")
         }
-        // the direct clients are asked at the same time, the first one with something playable wins
+        // the direct clients are asked at the same time, the very first one with a playable quality wins immediately
         val fast = race(ctx, videoId, RACE_CLIENTS)
         if (fast != null) {
             PoTokenService.warm(ctx) // no wait, the token is for the upgrade of this or the next video
             val dataSaver = SettingsPrefs.isDataSaverEnabled(ctx)
             val best = fast.availableQualities.maxOfOrNull { it.resolutionValue } ?: 0
-            return if (!dataSaver && best < MAX_WANTED && fastStreams.containsKey(videoId)) fast.copy(partial = true) else fast
+            val needMore = !dataSaver && fastStreams.containsKey(videoId) && (fast.availableQualities.size <= 1 || best < MAX_WANTED)
+            return if (needMore) fast.copy(partial = true) else fast
         }
         // nobody had a stream: the whole cascade once, then the rescue clients (signed in + PO token, TV and web ones)
         resolve(ctx, videoId, "")?.let { if (it.isLive) markLive(videoId); return it }
@@ -323,9 +343,8 @@ object LazyLunoResolver {
     private val racePool = java.util.concurrent.Executors.newCachedThreadPool()
 
     /**
-     * One thread per client (blocking, at most 8 s). ANDROID_APP is the preferred answer: its urls are the ones that play
-     * reliably, the direct clients are only used when it has nothing (or is slower than 2 s after another one answered).
-     * Taking whoever was first made the player hit refused urls, re-resolve and then skip to the next video.
+     * One thread per client (blocking, at most 8 s). Returns the very first playable quality immediately
+     * so playback starts right away; any remaining qualities are fetched in the background by upgrade().
      */
     fun race(ctx: Context, videoId: String, clients: List<String>): StreamExtractor.ResolvedStream? {
         // the queue can't hold null, so every answer (also "nothing") travels as a pair with a list
@@ -336,23 +355,16 @@ object LazyLunoResolver {
                 done.put(c to (if (r != null) listOf(r) else emptyList()))
             }
         }
-        val preferred = clients.firstOrNull()
         val deadline = System.currentTimeMillis() + 8_000
         var left = clients.size
-        var other: StreamExtractor.ResolvedStream? = null
-        var otherAt = 0L
         while (left > 0) {
-            var wait = deadline - System.currentTimeMillis()
-            // somebody else answered: the preferred one gets half a second more, not the whole deadline
-            if (other != null) wait = minOf(wait, otherAt + 500 - System.currentTimeMillis())
+            val wait = deadline - System.currentTimeMillis()
             if (wait <= 0) break
-            val (client, r) = done.poll(wait, java.util.concurrent.TimeUnit.MILLISECONDS) ?: break
+            val (_, r) = done.poll(wait, java.util.concurrent.TimeUnit.MILLISECONDS) ?: break
             left--
-            if (r.isEmpty()) continue
-            if (client == preferred || preferred == null) return r[0]
-            if (other == null) { other = r[0]; otherAt = System.currentTimeMillis() }
+            if (r.isNotEmpty()) return r[0]
         }
-        return other
+        return null
     }
 
     // last try for a logged in user: the signed in clients with a fresh PO token, the same path age-restricted videos use
@@ -439,21 +451,11 @@ object LazyLunoResolver {
     suspend fun resolveWithFallback(ctx: Context, videoId: String): StreamExtractor.ResolvedStream? {
         StreamExtractor.cached(videoId)?.let { return it }
         val t0 = android.os.SystemClock.elapsedRealtime()
-        var own = resolveFast(ctx, videoId)
+        val own = resolveFast(ctx, videoId)
         val ms = android.os.SystemClock.elapsedRealtime() - t0
-        if (own != null && own.partial && own.durationSeconds >= LONG_VIDEO_SECONDS) {
-            // The quick ANDROID answer is a plain progressive mp4 whose index (the moov box) lists every frame of the video:
-            // a 2 h video makes that several MB the player has to read before the first frame, a 10 h one minutes.
-            // VISIONOS / ANDROID_VR answer with fragmented mp4 / webm that has a tiny index at the start, so for long videos
-            // the upgrade (about 350 ms) is waited for and the video starts from those.
-            val up = upgrade(ctx, videoId, own)
-            if (up != null) {
-                LogRecorder.i("Resolve", "long video (${own.durationSeconds / 60} min): starting from the adaptive streams, ${own.availableQualities.size} -> ${up.availableQualities.size} qualities")
-                own = up
-            }
-        }
         if (own != null) {
             StreamExtractor.cacheResolved(videoId, own)
+            dev.sparkynox.sparkytube.net.NetCache.warm(own.defaultAudioUrl)
             return own
         }
         val pipe = StreamExtractor.resolvePlayableUrl(videoId)

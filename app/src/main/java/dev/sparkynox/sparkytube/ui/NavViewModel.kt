@@ -310,7 +310,7 @@ class NavViewModel : ViewModel() {
         watchJob = viewModelScope.launch {
             // the stream gets the connection first: page text and related videos (about 600 KB each) follow once the
             // player is going, or after a while when something else plays the video
-            if (!playerReady) kotlinx.coroutines.withTimeoutOrNull(8_000) {
+            if (!playerReady) kotlinx.coroutines.withTimeoutOrNull(3_500) {
                 androidx.compose.runtime.snapshotFlow { playerReady }.first { it }
             }
             if (watchId != videoId) return@launch
@@ -333,7 +333,7 @@ class NavViewModel : ViewModel() {
         if (watchId != videoId) {
             openWatch(videoId, title, null, false, false)
             playerReady = true
-        } else if ((watchInfo == null && watchJob?.isActive != true) || watchInfo?.error != null) {
+        } else if (watchJob?.isActive != true && (watchInfo == null || watchInfo?.error != null || related.isEmpty())) {
             loadWatch(videoId, watchPlaylistId)
         }
         watchVisible = shown

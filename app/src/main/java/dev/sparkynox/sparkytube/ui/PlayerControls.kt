@@ -79,6 +79,7 @@ class PlayerControlsHost(
         dev.sparkynox.sparkytube.settings.SettingsPrefs.FullscreenResizeMode.ZOOM
     },
     val setFullscreenResizeMode: (dev.sparkynox.sparkytube.settings.SettingsPrefs.FullscreenResizeMode) -> Unit = {},
+    val fallbackDurationMs: () -> Long = { 0L },
 )
 
 // The native controller stays in the PlayerView but is invisible (see exo_player_controls.xml),
@@ -122,7 +123,8 @@ fun PlayerControls(h: PlayerControlsHost) {
 
     val playing = c?.isPlaying == true
     val buffering = h.loading() || c?.playbackState == Player.STATE_BUFFERING
-    val duration = (c?.duration ?: 0L).let { if (it == C.TIME_UNSET || it < 0) 0L else it }
+    val rawDur = c?.duration ?: 0L
+    val duration = if (rawDur != C.TIME_UNSET && rawDur > 0) rawDur else h.fallbackDurationMs().coerceAtLeast(0L)
     val position = (c?.currentPosition ?: 0L).coerceAtLeast(0L)
 
     var showSettings by remember { mutableStateOf(false) }

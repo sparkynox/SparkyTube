@@ -20,6 +20,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Build
@@ -124,11 +126,21 @@ class SettingsComposeActivity : AppCompatActivity() {
                 .setNegativeButton("Cancel", null)
                 .show()
         }
-        Section("developer", "Developer Options", "code", "Testing server", listOf(
+        val backupOpts = dev.sparkynox.sparkytube.extractor.LazyAria.backupOptions()
+        Section("developer", "Developer Options", "code", "Testing & backup yt-dlp servers", listOf(
             toggle("aria_on", "Use LazyAria server", "code", "Testing. Falls back to the normal extractor",
                 { prefs.getBoolean("aria_on", false) }, { on -> prefs.edit().putBoolean("aria_on", on).apply(); tick++ }),
             link("aria_url", "Server URL", "code", { prefs.getString("aria_url", "").orEmpty().ifEmpty { "Not set" } }) { ask("aria_url", "Server URL") },
-            link("aria_key", "Server key", "code", { if (prefs.getString("aria_key", "").isNullOrEmpty()) "Not set" else "Saved" }) { ask("aria_key", "Server key") }
+            link("aria_key", "Server key", "code", { if (prefs.getString("aria_key", "").isNullOrEmpty()) "Not set" else "Saved" }) { ask("aria_key", "Server key") },
+            toggle("backup_on", "Use BackUp Servers", "code", "Use built-in LazyAria yt-dlp backup servers to resolve videos",
+                { prefs.getBoolean(dev.sparkynox.sparkytube.extractor.LazyAria.PREF_BACKUP_ON, false) },
+                { on -> prefs.edit().putBoolean(dev.sparkynox.sparkytube.extractor.LazyAria.PREF_BACKUP_ON, on).apply(); tick++ }),
+            choice("backup_server", "Backup server", "code", backupOpts,
+                get = { prefs.getString(dev.sparkynox.sparkytube.extractor.LazyAria.PREF_BACKUP_CHOICE, "auto").orEmpty().ifBlank { "auto" } },
+                set = { v -> prefs.edit().putString(dev.sparkynox.sparkytube.extractor.LazyAria.PREF_BACKUP_CHOICE, v).apply(); tick++ },
+                sub = { cur -> backupOpts.firstOrNull { it.first == cur }?.second ?: "Auto (random)" },
+                enabled = { prefs.getBoolean(dev.sparkynox.sparkytube.extractor.LazyAria.PREF_BACKUP_ON, false) },
+            ),
         ))
     }
 
@@ -593,7 +605,7 @@ class SettingsComposeActivity : AppCompatActivity() {
             onDismissRequest = { choiceFor = null },
             title = { Text(item.title) },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     item.options.forEach { (v, label) ->
                         Row(
                             Modifier.fillMaxWidth().clickable {
