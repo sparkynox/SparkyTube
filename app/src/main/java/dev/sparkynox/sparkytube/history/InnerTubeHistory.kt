@@ -102,9 +102,13 @@ class InnerTubeHistory(
         private const val ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
         private fun cpn() = (1..16).map { ALPHABET.random() }.joinToString("")
 
+        @Volatile private var preferredClient: Pair<String, String> = "MWEB" to "2"
+
         /** Blocking. Null when the player response had no tracking urls (logged out, blocked video). */
         fun fetch(videoId: String): Tracking? {
-            for ((client, nameId) in listOf("WEB" to "1", "MWEB" to "2")) {
+            val first = preferredClient
+            val candidates = if (first.first == "WEB") listOf(first, "MWEB" to "2") else listOf(first, "WEB" to "1")
+            for ((client, nameId) in candidates) {
                 try {
                     val body = JSONObject().put("videoId", videoId).put("contentCheckOk", true).put("racyCheckOk", true)
                     val root = InnerTubeClient.post("player", body, client, nameId)
@@ -114,6 +118,7 @@ class InnerTubeHistory(
                         LogRecorder.d("History", "$client player response had no playbackTracking (${root.optJSONObject("playabilityStatus")?.optString("status")})")
                         continue
                     }
+                    preferredClient = client to nameId
                     val wt = pt?.optJSONObject("videostatsWatchtimeUrl")?.optString("baseUrl")?.takeIf { it.isNotBlank() }
                     val len = root.optJSONObject("videoDetails")?.optString("lengthSeconds")?.toLongOrNull() ?: 0L
                     return Tracking(pb, wt, cpn(), len)

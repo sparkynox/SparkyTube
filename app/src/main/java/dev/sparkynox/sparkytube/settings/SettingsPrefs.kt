@@ -35,12 +35,9 @@ object SettingsPrefs {
     private const val KEY_RELATED_VIDEOS_FETCHER = "related_videos_fetcher"
     private const val KEY_PO_TOKEN_ENGINE = "po_token_engine"
     private const val KEY_EXTRACTOR_METHOD = "extractor_method"
-    private const val KEY_LOCAL_SERVER_TYPE = "local_server_type"
-    private const val KEY_LOCAL_SERVER_URL = "local_server_url"
-    private const val KEY_LOCAL_SERVER_ENABLED = "local_server_enabled"
-    private const val KEY_LOCAL_SERVER_API_KEY = "local_server_api_key"
     private const val KEY_PIPED_FALLBACK_ENABLED = "piped_fallback_enabled"
     private const val KEY_RYD_ENABLED = "ryd_enabled"
+    private const val KEY_DEARROW_ENABLED = "dearrow_enabled"
     private const val KEY_ITX_FALLBACK_ENABLED = "innertubex_fallback_enabled"
     private const val KEY_BLOCKLIST_AUTO_UPDATE = "blocklist_auto_update"
     private const val KEY_THEME_MODE = "theme_mode"
@@ -191,7 +188,7 @@ object SettingsPrefs {
     // control over layout/animation, but every interaction (tap to play,
     // scroll pagination) has to be hand-wired in JS since there's no real
     // YouTube page underneath anymore.
-    enum class FeedStyle { KOTLIN_NATIVE, YOUTUBE_SKIN, CUSTOM_HTML }
+    enum class FeedStyle { KOTLIN_NATIVE, YOUTUBE_SKIN }
 
     fun getFeedStyle(context: Context): FeedStyle {
         val raw = prefs(context).getString(KEY_FEED_STYLE, FeedStyle.KOTLIN_NATIVE.name)
@@ -266,7 +263,7 @@ object SettingsPrefs {
      * predictable behavior (e.g. always use the phone's local server, or
      * always use NewPipe because the local server isn't running).
      */
-    enum class ExtractorMethod { AUTO, LOCAL_SERVER, NEWPIPE, INNERTUBEX, LAZYLUNO }
+    enum class ExtractorMethod { AUTO, NEWPIPE, INNERTUBEX, LAZYLUNO }
 
     // The extractor is not a user choice any more: everyone is on LazyLuno (NewPipe stays inside it as the
     // upgrade and fallback). Whatever an old install has stored, NewPipe / Auto / InnerTubeX included, is ignored.
@@ -288,57 +285,6 @@ object SettingsPrefs {
 
     fun setExtractorMethod(context: Context, method: ExtractorMethod) {
         prefs(context).edit().putString(KEY_EXTRACTOR_METHOD, method.name).apply()
-    }
-
-    /**
-     * Which local-server backend is selected. LUMI_FETCHER is the
-     * youtubei.js-based Node.js server (see /sparkytube-server). SPARKYTUBE_SERVER
-     * is reserved for a possible future first-party backend -- shown as
-     * "Coming Soon" in the picker and not selectable yet.
-     */
-    enum class LocalServerType { LUMI_FETCHER, SPARKYTUBE_SERVER }
-
-    fun getLocalServerType(context: Context): LocalServerType {
-        val stored = prefs(context).getString(KEY_LOCAL_SERVER_TYPE, LocalServerType.LUMI_FETCHER.name)
-        return try {
-            LocalServerType.valueOf(stored ?: LocalServerType.LUMI_FETCHER.name)
-        } catch (e: IllegalArgumentException) {
-            LocalServerType.LUMI_FETCHER
-        }
-    }
-
-    fun setLocalServerType(context: Context, type: LocalServerType) {
-        prefs(context).edit().putString(KEY_LOCAL_SERVER_TYPE, type.name).apply()
-    }
-
-    // Defaults to the phone's own loopback address -- the common case is
-    // Termux running right there on the same device. A LAN IP only needs
-    // to be entered if the person is deliberately running the server on
-    // a different device on the same Wi-Fi.
-    fun getLocalServerUrl(context: Context): String =
-        prefs(context).getString(KEY_LOCAL_SERVER_URL, "http://127.0.0.1:8420") ?: "http://127.0.0.1:8420"
-
-    fun setLocalServerUrl(context: Context, url: String) {
-        prefs(context).edit().putString(KEY_LOCAL_SERVER_URL, url.trim()).apply()
-    }
-
-    fun isLocalServerEnabled(context: Context) =
-        prefs(context).getBoolean(KEY_LOCAL_SERVER_ENABLED, false)
-
-    fun setLocalServerEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_LOCAL_SERVER_ENABLED, enabled).apply()
-    }
-
-    // The key printed in the server's console log on startup (see
-    // server.js's app.listen callback) -- sent as the x-api-key header on
-    // every /extract request. Empty string means "no key entered yet",
-    // which the server will reject with 401 once its own requireApiKey
-    // middleware is active.
-    fun getLocalServerApiKey(context: Context): String =
-        prefs(context).getString(KEY_LOCAL_SERVER_API_KEY, "") ?: ""
-
-    fun setLocalServerApiKey(context: Context, apiKey: String) {
-        prefs(context).edit().putString(KEY_LOCAL_SERVER_API_KEY, apiKey.trim()).apply()
     }
 
     // Piped fallback: on by default -- it's a free network call to a
@@ -477,6 +423,14 @@ object SettingsPrefs {
 
     fun setDislikeCountEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_RYD_ENABLED, enabled).apply()
+    }
+
+    // DeArrow anti-clickbait titles & thumbnails (sponsor.ajay.app/api/branding)
+    fun isDeArrowEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_DEARROW_ENABLED, true)
+
+    fun setDeArrowEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_DEARROW_ENABLED, enabled).apply()
     }
 
     fun getSponsorBlockCategories(context: Context): Set<dev.sparkynox.sparkytube.sponsorblock.SponsorBlockManager.Category> {

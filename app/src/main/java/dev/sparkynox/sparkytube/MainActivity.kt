@@ -239,6 +239,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         stopWaitingForNetwork()
         if (!keepBar) retrySnackbar?.dismiss()
         consecutivePlayerErrorCount = 0
+        muxedRescueTriedForId = null
         if (!keepBar) reviveInnerTube()
         rememberSpot(id)
         dev.sparkynox.sparkytube.extractor.StreamExtractor.invalidate(id)
@@ -248,6 +249,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         lastResolvedVideoId = id
     }
     private var lastErroredVideoId: String? = null
+    private var muxedRescueTriedForId: String? = null
     private var isResolving = false
     private var userPickedQuality = false
     private var bufferingSinceMs = 0L
@@ -510,7 +512,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     // Which site the WebView is currently showing — controls ad-domain
     // matching scope and popup/redirect filtering behavior.
-    private enum class BrowseMode { YOUTUBE, CUSTOM_FEED }
+    private enum class BrowseMode { YOUTUBE }
     private var browseMode = BrowseMode.YOUTUBE
 
     /**
@@ -700,8 +702,18 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                         }
                         val failedVideoId = lastResolvedVideoId
                         val failedTitle = mediaController?.mediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() } ?: nav.watchTitle
-                        val failingUrl = mediaController?.currentMediaItem?.localConfiguration?.uri?.toString()
-                        if (failedVideoId != null && dev.sparkynox.sparkytube.extractor.LazyAria.failed(failedVideoId, failingUrl)) {
+                        val currentItem = mediaController?.currentMediaItem
+                        val failingUrl = currentItem?.localConfiguration?.uri?.toString()
+                        val failingAudio = currentItem?.requestMetadata?.extras?.getString(dev.sparkynox.sparkytube.player.PlaybackService.EXTRA_AUDIO_URL)
+
+                        // Adaptive audio (itag=140/251) or a newly switched HD quality can 403 while a muxed 360p stream plays fine.
+                        val refusedBy = generateSequence<Throwable>(error) { it.cause }
+                            .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
+                        val isHttpRefusal = (refusedBy != null && refusedBy.responseCode in listOf(403, 410, 429)) ||
+                            error.errorCodeName == "ERROR_CODE_IO_BAD_HTTP_STATUS" ||
+                            error.errorCodeName == "ERROR_CODE_IO_UNSPECIFIED"
+
+                        if (failedVideoId != null && dev.sparkynox.sparkytube.extractor.LazyAria.failed(failedVideoId, failingUrl, failingAudio)) {
                             rememberSpot(failedVideoId)
                             dev.sparkynox.sparkytube.extractor.StreamExtractor.invalidate(failedVideoId)
                             keepMiniOnce = isMiniPlayerActive
@@ -710,6 +722,21 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                             lastResolvedVideoId = failedVideoId
                             return
                         }
+
+                        if (failedVideoId != null && isHttpRefusal && failingAudio != null && muxedRescueTriedForId != failedVideoId) {
+                            val muxed = currentQualities
+                                .filter { it.audioUrl == null && it.url != failingUrl && it.url.isNotBlank() }
+                                .minByOrNull { kotlin.math.abs(it.resolutionValue - 360) }
+                            if (muxed != null) {
+                                muxedRescueTriedForId = failedVideoId
+                                dev.sparkynox.sparkytube.logs.LogRecorder.i("Player", "adaptive stream refused, rescuing $failedVideoId with muxed ${muxed.label}")
+                                rememberSpot(failedVideoId)
+                                currentQualityLabel = muxed.label
+                                playOnController(muxed.url, failedTitle, isHls = false, startPositionMs = bestPosition(), audioUrl = null, videoId = failedVideoId)
+                                return
+                            }
+                        }
+
                         if (failedVideoId != null && failedVideoId == lastErroredVideoId) {
                             consecutivePlayerErrorCount++
                         } else {
@@ -717,26 +744,22 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                             consecutivePlayerErrorCount = 1
                         }
 
-                        if (consecutivePlayerErrorCount <= 2 && failedVideoId != null) {
-                            // Likely a transient throttled/expired URL --
-                            // drop the cached (bad) entry and re-resolve
-                            // the SAME video fresh (new signed URLs)
-                            // rather than skipping it outright.
-                            // googlevideo said no (403 / 410 / 429): the direct clients are skipped for this video
-                            val refusedBy = generateSequence<Throwable>(error) { it.cause }
-                                .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
-                            if (refusedBy != null && refusedBy.responseCode in listOf(403, 410, 429)) {
-                                dev.sparkynox.sparkytube.extractor.LazyLunoResolver.onRefused(failedVideoId, failingUrl)
-                                // age-gated and googlevideo said no: re-resolving gives the same answer, YouTube's own signed-in page plays it
-                                if (dev.sparkynox.sparkytube.history.AgeRestrictedStore.has(this@MainActivity, failedVideoId) &&
-                                    dev.sparkynox.sparkytube.auth.Session.loggedIn
-                                ) {
-                                    consecutivePlayerErrorCount = 0
-                                    stopNativePlayback()
-                                    playInYouTubePage(failedVideoId)
-                                    return
-                                }
+                        if (failedVideoId != null && isHttpRefusal) {
+                            dev.sparkynox.sparkytube.extractor.LazyLunoResolver.onRefused(failedVideoId, failingUrl ?: failingAudio)
+                            // age-gated and googlevideo said no: re-resolving gives the same answer, YouTube's own signed-in page plays it
+                            if (dev.sparkynox.sparkytube.history.AgeRestrictedStore.has(this@MainActivity, failedVideoId) &&
+                                dev.sparkynox.sparkytube.auth.Session.loggedIn
+                            ) {
+                                consecutivePlayerErrorCount = 0
+                                stopNativePlayback()
+                                playInYouTubePage(failedVideoId)
+                                return
                             }
+                        }
+
+                        if (consecutivePlayerErrorCount <= 3 && failedVideoId != null) {
+                            // Drop the cached (bad) entry and re-resolve the SAME video fresh (different server/client)
+                            // rather than skipping it outright.
                             rememberSpot(failedVideoId)
                             dev.sparkynox.sparkytube.extractor.StreamExtractor.invalidate(failedVideoId)
                             keepMiniOnce = isMiniPlayerActive
@@ -744,16 +767,14 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                             resolveAndPlayNative(failedVideoId, fallbackTitle = failedTitle)
                             lastResolvedVideoId = failedVideoId
                         } else {
-                            // Either genuinely broken (retried twice, still
-                            // failing) or we don't know which video it
-                            // was -- move on instead of sitting frozen.
                             consecutivePlayerErrorCount = 0
                             playSeq++
-                            dev.sparkynox.sparkytube.logs.LogRecorder.w("Player", "gave up on ${failedVideoId} after repeated errors (autoplay=$lastOpenAuto): ${error.errorCodeName}")
-                            if (!lastOpenAuto && failedVideoId != null) {
-                                // you tapped this video, so another one must not start by itself: stay and offer a retry
+                            val wasPlaying = bestPosition() >= 5_000L
+                            dev.sparkynox.sparkytube.logs.LogRecorder.w("Player", "gave up on ${failedVideoId} after repeated errors (autoplay=$lastOpenAuto, wasPlaying=$wasPlaying): ${error.errorCodeName}")
+                            if ((!lastOpenAuto || wasPlaying) && failedVideoId != null) {
+                                // Never randomly skip a video the user tapped OR was already listening to (>= 5s).
                                 retryVideoId = failedVideoId
-                                showRetryBar("Couldn't play this video", true)
+                                showRetryBar("Couldn't keep playing — tap Retry", true)
                             } else {
                                 advanceToNextVideo(force = true)
                             }
@@ -2916,7 +2937,11 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     private fun applyQuality(which: Int, fromSmartAuto: Boolean = false) {
         val chosen = currentQualities.getOrNull(which) ?: return
-        if (!fromSmartAuto) userPickedQuality = true
+        if (!fromSmartAuto) {
+            userPickedQuality = true
+            consecutivePlayerErrorCount = 0
+            muxedRescueTriedForId = null
+        }
         currentQualityLabel = chosen.label
         val currentTitle = mediaController?.mediaMetadata?.title?.toString() ?: ""
         val resumePosition = bestPosition()
@@ -3591,11 +3616,6 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 super.onPageFinished(view, url)
                 binding.loadingSpinner.visibility = View.GONE
 
-                if (browseMode == BrowseMode.CUSTOM_FEED && url?.contains("custom_feed.html") == true) {
-                    fetchAndRenderCustomFeed()
-                    return
-                }
-
                 injectAlwaysOnLayer(view)
                 if (isYoutubeSkinActive) injectYoutubeSkinAssets()
             }
@@ -3721,7 +3741,6 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             when (dev.sparkynox.sparkytube.settings.SettingsPrefs.getFeedStyle(this)) {
                 dev.sparkynox.sparkytube.settings.SettingsPrefs.FeedStyle.KOTLIN_NATIVE -> showComposeHost()
                 dev.sparkynox.sparkytube.settings.SettingsPrefs.FeedStyle.YOUTUBE_SKIN -> showYoutubeSkinFeed()
-                dev.sparkynox.sparkytube.settings.SettingsPrefs.FeedStyle.CUSTOM_HTML -> showCustomHtmlFeed()
             }
             return
         }
@@ -4271,94 +4290,6 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         webView.evaluateJavascript(youtubeSkinJsCache ?: return, null)
     }
 
-    /**
-     * CUSTOM_HTML style -- throws the real YouTube page away and loads
-     * custom_feed.html instead, then calls __sparkyRenderFeed with data
-     * from the same InnerTubeClient the Kotlin RecyclerView path uses.
-     * Tap/scroll events come back through JsBridge (onFeedVideoTapped
-     * etc, wired in onVideoState's implementation further down).
-     */
-    private fun showCustomHtmlFeed() {
-        hideNativeHomeFeed()
-        webView.visibility = View.VISIBLE
-        browseMode = BrowseMode.CUSTOM_FEED
-        binding.loadingSpinner.visibility = View.VISIBLE
-        webView.loadUrl("https://appassets.androidplatform.net/assets/custom_feed.html")
-        customFeedContinuationToken = null
-        isLoadingMoreCustomFeed = false
-    }
-
-    /** Called from onPageFinished once custom_feed.html itself has loaded, then fetches+renders. */
-    private fun fetchAndRenderCustomFeed() {
-        lifecycleScope.launch {
-            val result = dev.sparkynox.sparkytube.homefeed.InnerTubeClient.fetchHomeFeed()
-            binding.loadingSpinner.visibility = View.GONE
-
-            if (!result.isLoggedIn) {
-                android.widget.Toast.makeText(
-                    this@MainActivity,
-                    "Custom feed needs a YouTube login — showing the regular feed instead",
-                    android.widget.Toast.LENGTH_LONG
-                ).show()
-                browseMode = BrowseMode.YOUTUBE
-                webView.loadUrl(HOME_URL)
-                return@launch
-            }
-
-            customFeedContinuationToken = result.continuationToken
-            // single shelf for now -- custom_feed.html's renderer supports
-            // multiple named shelves (shelf grouping) but InnerTubeClient
-            // doesn't split items into sections yet, so everything goes
-            // in one "Recommended" shelf until that's built out
-            val json = org.json.JSONObject().apply {
-                put("shelves", org.json.JSONArray().put(
-                    org.json.JSONObject().apply {
-                        put("title", "Recommended")
-                        put("horizontal", false)
-                        put("items", org.json.JSONArray(dev.sparkynox.sparkytube.homefeed.HiddenVideos.visible(result.items).map { feedItemToJson(it) }))
-                    }
-                ))
-            }
-            webView.evaluateJavascript("__sparkyRenderFeed(${org.json.JSONObject.quote(json.toString())})", null)
-        }
-    }
-
-    private var customFeedContinuationToken: String? = null
-    private var isLoadingMoreCustomFeed = false
-
-    private fun loadMoreCustomFeed() {
-        val token = customFeedContinuationToken ?: return
-        if (isLoadingMoreCustomFeed) return
-        isLoadingMoreCustomFeed = true
-
-        lifecycleScope.launch {
-            val result = dev.sparkynox.sparkytube.homefeed.InnerTubeClient.fetchHomeFeedContinuation(token)
-            isLoadingMoreCustomFeed = false
-            customFeedContinuationToken = result.continuationToken
-            val visible = dev.sparkynox.sparkytube.homefeed.HiddenVideos.visible(result.items)
-            if (visible.isNotEmpty()) {
-                val json = org.json.JSONObject().apply {
-                    put("items", org.json.JSONArray(visible.map { feedItemToJson(it) }))
-                }
-                webView.evaluateJavascript("__sparkyAppendFeed(${org.json.JSONObject.quote(json.toString())})", null)
-            }
-        }
-    }
-
-    private fun feedItemToJson(item: dev.sparkynox.sparkytube.homefeed.HomeFeedItem): org.json.JSONObject {
-        return org.json.JSONObject().apply {
-            put("videoId", item.videoId)
-            put("playlistId", item.playlistId)
-            put("title", item.title)
-            put("channelName", item.channelName)
-            put("thumbnailUrl", item.thumbnailUrl)
-            put("channelAvatarUrl", item.channelAvatarUrl)
-            put("durationText", item.durationText)
-            put("viewCountText", item.viewCountText)
-            put("itemCountText", item.itemCountText)
-        }
-    }
-
     private fun hideNativeHomeFeed() {
         binding.nativeHomeFeedCompose.visibility = View.GONE
         webView.visibility = View.VISIBLE
@@ -4431,50 +4362,17 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     }
 
     override fun onFeedNearBottom() {
-        runOnUiThread { loadMoreCustomFeed() }
+        // Legacy CUSTOM_HTML feed removed; Compose HomeFeed handles pagination directly.
     }
 
     /**
-     * Fast path: asks injected.js for whatever streamingData YouTube's own
-     * page already parsed into memory (see __sparkyGetFastStreamData) --
-     * this is a same-thread JS lookup, not a network round-trip, so it
-     * resolves in milliseconds when it works. Only covers plain signed
-     * URLs (see the JS-side comment for why cipher-scrambled streams are
-     * skipped); returns null on any miss, cipher case, or parse failure,
-     * which the caller falls through to the normal NewPipeExtractor path
-     * for -- so this only ever makes things faster, never less reliable.
-     */
-    /**
-     * Master resolve function — decides the order to try extraction
-     * methods in based on Settings > Extractor Method (see
-     * SettingsPrefs.ExtractorMethod), then falls through each candidate
-     * until one succeeds:
-     *
-     *  - AUTO: local server (only if enabled in Local Servers settings)
-     *          -> JS fast path -> NewPipeExtractor
-     *  - LOCAL_SERVER: local server only -- no fallback, since this
-     *          exists for people who deliberately want to know if their
-     *          server setup is broken rather than silently falling back
-     *  - NEWPIPE: skips both the local server and the JS fast path
-     *          entirely, straight to NewPipeExtractor
-     *
-     * The local server is only ever attempted if SettingsPrefs.isLocalServerEnabled
-     * is true, regardless of ExtractorMethod -- LOCAL_SERVER mode with the
-     * toggle off is treated the same as NEWPIPE mode's "nothing to try",
-     * i.e. extraction just fails for that case rather than silently
-     * reaching out to a server the person hasn't turned on.
+     * Master resolve function — runs Kotlin plugin extractors first, then
+     * Developer Options LazyAria overrides (if enabled), then the active
+     * ExtractorMethod (LazyLuno -> LazyAria -> NewPipe by default).
      */
     private suspend fun resolveStream(videoId: String): StreamExtractor.ResolvedStream? {
         val hooks = dev.sparkynox.sparkytube.plugins.api.PluginHooks
         val method = dev.sparkynox.sparkytube.settings.SettingsPrefs.getExtractorMethod(this)
-        val localServerEnabled = false // local servers were removed from the app
-
-        suspend fun tryLocalServer(): StreamExtractor.ResolvedStream? {
-            if (!localServerEnabled) return null
-            val baseUrl = dev.sparkynox.sparkytube.settings.SettingsPrefs.getLocalServerUrl(this)
-            val apiKey = dev.sparkynox.sparkytube.settings.SettingsPrefs.getLocalServerApiKey(this)
-            return StreamExtractor.resolveViaLocalServer(videoId, baseUrl, apiKey)
-        }
 
         // Native Kotlin plugins can register highest-priority extractors or replace built-in ones.
         hooks.resolveCustom(this@MainActivity, videoId)?.let { custom ->
@@ -4494,8 +4392,6 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
         val found = try {
           when (method) {
-            dev.sparkynox.sparkytube.settings.SettingsPrefs.ExtractorMethod.LOCAL_SERVER ->
-                if (hooks.isBuiltInEnabled(dev.sparkynox.sparkytube.plugins.api.PluginHooks.EXTRACTOR_NEWPIPE)) StreamExtractor.resolvePlayableUrl(videoId) else null
             dev.sparkynox.sparkytube.settings.SettingsPrefs.ExtractorMethod.NEWPIPE ->
                 if (hooks.isBuiltInEnabled(dev.sparkynox.sparkytube.plugins.api.PluginHooks.EXTRACTOR_NEWPIPE)) StreamExtractor.resolvePlayableUrl(videoId) else null
             dev.sparkynox.sparkytube.settings.SettingsPrefs.ExtractorMethod.LAZYLUNO -> {
@@ -4529,7 +4425,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 }
             }
             dev.sparkynox.sparkytube.settings.SettingsPrefs.ExtractorMethod.AUTO ->
-                tryLocalServer() ?: tryFastResolve(videoId) ?: if (hooks.isBuiltInEnabled(dev.sparkynox.sparkytube.plugins.api.PluginHooks.EXTRACTOR_NEWPIPE)) StreamExtractor.resolvePlayableUrl(videoId) else null
+                tryFastResolve(videoId) ?: if (hooks.isBuiltInEnabled(dev.sparkynox.sparkytube.plugins.api.PluginHooks.EXTRACTOR_NEWPIPE)) StreamExtractor.resolvePlayableUrl(videoId) else null
         }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e

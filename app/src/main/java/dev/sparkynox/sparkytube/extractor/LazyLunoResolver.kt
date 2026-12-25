@@ -142,6 +142,14 @@ object LazyLunoResolver {
             LogRecorder.w(TAG, "failed in ${System.currentTimeMillis() - t0} ms: $lastErrorMessage")
             return null
         }
+        val clientName = o.optString("client")
+        // Never recycle a refused direct client (e.g. VISIONOS pot=0 returning 403) during retry/rescue:
+        // bail out immediately so fallback jumps straight to LazyAria / NewPipe instead of looping to "gave up".
+        if (isRefused(videoId) && pot == null && clientName in listOf("VISIONOS", "ANDROID_VR", "ANDROID_APP")) {
+            LogRecorder.i(TAG, "skipping refused direct client $clientName (pot=0) for $videoId")
+            lastErrorMessage = "direct client $clientName was refused for this video"
+            return null
+        }
         val streams = readStreams(o, pot)
         val result = build(ctx, o.optString("title"), o.optLong("durationMs") / 1000, o.optBoolean("live"),
             o.optString("hls"), streams)
@@ -150,13 +158,13 @@ object LazyLunoResolver {
             if (fastStreams.size > 6) fastStreams.keys.firstOrNull { it != videoId }?.let { fastStreams.remove(it) }
         }
         if (result == null) {
-            lastErrorMessage = "no playable stream in the answer (client ${o.optString("client")})"
+            lastErrorMessage = "no playable stream in the answer (client $clientName)"
             LogRecorder.w(TAG, lastErrorMessage!!)
             return null
         }
         lastErrorMessage = null
         LogRecorder.i(
-            TAG, "ok in ${System.currentTimeMillis() - t0} ms, client=${o.optString("client")}, " +
+            TAG, "ok in ${System.currentTimeMillis() - t0} ms, client=$clientName, " +
                 "qualities: ${result.availableQualities.joinToString { it.label }}" +
                 o.optString("note").let { if (it.isBlank()) "" else ", note: $it" }
         )

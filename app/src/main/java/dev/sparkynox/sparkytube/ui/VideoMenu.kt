@@ -71,12 +71,44 @@ fun VideoMenuSheet(
     val openChannel = LocalOpenChannel.current
     val id = item.videoId
     var picking by remember { mutableStateOf(false) }
+    var showAiReportDialog by remember { mutableStateOf(false) }
 
     fun toast(s: String) = Toast.makeText(ctx, s, Toast.LENGTH_SHORT).show()
     fun needLogin(): Boolean {
         if (Session.loggedIn) return false
         toast("Sign in first (Home tab)")
         return true
+    }
+
+    if (showAiReportDialog) {
+        AlertDialog(
+            onDismissRequest = { showAiReportDialog = false; onDismiss() },
+            title = { Text("Reported AI slop") },
+            text = {
+                Text(
+                    if (item.channelId != null)
+                        "Hidden locally and channel link copied. Want to submit it to the community AiSList blocklist?"
+                    else
+                        "Hidden locally. Want to open AiSList to report it to the community blocklist?"
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showAiReportDialog = false
+                    onDismiss()
+                    runCatching {
+                        ctx.startActivity(
+                            Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://aisloplist.com"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                }) { Text("Open AiSList") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAiReportDialog = false; onDismiss() }) { Text("Done") }
+            },
+        )
+        return
     }
 
     if (picking && id != null) {
@@ -161,6 +193,29 @@ fun VideoMenuSheet(
                     }
                     toast("Channel hidden from your feed")
                     onDismiss()
+                }
+            }
+            if (id != null) {
+                MenuRow(Icons.Filled.Clear, "Report AI slop") {
+                    HiddenVideos.hideVideo(ctx, id)
+                    if (item.channelId != null || item.channelName.isNotBlank()) {
+                        HiddenVideos.hideChannel(ctx, item.channelId.orEmpty(), item.channelName)
+                    }
+                    if (Session.loggedIn) {
+                        item.feedbackToken?.let { t -> AppScope.scope.launch { InnerTubeClient.notInterested(t) } }
+                        item.dontRecommendToken?.let { t -> AppScope.scope.launch { InnerTubeClient.dontRecommendChannel(t) } }
+                    }
+                    item.channelId?.let { ch ->
+                        val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                        cm?.setPrimaryClip(
+                            android.content.ClipData.newPlainText("YouTube channel", "https://www.youtube.com/channel/$ch")
+                        )
+                    }
+                    dev.sparkynox.sparkytube.logs.LogRecorder.i(
+                        "AiSlopList",
+                        "reported AI slop: $id channel=${item.channelId ?: item.channelName}",
+                    )
+                    showAiReportDialog = true
                 }
             }
             dev.sparkynox.sparkytube.plugins.api.PluginHooks.videoMenuActions().forEach { action ->

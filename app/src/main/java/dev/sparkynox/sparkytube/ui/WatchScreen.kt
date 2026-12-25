@@ -173,8 +173,16 @@ fun WatchScreen(
                         modifier = Modifier.padding(bottom = 4.dp).clip(RoundedCornerShape(6.dp))
                             .background(Color(0xFFE62117)).padding(horizontal = 8.dp, vertical = 2.dp),
                     )
+                    val deArrowTitle by androidx.compose.runtime.produceState<String?>(
+                        initialValue = dev.sparkynox.sparkytube.sponsorblock.DeArrow.peek(nav.watchId)?.title,
+                        key1 = nav.watchId,
+                    ) {
+                        if (value == null && nav.watchId != null) {
+                            value = dev.sparkynox.sparkytube.sponsorblock.DeArrow.fetch(ctx, nav.watchId)?.title
+                        }
+                    }
                     Text(
-                        info?.title ?: nav.watchTitle,
+                        deArrowTitle ?: info?.title ?: nav.watchTitle,
                         style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                         maxLines = if (expanded) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.clickable { expanded = !expanded },

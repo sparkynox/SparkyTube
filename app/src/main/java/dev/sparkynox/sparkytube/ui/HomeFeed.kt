@@ -260,6 +260,17 @@ internal fun VideoCard(item: HomeFeedItem, onOpen: () -> Unit, onMore: () -> Uni
         androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 500f),
         label = "cardPress",
     )
+    val ctx = LocalContext.current
+    val deArrow by androidx.compose.runtime.produceState(
+        initialValue = dev.sparkynox.sparkytube.sponsorblock.DeArrow.peek(item.videoId),
+        key1 = item.videoId,
+    ) {
+        if (value == null && item.videoId != null) {
+            value = dev.sparkynox.sparkytube.sponsorblock.DeArrow.fetch(ctx, item.videoId)
+        }
+    }
+    val displayTitle = deArrow?.title ?: item.title
+    val displayThumb = deArrow?.thumbnailUrl ?: item.thumbnailUrl
     Column(
         modifier.fillMaxWidth()
             .graphicsLayer {
@@ -281,14 +292,13 @@ internal fun VideoCard(item: HomeFeedItem, onOpen: () -> Unit, onMore: () -> Uni
         ) {
             // fade the thumbnail in instead of popping, the grey box behind it acts as the placeholder
             AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current).data(item.thumbnailUrl).crossfade(250).build(),
-                contentDescription = item.title,
+                model = ImageRequest.Builder(ctx).data(displayThumb).crossfade(250).build(),
+                contentDescription = displayTitle,
                 modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                     // the picture settles in from a slight zoom while the card lands
                     .graphicsLayer { val z = 1.08f - 0.08f * enter.value.coerceIn(0f, 1f); scaleX = z; scaleY = z },
                 contentScale = ContentScale.Crop,
             )
-            val ctx = LocalContext.current
             // the red line YouTube draws along the bottom of a thumbnail: how much of it was watched
             val progress = remember(item.videoId, item.watchedPercent) {
                 maxOf(item.watchedPercent, dev.sparkynox.sparkytube.history.WatchHistoryStore.getProgressPercent(ctx, item.videoId))
@@ -351,7 +361,7 @@ internal fun VideoCard(item: HomeFeedItem, onOpen: () -> Unit, onMore: () -> Uni
             Avatar(avatarUrl, item.channelName.ifBlank { "?" }, 36, chTap)
             Column(Modifier.weight(1f)) {
                 Text(
-                    item.title,
+                    displayTitle,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = FontWeight.Medium,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,

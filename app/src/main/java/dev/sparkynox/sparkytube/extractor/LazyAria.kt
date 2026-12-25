@@ -39,7 +39,10 @@ object LazyAria {
         listOf("auto" to "Auto (random)") + backupServers().map { it.id to it.label }
 
     private val served = java.util.concurrent.ConcurrentHashMap<String, String>() // video -> server
+    private val lastFailedServer = java.util.concurrent.ConcurrentHashMap<String, String>() // video -> server that just failed it
+    private val failStreaks = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val paused = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private const val BREAKER_LIMIT = 2
 
     private fun resting(base: String) = android.os.SystemClock.elapsedRealtime() < (paused[base.trimEnd('/')] ?: 0L)
 
@@ -47,14 +50,33 @@ object LazyAria {
         paused[base.trimEnd('/')] = android.os.SystemClock.elapsedRealtime() + 10 * 60_000
     }
 
-    // that server's links didn't play, leave it alone for a while (never pause it for an unrelated extractor's 403)
-    fun failed(videoId: String, failingUrl: String? = null): Boolean {
+    private fun recordFailure(base: String): Boolean {
+        val clean = base.trimEnd('/')
+        val streak = failStreaks.compute(clean) { _, cur -> (cur ?: 0) + 1 } ?: 1
+        return if (streak >= BREAKER_LIMIT) {
+            failStreaks.remove(clean)
+            rest(clean)
+            true
+        } else {
+            false
+        }
+    }
+
+    // that server's links didn't play; pause only after 2 consecutive failures so a single bad video doesn't bench a good server
+    fun failed(videoId: String, failingUrl: String? = null, failingAudioUrl: String? = null): Boolean {
         val base = served[videoId] ?: return false
         val cleanBase = base.trimEnd('/')
-        if (!failingUrl.isNullOrBlank() && !failingUrl.startsWith(cleanBase)) return false
+        val matchesVideo = !failingUrl.isNullOrBlank() && failingUrl.startsWith(cleanBase)
+        val matchesAudio = !failingAudioUrl.isNullOrBlank() && failingAudioUrl.startsWith(cleanBase)
+        val hasAnyUrl = !failingUrl.isNullOrBlank() || !failingAudioUrl.isNullOrBlank()
+        if (hasAnyUrl && !matchesVideo && !matchesAudio) return false
         served.remove(videoId)
-        rest(cleanBase)
-        LogRecorder.w("LazyAria", "stream refused, that server is skipped for 10 min")
+        lastFailedServer[videoId] = cleanBase
+        if (recordFailure(cleanBase)) {
+            LogRecorder.w("LazyAria", "stream refused ($BREAKER_LIMIT fails in a row), that server is skipped for 10 min")
+        } else {
+            LogRecorder.w("LazyAria", "stream refused (fail 1/$BREAKER_LIMIT), trying another server for $videoId")
+        }
         return true
     }
 
@@ -63,7 +85,7 @@ object LazyAria {
         val prefs = ctx.getSharedPreferences("developer", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("aria_on", false)) return null
         val base = prefs.getString("aria_url", "").orEmpty().trimEnd('/')
-        if (base.isEmpty() || resting(base)) return null
+        if (base.isEmpty() || resting(base) || lastFailedServer[videoId] == base) return null
         return ask(base, prefs.getString("aria_key", "").orEmpty(), videoId, label = "Custom")
     }
 
@@ -80,9 +102,11 @@ object LazyAria {
             if (picked != null) listOf(picked) + all.filterNot { it.id == choice }.shuffled()
             else all.shuffled()
         }
+        val skip = lastFailedServer[videoId]
         val giveUp = android.os.SystemClock.elapsedRealtime() + 45_000
         for (srv in ordered) {
             if (android.os.SystemClock.elapsedRealtime() > giveUp) break
+            if (srv.baseUrl == skip) continue
             if (srv.id != choice && resting(srv.baseUrl)) continue
             ask(srv.baseUrl, srv.key, videoId, label = srv.label)?.let { return it }
         }
@@ -91,9 +115,11 @@ object LazyAria {
 
     // blocking. random order so users don't all pile on server 1
     fun fallback(videoId: String): StreamExtractor.ResolvedStream? {
+        val skip = lastFailedServer[videoId]
         val giveUp = android.os.SystemClock.elapsedRealtime() + 35_000
         for (srv in backupServers().shuffled()) {
             if (android.os.SystemClock.elapsedRealtime() > giveUp) break
+            if (srv.baseUrl == skip) continue
             if (!resting(srv.baseUrl)) ask(srv.baseUrl, srv.key, videoId, label = srv.label)?.let { return it }
         }
         return null
@@ -112,6 +138,7 @@ object LazyAria {
                 ?: qualities.minByOrNull { it.resolutionValue }
                 ?: qualities.last()
             served[videoId] = cleanBase
+            failStreaks.remove(cleanBase)
             LogRecorder.i("LazyAria", "$label ok, ${qualities.size} qualities ($videoId), picked ${pick.label}")
             StreamExtractor.ResolvedStream(
                 url = pick.url,
@@ -125,8 +152,8 @@ object LazyAria {
             )
         } catch (e: Exception) {
             // the server host stays out of the log, people share logs
-            LogRecorder.w("LazyAria", "$label failed: ${e.javaClass.simpleName}")
-            rest(base)
+            val pausedNow = recordFailure(base)
+            LogRecorder.w("LazyAria", "$label failed: ${e.javaClass.simpleName}${if (pausedNow) " (skipped 10 min)" else ""}")
             null
         }
 
