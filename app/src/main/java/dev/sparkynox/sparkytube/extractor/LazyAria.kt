@@ -9,9 +9,9 @@ import java.util.concurrent.TimeUnit
 
 // our own yt-dlp servers
 object LazyAria {
-    private val http = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS)
-        // yt-dlp on half a core takes a while to answer the first time
-        .readTimeout(60, TimeUnit.SECONDS).callTimeout(70, TimeUnit.SECONDS).build()
+    private val http = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS)
+        // yt-dlp on half a core takes a while to answer the first time, but don't stall fallback to NewPipe too long
+        .readTimeout(30, TimeUnit.SECONDS).callTimeout(35, TimeUnit.SECONDS).build()
 
     const val PREF_BACKUP_ON = "backup_servers_on"
     const val PREF_BACKUP_CHOICE = "backup_server_choice"
@@ -89,9 +89,9 @@ object LazyAria {
         return null
     }
 
-    // blocking. random order (or chosen backup server first if set) so users don't all pile on server 1
+    // blocking. random order so users don't all pile on server 1
     fun fallback(videoId: String): StreamExtractor.ResolvedStream? {
-        val giveUp = android.os.SystemClock.elapsedRealtime() + 90_000
+        val giveUp = android.os.SystemClock.elapsedRealtime() + 35_000
         for (srv in backupServers().shuffled()) {
             if (android.os.SystemClock.elapsedRealtime() > giveUp) break
             if (!resting(srv.baseUrl)) ask(srv.baseUrl, srv.key, videoId, label = srv.label)?.let { return it }

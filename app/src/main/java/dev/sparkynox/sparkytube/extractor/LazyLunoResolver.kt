@@ -58,14 +58,27 @@ object LazyLunoResolver {
         }.start()
     }
 
-    // live broadcasts only answer with an HLS manifest, and the first client that has one is IOS
-    private const val LIVE_CLIENTS = "IOS,ANDROID_VR,TVHTML5,MWEB"
+    // live broadcasts only answer with an HLS manifest; race all candidate clients in parallel for fast start
+    private val LIVE_CLIENT_LIST = listOf("IOS", "ANDROID_VR", "TVHTML5", "MWEB")
     private val liveIds = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
 
-    /** Called by the feed when a card says LIVE, so the resolve can skip the ANDROID try that never has an HLS manifest. */
+    /** Called by the feed when a card says LIVE, so the resolve races the HLS clients right away. */
     fun markLive(videoId: String) {
         liveIds.add(videoId)
         if (liveIds.size > 200) synchronized(liveIds) { liveIds.remove(liveIds.first()) }
+    }
+
+    /** Called on tap of a known 18+ card so BotGuard mints the account-bound PO token while the watch page opens. */
+    fun prewarmAge(ctx: Context, videoId: String) {
+        val appCtx = ctx.applicationContext
+        racePool.execute {
+            try {
+                val cookie = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com") }.getOrNull().orEmpty()
+                if (cookie.isEmpty()) return@execute
+                val accountId = dev.sparkynox.sparkytube.auth.Session.dataSyncId?.substringBefore("||")?.takeIf { it.isNotBlank() }
+                PoTokenService.forVideo(appCtx, videoId, accountId)
+            } catch (_: Throwable) { }
+        }
     }
 
     private val inFlight = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.FutureTask<StreamExtractor.ResolvedStream?>>()
@@ -335,7 +348,7 @@ object LazyLunoResolver {
      */
     fun resolveFast(ctx: Context, videoId: String): StreamExtractor.ResolvedStream? {
         if (videoId in liveIds) {
-            resolve(ctx, videoId, LIVE_CLIENTS)?.let { return it }
+            race(ctx, videoId, LIVE_CLIENT_LIST, requireHls = true)?.let { return it }
             return resolve(ctx, videoId, "")
         }
         if (isRefused(videoId)) {
@@ -369,7 +382,12 @@ object LazyLunoResolver {
      * One thread per client (blocking, at most 8 s). Returns the very first playable quality immediately
      * so playback starts right away; any remaining qualities are fetched in the background by upgrade().
      */
-    fun race(ctx: Context, videoId: String, clients: List<String>): StreamExtractor.ResolvedStream? {
+    fun race(
+        ctx: Context,
+        videoId: String,
+        clients: List<String>,
+        requireHls: Boolean = false,
+    ): StreamExtractor.ResolvedStream? {
         // the queue can't hold null, so every answer (also "nothing") travels as a pair with a list
         val done = java.util.concurrent.LinkedBlockingQueue<Pair<String, List<StreamExtractor.ResolvedStream>>>()
         clients.forEach { c ->
@@ -380,14 +398,17 @@ object LazyLunoResolver {
         }
         val deadline = System.currentTimeMillis() + 8_000
         var left = clients.size
+        var nonHls: StreamExtractor.ResolvedStream? = null
         while (left > 0) {
             val wait = deadline - System.currentTimeMillis()
             if (wait <= 0) break
             val (_, r) = done.poll(wait, java.util.concurrent.TimeUnit.MILLISECONDS) ?: break
             left--
-            if (r.isNotEmpty()) return r[0]
+            if (r.isEmpty()) continue
+            if (!requireHls || r[0].isHls) return r[0]
+            if (nonHls == null) nonHls = r[0]
         }
-        return null
+        return nonHls
     }
 
     // last try for a logged in user: the signed in clients with a fresh PO token, the same path age-restricted videos use
@@ -470,7 +491,7 @@ object LazyLunoResolver {
         return result.copy(description = first.description)
     }
 
-    /** LazyLuno first, the normal NewPipe chain if it comes back empty. Blocking. */
+    /** Fallback chain: LazyLuno -> LazyAria backup servers -> NewPipe. */
     suspend fun resolveWithFallback(ctx: Context, videoId: String): StreamExtractor.ResolvedStream? {
         StreamExtractor.cached(videoId)?.let { return it }
         val t0 = android.os.SystemClock.elapsedRealtime()
@@ -481,8 +502,14 @@ object LazyLunoResolver {
             dev.sparkynox.sparkytube.net.NetCache.warm(own.defaultAudioUrl)
             return own
         }
+        val aria = LazyAria.fallback(videoId)
+        if (aria != null) {
+            LogRecorder.i("Resolve", "LazyLuno failed after $ms ms, LazyAria fallback ok ($videoId)")
+            StreamExtractor.cacheResolved(videoId, aria)
+            return aria
+        }
         val pipe = StreamExtractor.resolvePlayableUrl(videoId)
-        LogRecorder.i("Resolve", "LazyLuno failed after $ms ms, NewPipe fallback got=${pipe != null} ($videoId)")
+        LogRecorder.i("Resolve", "LazyLuno + LazyAria failed after $ms ms, NewPipe fallback got=${pipe != null} ($videoId)")
         return pipe
     }
 }

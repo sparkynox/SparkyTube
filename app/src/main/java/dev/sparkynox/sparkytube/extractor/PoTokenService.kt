@@ -77,18 +77,40 @@ object PoTokenService {
         }
     }
 
+    private val videoTokenCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Triple<String, String, String>>>()
+    private val videoTokenInFlight = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.FutureTask<Triple<String, String, String>?>>()
+    private const val VIDEO_TOKEN_TTL_MS = 5 * 60_000L
+
     /**
-     * Blocking (call from a background thread, waits up to 12 s): visitorData + player token + GVS token for one video.
-     * The age-restricted path needs the player token, the streams need the GVS one as &pot=.
+     * Blocking (call from a background thread, waits up to 7 s): visitorData + player token + GVS token for one video.
+     * Results are cached for 5 minutes and concurrent calls for the same video+binding share one mint.
      */
     // gvsBinding: what the streaming token is tied to. Signed-in requests are tied to the account's id, anonymous ones to visitorData
-    fun forVideo(context: Context, videoId: String, gvsBinding: String? = null): Triple<String, String, String>? = kotlinx.coroutines.runBlocking {
-        kotlinx.coroutines.withTimeoutOrNull(12_000) {
-            val ctx = context.applicationContext
-            val p = provider(ctx)
-            val vd = visitorData ?: loadVisitorData(ctx) ?: return@withTimeoutOrNull null
-            p.mintPair(videoId, vd, gvsBinding ?: vd)?.let { (player, gvs) -> Triple(vd, player, gvs) }
+    fun forVideo(context: Context, videoId: String, gvsBinding: String? = null): Triple<String, String, String>? {
+        val key = "$videoId|${gvsBinding.orEmpty()}"
+        val now = System.currentTimeMillis()
+        videoTokenCache[key]?.let { (untilMs, triple) ->
+            if (now < untilMs) return triple
+            videoTokenCache.remove(key)
         }
+        val ctx = context.applicationContext
+        val mine = java.util.concurrent.FutureTask {
+            kotlinx.coroutines.runBlocking {
+                kotlinx.coroutines.withTimeoutOrNull(7_000) {
+                    val p = provider(ctx)
+                    val vd = visitorData ?: loadVisitorData(ctx) ?: return@withTimeoutOrNull null
+                    p.mintPair(videoId, vd, gvsBinding ?: vd)?.let { (player, gvs) -> Triple(vd, player, gvs) }
+                }
+            }?.also { triple ->
+                if (videoTokenCache.size > 30) videoTokenCache.clear()
+                videoTokenCache[key] = (System.currentTimeMillis() + VIDEO_TOKEN_TTL_MS) to triple
+            }
+        }
+        val running = videoTokenInFlight.putIfAbsent(key, mine)
+        if (running == null) {
+            try { mine.run() } finally { videoTokenInFlight.remove(key, mine) }
+        }
+        return try { (running ?: mine).get() } catch (_: Exception) { null }
     }
 
     /**

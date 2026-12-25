@@ -173,16 +173,30 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         }
     }
 
+    private var retryBarHideRunnable: Runnable? = null
+
     private fun showRetryBar(text: String, withButton: Boolean) {
         if (isFinishing || isDestroyed) return
+        retryBarHideRunnable?.let { pollHandler.removeCallbacks(it) }
         retrySnackbar?.dismiss()
-        val bar = com.google.android.material.snackbar.Snackbar.make(
-            binding.root, text,
-            if (withButton) com.google.android.material.snackbar.Snackbar.LENGTH_INDEFINITE else com.google.android.material.snackbar.Snackbar.LENGTH_LONG,
-        )
-        if (withButton) bar.setAction("Try again") { netRetryCount = 0; retryCurrentVideo() }
+        val bar = com.google.android.material.snackbar.Snackbar.make(binding.root, text, 4_000)
+        if (withButton) bar.setAction("Try again") {
+            retryBarHideRunnable?.let { pollHandler.removeCallbacks(it) }
+            retryBarHideRunnable = null
+            netRetryCount = 0
+            retryCurrentVideo()
+        }
         retrySnackbar = bar
         bar.show()
+        val hide = Runnable {
+            if (retrySnackbar === bar) {
+                bar.dismiss()
+                retrySnackbar = null
+            }
+            retryBarHideRunnable = null
+        }
+        retryBarHideRunnable = hide
+        pollHandler.postDelayed(hide, 4_000L)
     }
 
     // when the connection comes back, carry on with the video the person was on
@@ -3139,7 +3153,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         // a live master playlist lists every size up to 1080p+, starting at the top one is what made it slow:
         // cap it at the default quality from Settings. Normal videos have their own url per quality, no cap.
         controller.trackSelectionParameters = controller.trackSelectionParameters.buildUpon().apply {
-            if (isHls) setMaxVideoSize(Int.MAX_VALUE, maxOf(dev.sparkynox.sparkytube.extractor.StreamExtractor.preferredQualityTarget(), 360))
+            if (isHls) setMaxVideoSize(Int.MAX_VALUE, maxOf(dev.sparkynox.sparkytube.extractor.StreamExtractor.preferredQualityTarget(), 240))
             else clearVideoSizeConstraints()
         }.build()
 
@@ -3783,9 +3797,14 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             openWebPage("https://m.youtube.com/post/${it.postId}")
             return
         }
-        // a LIVE card: resolve with the clients that have an HLS manifest right away
+        // a LIVE card: race the HLS clients right away
         if (videoId != null && (item.durationText.equals("LIVE", true) || item.viewCountText.contains("watching", true))) {
             dev.sparkynox.sparkytube.extractor.LazyLunoResolver.markLive(videoId)
+        }
+        // an 18+ card: skip anonymous race clients on the very first tap and start PO token minting right away
+        if (videoId != null && item.ageRestricted) {
+            dev.sparkynox.sparkytube.history.AgeRestrictedStore.mark(this, videoId)
+            dev.sparkynox.sparkytube.extractor.LazyLunoResolver.prewarmAge(this, videoId)
         }
         if (videoId != null && item.isShort) {
             val pool = if (nav.shorts.any { it.videoId == videoId }) nav.shorts else listOf(item)
@@ -4455,8 +4474,11 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             dev.sparkynox.sparkytube.logs.LogRecorder.w("Resolve", "extractors threw ${e.javaClass.simpleName} ($videoId)")
             null
         }
-        // nothing on the phone worked: ask our servers
-        return found ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        // LAZYLUNO mode already ran LazyLuno -> LazyAria -> NewPipe inside resolveWithFallback()
+        if (found != null) return found
+        if (method == dev.sparkynox.sparkytube.settings.SettingsPrefs.ExtractorMethod.LAZYLUNO) return null
+        // nothing on the phone worked for other modes: ask our servers
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             dev.sparkynox.sparkytube.extractor.LazyAria.fallback(videoId)
         }
     }
