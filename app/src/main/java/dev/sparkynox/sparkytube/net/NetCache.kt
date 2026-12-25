@@ -238,6 +238,36 @@ object NetCache {
         LogRecorder.d(TAG, "prefetch ${len / 1024} KB x${urls.size} (net ${NativeNet.bytesPerSecond() / 1024} KB/s)")
     }
 
+    /**
+     * Blocking (call on IO). Pre-warms DNS/connection and caches the initial header/chunk of a target
+     * quality BEFORE swapping ExoPlayer's MediaItem so playback doesn't flash black or restart.
+     * Returns false ONLY when the remote server explicitly refuses the new quality (403/410/429).
+     */
+    fun warmForSwitch(videoUrl: String, audioUrl: String?): Boolean {
+        val ctx = appContext ?: return true
+        val urls = listOfNotNull(videoUrl, audioUrl)
+        val bps = NativeNet.bytesPerSecond()
+        val len = if (bps in 1..200_000L) 160L * 1024L else 256L * 1024L
+        for (u in urls) {
+            warm(u)
+            try {
+                val ds = (cachedFactory(ctx) as? CacheDataSource.Factory)?.createDataSource() ?: continue
+                val spec = DataSpec.Builder().setUri(u).setPosition(0).setLength(len).build()
+                CacheWriter(ds, spec, null, null).cache()
+            } catch (t: Throwable) {
+                val httpErr = generateSequence(t) { it.cause }
+                    .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                    .firstOrNull()
+                if (httpErr != null && httpErr.responseCode in intArrayOf(403, 410, 429)) {
+                    LogRecorder.w(TAG, "quality switch prewarm refused (HTTP ${httpErr.responseCode})")
+                    return false
+                }
+                LogRecorder.d(TAG, "quality switch prewarm stopped: ${t.javaClass.simpleName}")
+            }
+        }
+        return true
+    }
+
     fun clear() {
         worker.execute {
             try {

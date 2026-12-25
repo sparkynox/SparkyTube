@@ -97,13 +97,13 @@ object VideoDownloader {
                 if (task.cancelled) { cleanupCancelled(videoTemp, audioTemp, task); return@Thread }
 
                 if (audioUrl == null) {
-                    val name = "${safeName}_$qualityLabel.${singleExt ?: "mp4"}"
-                    val out = java.io.File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), name)
-                    videoTemp.copyTo(out, overwrite = true)
+                    val ext = singleExt ?: "mp4"
+                    val name = "${safeName}_$qualityLabel.$ext"
+                    val savedPath = saveToDownloads(appContext, videoTemp, name, mimeTypeForExt(ext))
+                        ?: throw java.io.IOException("Couldn't save $name to Downloads")
                     videoTemp.delete()
-                    android.media.MediaScannerConnection.scanFile(appContext, arrayOf(out.absolutePath), null, null)
                     task.stage = MuxTaskTracker.Stage.DONE
-                    task.outputPath = out.absolutePath
+                    task.outputPath = savedPath
                     MuxTaskTracker.update(task)
                     Handler(Looper.getMainLooper()).post { Toast.makeText(appContext, "Download complete: $name", Toast.LENGTH_LONG).show() }
                     return@Thread
@@ -126,19 +126,21 @@ object VideoDownloader {
                 task.stage = MuxTaskTracker.Stage.MUXING
                 MuxTaskTracker.update(task)
 
-                val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                if (!downloadsDir.exists()) downloadsDir.mkdirs()
+                // Always mux inside private cacheDir first (never directly under /storage/emulated/0/Download),
+                // avoiding Scoped Storage EPERM errors and broken Unicode FUSE paths.
                 val mp4Name = "${safeName}_$qualityLabel.mp4"
                 val mkvName = "${safeName}_$qualityLabel.mkv"
-                val mp4File = java.io.File(downloadsDir, mp4Name)
-                val mkvFile = java.io.File(downloadsDir, mkvName)
+                val webmName = "${safeName}_$qualityLabel.webm"
+                val mp4File = java.io.File(cacheDir, "mux_out_${task.id}.mp4")
+                val mkvFile = java.io.File(cacheDir, "mux_out_${task.id}.mkv")
+                val webmFile = java.io.File(cacheDir, "mux_out_${task.id}.webm")
 
-                // executeWithArguments avoids quoting breakage on titles containing quotes/apostrophes/spaces.
                 // 1) Try lossless MP4 remux with faststart.
                 // 2) If MP4 rejects VP9/AV1/Opus streams, retry lossless MKV remux.
                 // 3) If FFmpeg fails (or native lib cannot load), fall back to Android's MediaMuxer.
-                var finalFile: java.io.File? = null
+                var finalTemp: java.io.File? = null
                 var finalName: String = mp4Name
+                var finalMime: String = "video/mp4"
                 var lastErr: String = ""
 
                 try {
@@ -155,8 +157,9 @@ object VideoDownloader {
                     )
                     val mp4Session = com.arthenica.ffmpegkit.FFmpegKit.executeWithArguments(mp4Args)
                     if (com.arthenica.ffmpegkit.ReturnCode.isSuccess(mp4Session.returnCode) && mp4File.length() > 0L) {
-                        finalFile = mp4File
+                        finalTemp = mp4File
                         finalName = mp4Name
+                        finalMime = "video/mp4"
                     } else {
                         lastErr = "mp4 rc=${mp4Session.returnCode}: ${mp4Session.allLogsAsString.orEmpty().takeLast(350)}"
                         dev.sparkynox.sparkytube.logs.LogRecorder.w("Download", "FFmpeg mp4 mux failed, trying mkv ($lastErr)")
@@ -173,8 +176,9 @@ object VideoDownloader {
                         )
                         val mkvSession = com.arthenica.ffmpegkit.FFmpegKit.executeWithArguments(mkvArgs)
                         if (com.arthenica.ffmpegkit.ReturnCode.isSuccess(mkvSession.returnCode) && mkvFile.length() > 0L) {
-                            finalFile = mkvFile
+                            finalTemp = mkvFile
                             finalName = mkvName
+                            finalMime = "video/x-matroska"
                         } else {
                             lastErr = "mkv rc=${mkvSession.returnCode}: ${mkvSession.allLogsAsString.orEmpty().takeLast(350)}"
                             dev.sparkynox.sparkytube.logs.LogRecorder.w("Download", "FFmpeg mkv mux failed ($lastErr)")
@@ -188,12 +192,13 @@ object VideoDownloader {
                     mkvFile.delete()
                 }
 
-                if (finalFile == null && !task.cancelled) {
-                    val webmFile = java.io.File(downloadsDir, "${safeName}_$qualityLabel.webm")
+                if (finalTemp == null && !task.cancelled) {
                     val muxed = muxWithMediaMuxer(videoTemp, audioTemp, mp4File, webmFile)
                     if (muxed != null) {
-                        finalFile = muxed
-                        finalName = muxed.name
+                        finalTemp = muxed
+                        val isWebm = muxed.name.endsWith(".webm", ignoreCase = true)
+                        finalName = if (isWebm) webmName else mp4Name
+                        finalMime = if (isWebm) "video/webm" else "video/mp4"
                     } else {
                         mp4File.delete()
                         webmFile.delete()
@@ -205,20 +210,23 @@ object VideoDownloader {
 
                 if (task.cancelled) {
                     MuxTaskTracker.remove(task.id)
-                    finalFile?.delete()
                     mp4File.delete()
                     mkvFile.delete()
+                    webmFile.delete()
                     return@Thread
                 }
 
+                val savedPath = finalTemp?.takeIf { it.exists() && it.length() > 0L }?.let {
+                    saveToDownloads(appContext, it, finalName, finalMime)
+                }
+                mp4File.delete()
+                mkvFile.delete()
+                webmFile.delete()
+
                 Handler(Looper.getMainLooper()).post {
-                    val out = finalFile
-                    if (out != null && out.exists() && out.length() > 0L) {
-                        android.media.MediaScannerConnection.scanFile(
-                            appContext, arrayOf(out.absolutePath), null, null
-                        )
+                    if (!savedPath.isNullOrBlank()) {
                         task.stage = MuxTaskTracker.Stage.DONE
-                        task.outputPath = out.absolutePath
+                        task.outputPath = savedPath
                         MuxTaskTracker.update(task)
                         Toast.makeText(appContext, "Download complete: $finalName", Toast.LENGTH_LONG).show()
                     } else {
@@ -618,7 +626,88 @@ object VideoDownloader {
         else -> "unknown error (code $reason)"
     }
 
+    private fun mimeTypeForExt(ext: String): String = when (ext.lowercase()) {
+        "mkv" -> "video/x-matroska"
+        "webm" -> "video/webm"
+        "m4a" -> "audio/mp4"
+        "mp3" -> "audio/mpeg"
+        "opus" -> "audio/opus"
+        else -> "video/mp4"
+    }
+
+    /**
+     * Publishes a completed temp file from cacheDir into the public Downloads folder.
+     * Uses MediaStore.Downloads on Android 10+ (API 29+) so Scoped Storage never throws EPERM.
+     */
+    private fun saveToDownloads(
+        context: Context,
+        source: java.io.File,
+        displayName: String,
+        mimeType: String,
+    ): String? {
+        return try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, displayName)
+                    put(android.provider.MediaStore.Downloads.MIME_TYPE, mimeType)
+                    put(android.provider.MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw java.io.IOException("MediaStore returned null uri")
+                try {
+                    val out = resolver.openOutputStream(uri) ?: throw java.io.IOException("Couldn't open output stream")
+                    out.use { dst ->
+                        source.inputStream().use { src -> src.copyTo(dst) }
+                    }
+                    values.clear()
+                    values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                    "/storage/emulated/0/${Environment.DIRECTORY_DOWNLOADS}/$displayName"
+                } catch (e: Exception) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    throw e
+                }
+            } else {
+                val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                if (!downloadsDir.exists()) downloadsDir.mkdirs()
+                val out = java.io.File(downloadsDir, displayName)
+                source.copyTo(out, overwrite = true)
+                android.media.MediaScannerConnection.scanFile(context, arrayOf(out.absolutePath), arrayOf(mimeType), null)
+                out.absolutePath
+            }
+        } catch (e: Exception) {
+            dev.sparkynox.sparkytube.logs.LogRecorder.w("Download", "saveToDownloads failed for $displayName: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * Iterates by Unicode code points (never UTF-16 chars) so 4-byte emoji/mathematical-bold titles
+     * never get sliced into invalid lone surrogates (which cause EPERM/EINVAL on Android FUSE).
+     */
     private fun sanitizeFileName(name: String): String {
-        return name.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().take(100)
+        val sb = StringBuilder()
+        var i = 0
+        var cpCount = 0
+        var utf8Bytes = 0
+        while (i < name.length && cpCount < 60 && utf8Bytes < 140) {
+            val cp = name.codePointAt(i)
+            val charLen = Character.charCount(cp)
+            i += charLen
+            // Drop lone surrogates and control chars
+            if (cp in 0xD800..0xDFFF || cp < 0x20 || cp == 0x7F) continue
+            val mapped = if (cp < 128 && "\\/:*?\"<>|".indexOf(cp.toChar()) >= 0) '_'.code else cp
+            val piece = String(Character.toChars(mapped))
+            val pieceBytes = piece.toByteArray(Charsets.UTF_8).size
+            if (utf8Bytes + pieceBytes > 140) break
+            sb.append(piece)
+            utf8Bytes += pieceBytes
+            cpCount++
+        }
+        return sb.toString()
+            .replace(Regex("\\s+"), " ")
+            .trim(' ', '.', '_')
     }
 }

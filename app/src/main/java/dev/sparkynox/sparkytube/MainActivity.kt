@@ -527,6 +527,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         val c = mediaController ?: return
         val target: androidx.media3.common.Player =
             if (dev.sparkynox.sparkytube.fx.LunoVideoFx.directSurface) (PlaybackService.currentPlayer ?: c) else c
+        binding.exoPlayerView.setKeepContentOnPlayerReset(true)
         if (binding.exoPlayerView.player !== target) binding.exoPlayerView.player = target
     }
 
@@ -2935,17 +2936,85 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         return if (controllerVideoId != null && lastGoodPosId == controllerVideoId && cur < 2_000 && lastGoodPos > cur) lastGoodPos else cur
     }
 
+    private var qualitySwitchSeq = 0
+
     private fun applyQuality(which: Int, fromSmartAuto: Boolean = false) {
         val chosen = currentQualities.getOrNull(which) ?: return
+        val targetVideoId = lastResolvedVideoId
+        val c = mediaController
+        val curItem = c?.currentMediaItem
+        val curUri = curItem?.localConfiguration?.uri?.toString()
+        val curAudio = curItem?.requestMetadata?.extras?.getString(dev.sparkynox.sparkytube.player.PlaybackService.EXTRA_AUDIO_URL)
+
+        // Already playing this exact stream/audio pair: no reset needed.
+        if (curUri == chosen.url && curAudio == chosen.audioUrl) {
+            currentQualityLabel = chosen.label
+            if (!fromSmartAuto) userPickedQuality = true
+            return
+        }
+
+        val currentTitle = c?.mediaMetadata?.title?.toString() ?: ""
+        val displayLabel = StreamExtractor.formatQualityLabel(chosen.label, chosen.resolutionValue)
+        val seq = ++qualitySwitchSeq
+
+        // If actively playing a video, keep it playing smoothly while pre-warming the new quality in cache.
+        val isActivelyPlaying = c != null &&
+            isNativePlaybackActive &&
+            targetVideoId != null &&
+            c.playbackState == Player.STATE_READY &&
+            c.isPlaying
+
+        if (!isActivelyPlaying) {
+            if (!fromSmartAuto) {
+                userPickedQuality = true
+                consecutivePlayerErrorCount = 0
+                muxedRescueTriedForId = null
+            }
+            currentQualityLabel = chosen.label
+            playOnController(
+                streamUrl = chosen.url,
+                title = currentTitle,
+                isHls = false,
+                startPositionMs = bestPosition(),
+                audioUrl = chosen.audioUrl,
+                videoId = targetVideoId,
+            )
+            return
+        }
+
         if (!fromSmartAuto) {
             userPickedQuality = true
             consecutivePlayerErrorCount = 0
             muxedRescueTriedForId = null
+            android.widget.Toast.makeText(this, "Switching to $displayLabel…", android.widget.Toast.LENGTH_SHORT).show()
         }
-        currentQualityLabel = chosen.label
-        val currentTitle = mediaController?.mediaMetadata?.title?.toString() ?: ""
-        val resumePosition = bestPosition()
-        playOnController(streamUrl = chosen.url, title = currentTitle, isHls = false, startPositionMs = resumePosition, audioUrl = chosen.audioUrl, videoId = lastResolvedVideoId)
+
+        lifecycleScope.launch {
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                dev.sparkynox.sparkytube.net.NetCache.warmForSwitch(chosen.url, chosen.audioUrl)
+            }
+            if (seq != qualitySwitchSeq || lastResolvedVideoId != targetVideoId || !isNativePlaybackActive) return@launch
+            if (!ok) {
+                if (!fromSmartAuto) {
+                    android.widget.Toast.makeText(this@MainActivity, "Couldn't switch to $displayLabel (kept current quality)", android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    lastSmartSwitchAt = android.os.SystemClock.elapsedRealtime()
+                }
+                return@launch
+            }
+            // Read live position right at swap time so playback continues seamlessly from where it actually is.
+            currentQualityLabel = chosen.label
+            val livePos = bestPosition()
+            val liveTitle = mediaController?.mediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() } ?: currentTitle
+            playOnController(
+                streamUrl = chosen.url,
+                title = liveTitle,
+                isHls = false,
+                startPositionMs = livePos,
+                audioUrl = chosen.audioUrl,
+                videoId = targetVideoId,
+            )
+        }
     }
 
     /** Smart Auto: if buffering drags out or measured speed drops below what the current quality needs,
@@ -3237,6 +3306,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         } else {
             controller.setMediaItem(itemBuilder.build())
         }
+        if (videoId != controllerVideoId) qualitySwitchSeq++
         controllerVideoId = videoId
         dev.sparkynox.sparkytube.captions.Captions.onVideo(videoId)
         lastGoodPos = startPositionMs
