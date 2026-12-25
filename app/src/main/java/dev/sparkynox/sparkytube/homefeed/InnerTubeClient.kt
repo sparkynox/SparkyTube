@@ -72,25 +72,14 @@ object InnerTubeClient {
 
     const val TRENDING_CHIP_TOKEN = "__sparky_trending__"
 
-    /** Separate Trending feed: tries FEtrending, then FEexplore, then falls back to trending search. */
+    /** Separate Trending feed. FEtrending and FEexplore return HTTP 400 INVALID_ARGUMENT on WEB now,
+     *  so go straight to trending search to avoid two wasted 400 round-trips. */
     suspend fun fetchTrending(): HomeFeedResult = withContext(Dispatchers.IO) {
-        val sources = listOf(
-            Triple("FEtrending", false) { inc: Boolean -> post("browse", JSONObject().put("browseId", "FEtrending"), includeOnBehalfOfUser = inc) },
-            Triple("FEexplore", false) { inc: Boolean -> post("browse", JSONObject().put("browseId", "FEexplore"), includeOnBehalfOfUser = inc) },
-            Triple("search:trending", true) { inc: Boolean -> post("search", JSONObject().put("query", "trending"), includeOnBehalfOfUser = inc) },
-        )
-        var lastError: String? = null
-        for ((name, isSearch, req) in sources) {
-            val r = load(req)
-            val videos = r.items.filter { it.videoId != null || it.shortsShelf != null || it.shelf != null }
-            if (videos.isNotEmpty()) {
-                LogRecorder.d(TAG, "trending($name): ${videos.size} items, more=${r.continuationToken != null}")
-                return@withContext r.copy(items = videos, error = null, fromSearch = isSearch)
-            }
-            if (r.error != null) lastError = r.error
-            LogRecorder.w(TAG, "trending($name) returned 0 items (err=${r.error})")
-        }
-        HomeFeedResult(emptyList(), Session.loggedIn, error = lastError ?: "couldn't load Trending")
+        val r = load { inc -> post("search", JSONObject().put("query", "trending"), includeOnBehalfOfUser = inc) }
+        val videos = r.items.filter { it.videoId != null || it.shortsShelf != null || it.shelf != null }
+        LogRecorder.d(TAG, "trending(search:trending): ${videos.size} items, more=${r.continuationToken != null}")
+        if (videos.isNotEmpty()) r.copy(items = videos, error = null, fromSearch = true)
+        else HomeFeedResult(emptyList(), r.isLoggedIn, error = r.error ?: "couldn't load Trending")
     }
 
     private fun isServerLoggedOut(root: JSONObject): Boolean =
@@ -855,7 +844,55 @@ object InnerTubeClient {
             ageRestricted = r.optJSONArray("badges")?.toString()?.let {
                 it.contains("18+") || it.contains("ge-restricted", ignoreCase = true)
             } ?: false,
+            membersOnly = isMembersOnly(r),
         )
+    }
+
+    // Detects YouTube channel membership videos ("Members only" / "Members first")
+    // without scanning video titles (so videos merely mentioning "members" don't falsely match).
+    private fun isMembersOnly(node: Any?): Boolean {
+        when (node) {
+            is JSONObject -> {
+                node.optJSONObject("metadataBadgeRenderer")?.let { b ->
+                    val style = b.optString("style")
+                    val label = b.optString("label")
+                    if (style.contains("MEMBERS", ignoreCase = true) ||
+                        label.contains("members only", ignoreCase = true) ||
+                        label.contains("members first", ignoreCase = true)
+                    ) return true
+                }
+                node.optJSONObject("badgeViewModel")?.let { b ->
+                    val s = b.toString()
+                    if (s.contains("MEMBERS_ONLY", ignoreCase = true) ||
+                        s.contains("members only", ignoreCase = true) ||
+                        s.contains("members first", ignoreCase = true) ||
+                        s.contains("BADGE_COMMERCE_TYPE_MEMBERSHIP", ignoreCase = true)
+                    ) return true
+                }
+                node.optJSONObject("thumbnailBadgeViewModel")?.let { b ->
+                    val s = b.toString()
+                    if (s.contains("MEMBERS_ONLY", ignoreCase = true) ||
+                        s.contains("members only", ignoreCase = true) ||
+                        s.contains("members first", ignoreCase = true)
+                    ) return true
+                }
+                node.optJSONArray("badges")?.let { arr ->
+                    val s = arr.toString()
+                    if (s.contains("BADGE_STYLE_TYPE_MEMBERS", ignoreCase = true) ||
+                        s.contains("members only", ignoreCase = true) ||
+                        s.contains("members first", ignoreCase = true)
+                    ) return true
+                }
+                node.keys().forEach { k ->
+                    if (k != "title" && k != "description" && k != "ownerBadges" &&
+                        k != "channelThumbnailSupportedRenderers" && k != "menu" &&
+                        isMembersOnly(node.opt(k))
+                    ) return true
+                }
+            }
+            is JSONArray -> for (i in 0 until node.length()) if (isMembersOnly(node.opt(i))) return true
+        }
+        return false
     }
 
     private fun findMenuFeedbackToken(
@@ -953,17 +990,18 @@ object InnerTubeClient {
 
         val niToken = findNotInterestedToken(l)
         val drToken = findDontRecommendToken(l)
+        val isMember = isMembersOnly(l)
 
         return if (isVideo) {
             // the new layout keeps YouTube's watched line under thumbnailBottomOverlayViewModel
             val progressRoot = findFirst(thumbRoot, "thumbnailBottomOverlayViewModel") ?: thumbRoot
             val seen = (findFirst(progressRoot, "thumbnailOverlayProgressBarViewModel")?.optInt("startPercent", 0) ?: 0).coerceIn(0, 100)
             HomeFeedItem(id, null, title, channel, thumb, avatar, badge ?: "", rest, channelId = findChannelId(l),
-                feedbackToken = niToken, dontRecommendToken = drToken, watchedPercent = seen)
+                feedbackToken = niToken, dontRecommendToken = drToken, watchedPercent = seen, membersOnly = isMember)
         } else {
             val firstVideo = findFirst(l, "watchEndpoint")?.optString("videoId")?.takeIf { it.length == 11 }
             HomeFeedItem(firstVideo, id, title, channel, thumb, avatar, "", rest, itemCountText = badge,
-                channelId = findChannelId(l), feedbackToken = niToken, dontRecommendToken = drToken)
+                channelId = findChannelId(l), feedbackToken = niToken, dontRecommendToken = drToken, membersOnly = isMember)
         }
     }
 
