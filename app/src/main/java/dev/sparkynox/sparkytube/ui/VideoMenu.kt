@@ -123,10 +123,27 @@ fun VideoMenuSheet(
             }
             if (id != null) {
                 MenuRow(Icons.Filled.Clear, "Not interested") {
-                    HiddenVideos.ids.add(id)
+                    HiddenVideos.hideVideo(ctx, id)
                     val token = item.feedbackToken
-                    if (token != null && Session.loggedIn) AppScope.scope.launch { InnerTubeClient.notInterested(token) }
-                    toast("Okay, hidden")
+                    if (token != null && Session.loggedIn) {
+                        AppScope.scope.launch { InnerTubeClient.notInterested(token) }
+                    } else if (Session.loggedIn) {
+                        dev.sparkynox.sparkytube.logs.LogRecorder.w("Feed", "not interested: no feedbackToken for $id (hidden locally)")
+                    }
+                    toast("Hidden from your feed")
+                    onDismiss()
+                }
+            }
+            item.channelId?.let { ch ->
+                MenuRow(Icons.Filled.Clear, "Don't recommend channel") {
+                    HiddenVideos.hideChannel(ctx, ch)
+                    val token = item.dontRecommendToken
+                    if (token != null && Session.loggedIn) {
+                        AppScope.scope.launch { InnerTubeClient.dontRecommendChannel(token) }
+                    } else if (Session.loggedIn) {
+                        dev.sparkynox.sparkytube.logs.LogRecorder.w("Feed", "don't recommend: no token for $ch (hidden locally)")
+                    }
+                    toast("Channel hidden from your feed")
                     onDismiss()
                 }
             }
