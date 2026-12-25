@@ -8,6 +8,8 @@
 #include <dlfcn.h>
 #include <unwind.h>
 #include <sys/syscall.h>
+#include <sys/prctl.h>
+#include <ucontext.h>
 #include <cstring>
 #include <cstdint>
 #include <cstdio>
@@ -60,6 +62,37 @@ const char* sigName(int s) {
     }
 }
 
+void putWhere(int fd, uintptr_t pc) {
+    Dl_info di;
+    if (!dladdr((void*) pc, &di) || !di.dli_fname) return;
+    put(fd, "  "); put(fd, di.dli_fname);
+    put(fd, " (+"); putHex(fd, pc - (uintptr_t) di.dli_fbase); put(fd, ")");
+    if (di.dli_sname) { put(fd, "  "); put(fd, di.dli_sname); }
+}
+
+// where it really died. the unwinder below often gets lost inside ART
+void putFault(int fd, void* ctx) {
+    if (!ctx) return;
+    ucontext_t* uc = (ucontext_t*) ctx;
+    uintptr_t pc = 0, lr = 0;
+#if defined(__arm__)
+    pc = uc->uc_mcontext.arm_pc;
+    lr = uc->uc_mcontext.arm_lr;
+#elif defined(__aarch64__)
+    pc = uc->uc_mcontext.pc;
+    lr = uc->uc_mcontext.regs[30];
+#elif defined(__x86_64__)
+    pc = uc->uc_mcontext.gregs[REG_RIP];
+#elif defined(__i386__)
+    pc = uc->uc_mcontext.gregs[REG_EIP];
+#endif
+    char name[17] = {0};
+    prctl(PR_GET_NAME, name);
+    put(fd, "\nthread name: "); put(fd, name);
+    put(fd, "\nfault pc "); putHex(fd, pc); putWhere(fd, pc);
+    put(fd, "\ncaller  "); putHex(fd, lr); putWhere(fd, lr);
+}
+
 struct Trace {
     uintptr_t pc[40];
     int n;
@@ -85,18 +118,14 @@ void handler(int sig, siginfo_t* info, void* ctx) {
             if (info) { put(fd, "  code: "); putDec(fd, info->si_code); put(fd, "  fault addr: "); putHex(fd, (uintptr_t) info->si_addr); }
             put(fd, "\nthread id: "); putDec(fd, (long) syscall(SYS_gettid));
             put(fd, "\ntime: "); putDec(fd, (long) time(nullptr));
+            putFault(fd, ctx);
             put(fd, "\n\nbacktrace:\n");
             Trace t;
             t.n = 0;
             _Unwind_Backtrace(onFrame, &t);
             for (int i = 0; i < t.n; i++) {
                 put(fd, "  #"); putDec(fd, i); put(fd, "  pc "); putHex(fd, t.pc[i]);
-                Dl_info di;
-                if (dladdr((void*) t.pc[i], &di) && di.dli_fname) {
-                    put(fd, "  "); put(fd, di.dli_fname);
-                    put(fd, " (+"); putHex(fd, t.pc[i] - (uintptr_t) di.dli_fbase); put(fd, ")");
-                    if (di.dli_sname) { put(fd, "  "); put(fd, di.dli_sname); }
-                }
+                putWhere(fd, t.pc[i]);
                 put(fd, "\n");
             }
             close(fd);
