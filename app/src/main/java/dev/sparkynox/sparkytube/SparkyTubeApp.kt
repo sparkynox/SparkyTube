@@ -36,6 +36,7 @@ class SparkyTubeApp : Application() {
         // YouTube login state (cookie + visitor data), used by the home feed
         dev.sparkynox.sparkytube.auth.Session.init(this)
         dev.sparkynox.sparkytube.auth.AccountStore.init(this)
+        dev.sparkynox.sparkytube.homefeed.HiddenVideos.init(this)
         dev.sparkynox.sparkytube.lunokit.glass.LunoGlass.init(this)
         dev.sparkynox.sparkytube.lunokit.ambient.AmbientPrefs.init(this)
 
