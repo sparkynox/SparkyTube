@@ -19,6 +19,8 @@ data class HomeFeedItem(
     val channelId: String? = null,
     // YouTube's "Not interested" token when the renderer carried one
     val feedbackToken: String? = null,
+    // YouTube's "Don't recommend channel" token when the renderer carried one
+    val dontRecommendToken: String? = null,
     // non-null only for a "Shorts" shelf row inside a feed: the shorts it holds
     val shortsShelf: List<HomeFeedItem>? = null,
     // how much of the video this account already watched (0-100), from YouTube's own progress overlay
