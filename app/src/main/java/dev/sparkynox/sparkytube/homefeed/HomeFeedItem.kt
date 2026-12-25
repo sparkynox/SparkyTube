@@ -27,6 +27,8 @@ data class HomeFeedItem(
     val watchedPercent: Int = 0,
     // the renderer itself said age-restricted (the local AgeRestrictedStore knows more)
     val ageRestricted: Boolean = false,
+    // channel membership video ("Members only" / "Members first" badge)
+    val membersOnly: Boolean = false,
     // a community post (text, images, poll) sitting in the feed
     val post: PostData? = null,
     // a titled shelf of videos ("Listen again", ...) shown as a horizontal row
