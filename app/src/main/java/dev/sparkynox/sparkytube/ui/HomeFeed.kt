@@ -266,7 +266,7 @@ internal fun VideoCard(item: HomeFeedItem, onOpen: () -> Unit, onMore: () -> Uni
             )
             val ctx = LocalContext.current
             // the red line YouTube draws along the bottom of a thumbnail: how much of it was watched
-            val progress = remember(item.videoId) {
+            val progress = remember(item.videoId, item.watchedPercent) {
                 maxOf(item.watchedPercent, dev.sparkynox.sparkytube.history.WatchHistoryStore.getProgressPercent(ctx, item.videoId))
             }
             if (progress > 0 && item.videoId != null) Box(
@@ -275,8 +275,10 @@ internal fun VideoCard(item: HomeFeedItem, onOpen: () -> Unit, onMore: () -> Uni
                 Box(Modifier.fillMaxWidth(progress.coerceAtMost(100) / 100f).height(3.dp).background(Color(0xFFFF0000)))
             }
             // 18+ top left (yellow), Watched top right
-            val is18 = remember(item.videoId) { item.ageRestricted || dev.sparkynox.sparkytube.history.AgeRestrictedStore.has(ctx, item.videoId) }
-            val seen = remember(item.videoId) { progress > 0 || item.watchedPercent > 0 || dev.sparkynox.sparkytube.history.WatchHistoryStore.isWatched(ctx, item.videoId) }
+            val is18 = remember(item.videoId, item.ageRestricted) { item.ageRestricted || dev.sparkynox.sparkytube.history.AgeRestrictedStore.has(ctx, item.videoId) }
+            val seen = remember(item.videoId, item.watchedPercent, progress) {
+                progress >= 5 || dev.sparkynox.sparkytube.history.WatchHistoryStore.isWatched(ctx, item.videoId)
+            }
             if (is18) Text(
                 "18+",
                 Modifier.align(Alignment.TopStart).padding(8.dp)
