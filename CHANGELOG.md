@@ -1,5 +1,35 @@
 # SparkyTube Changelog
 
+# v2.8
+
+## New
+
+- Feedback / Report at the bottom of Settings, with optional name and screenshots
+- Optional usage and crash analytics. Accept or Decline, the app works the same either way
+- Developer Options: tap Build number (About) 7 times and confirm your screen lock
+- LazyAria (experimental): our own servers as a last fallback when every extractor on the phone fails
+- A one-time thank-you note
+
+## Fixes
+
+- Swiping to the mini player no longer flashes the full watch page back
+- Watch info and suggestions are restored when you come back to the player
+- Autoplayed videos should no longer sit paused at 0:00
+- Freeze and no-audio loop on some videos: direct stream links now use the matching User-Agent (403)
+- Downloads from YouTube links use our own segmented downloader, with fewer 403s and less throttling
+- "Not interested" now reaches YouTube for the newer video cards
+- The top bar stays visible while scrolling
+- Lock screen preview size, and video lock backgrounds now have sound
+- Many stability fixes across playback, downloads, plugins and native code
+
+## Under the hood
+
+- Readable crash reports (no code obfuscation), with the real fault address for native crashes
+
+## Known issues
+
+- A rare native crash on some armv7 phones is still being investigated
+
 # v2.7
 
 ## Less WebView
