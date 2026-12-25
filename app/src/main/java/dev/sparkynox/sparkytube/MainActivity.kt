@@ -951,6 +951,11 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 sleepPause = { userInitiatedPause = true; mediaController?.pause() },
                 onAudioFx = { startActivity(Intent(this, dev.sparkynox.sparkytube.fx.AudioFxActivity::class.java)) },
                 isLive = { isLiveStream },
+                fullscreenResizeMode = { dev.sparkynox.sparkytube.settings.SettingsPrefs.getFullscreenResizeMode(this) },
+                setFullscreenResizeMode = { mode ->
+                    dev.sparkynox.sparkytube.settings.SettingsPrefs.setFullscreenResizeMode(this, mode)
+                    if (isPlayerFullscreen) applyFullscreenResizeMode(mode)
+                },
                 onPlayPause = {
                     mediaController?.let { c ->
                         userInitiatedPause = c.isPlaying
@@ -1588,6 +1593,28 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         }
     }
 
+    private fun applyFullscreenResizeMode(
+        mode: dev.sparkynox.sparkytube.settings.SettingsPrefs.FullscreenResizeMode =
+            dev.sparkynox.sparkytube.settings.SettingsPrefs.getFullscreenResizeMode(this),
+    ) {
+        val resize = when (mode) {
+            dev.sparkynox.sparkytube.settings.SettingsPrefs.FullscreenResizeMode.FIT ->
+                androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+            dev.sparkynox.sparkytube.settings.SettingsPrefs.FullscreenResizeMode.ZOOM ->
+                androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            dev.sparkynox.sparkytube.settings.SettingsPrefs.FullscreenResizeMode.STRETCH ->
+                androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL
+            dev.sparkynox.sparkytube.settings.SettingsPrefs.FullscreenResizeMode.FILL ->
+                androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH
+        }
+        binding.exoPlayerView.resizeMode = resize
+        // reset pinch zoom/pan so the selected mode renders cleanly edge-to-edge
+        videoScale = 1f
+        videoTranslationX = 0f
+        videoTranslationY = 0f
+        applyVideoTransform()
+    }
+
     private fun toggleFullscreenPlayer() {
         endHoldSpeed()
         isPlayerFullscreen = !isPlayerFullscreen
@@ -1604,12 +1631,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             binding.topBar.visibility = View.GONE
             binding.bottomNav.visibility = View.GONE
-            // ZOOM crops to fill the whole landscape frame edge-to-edge --
-            // FIT (the portrait default) would letterbox with black bars
-            // whenever the video's aspect ratio doesn't exactly match the
-            // screen, which read as "zoomed out" compared to modern
-            // players that fill fullscreen edge-to-edge by default.
-            binding.exoPlayerView.resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            applyFullscreenResizeMode()
         } else {
             params.height = (220 * resources.displayMetrics.density).toInt()
             androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, true)
@@ -4770,7 +4792,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             binding.downloadStatusCard.visibility = View.GONE
         } else if (isPlayerFullscreen) {
             lp.height = android.widget.FrameLayout.LayoutParams.MATCH_PARENT
-            view.resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            applyFullscreenResizeMode()
             insets.hide(bars)
         } else {
             lp.height = (220 * resources.displayMetrics.density).toInt()
