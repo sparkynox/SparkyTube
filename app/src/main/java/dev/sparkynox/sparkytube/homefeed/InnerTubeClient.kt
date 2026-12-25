@@ -59,6 +59,7 @@ object InnerTubeClient {
         val chips: List<FeedChip> = emptyList(),
         /** null on success; a short message when the request failed */
         val error: String? = null,
+        val fromSearch: Boolean = false,
     )
 
     /** First page of the home feed. */
@@ -68,6 +69,29 @@ object InnerTubeClient {
     /** Next page, or the feed for a selected chip (chips are continuation tokens too). */
     suspend fun fetchHomeFeedContinuation(token: String): HomeFeedResult =
         load { inc -> post("browse", JSONObject().put("continuation", token), includeOnBehalfOfUser = inc) }
+
+    const val TRENDING_CHIP_TOKEN = "__sparky_trending__"
+
+    /** Separate Trending feed: tries FEtrending, then FEexplore, then falls back to trending search. */
+    suspend fun fetchTrending(): HomeFeedResult = withContext(Dispatchers.IO) {
+        val sources = listOf(
+            Triple("FEtrending", false) { inc: Boolean -> post("browse", JSONObject().put("browseId", "FEtrending"), includeOnBehalfOfUser = inc) },
+            Triple("FEexplore", false) { inc: Boolean -> post("browse", JSONObject().put("browseId", "FEexplore"), includeOnBehalfOfUser = inc) },
+            Triple("search:trending", true) { inc: Boolean -> post("search", JSONObject().put("query", "trending"), includeOnBehalfOfUser = inc) },
+        )
+        var lastError: String? = null
+        for ((name, isSearch, req) in sources) {
+            val r = load(req)
+            val videos = r.items.filter { it.videoId != null || it.shortsShelf != null || it.shelf != null }
+            if (videos.isNotEmpty()) {
+                LogRecorder.d(TAG, "trending($name): ${videos.size} items, more=${r.continuationToken != null}")
+                return@withContext r.copy(items = videos, error = null, fromSearch = isSearch)
+            }
+            if (r.error != null) lastError = r.error
+            LogRecorder.w(TAG, "trending($name) returned 0 items (err=${r.error})")
+        }
+        HomeFeedResult(emptyList(), Session.loggedIn, error = lastError ?: "couldn't load Trending")
+    }
 
     private fun isServerLoggedOut(root: JSONObject): Boolean =
         root.optJSONObject("responseContext")
