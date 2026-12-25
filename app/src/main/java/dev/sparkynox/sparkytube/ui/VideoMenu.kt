@@ -61,6 +61,10 @@ fun VideoMenuSheet(
     nav: NavViewModel,
     onDownload: (HomeFeedItem) -> Unit,
     onDismiss: () -> Unit,
+    onRemove: (() -> Unit)? = null,
+    removeLabel: String = "Remove from list",
+    onCloseList: (() -> Unit)? = null,
+    closeListLabel: String = "Close Mix / Playlist",
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -121,6 +125,18 @@ fun VideoMenuSheet(
             item.channelId?.let { ch ->
                 MenuRow(Icons.Filled.Person, "Go to channel") { onDismiss(); openChannel(ch) }
             }
+            if (onRemove != null) {
+                MenuRow(Icons.Filled.Clear, removeLabel) {
+                    onRemove()
+                    onDismiss()
+                }
+            }
+            if (onCloseList != null) {
+                MenuRow(Icons.Filled.Clear, closeListLabel) {
+                    onCloseList()
+                    onDismiss()
+                }
+            }
             if (id != null) {
                 MenuRow(Icons.Filled.Clear, "Not interested") {
                     HiddenVideos.hideVideo(ctx, id)
@@ -134,14 +150,14 @@ fun VideoMenuSheet(
                     onDismiss()
                 }
             }
-            item.channelId?.let { ch ->
+            if (item.channelId != null || item.channelName.isNotBlank()) {
                 MenuRow(Icons.Filled.Clear, "Don't recommend channel") {
-                    HiddenVideos.hideChannel(ctx, ch)
+                    HiddenVideos.hideChannel(ctx, item.channelId.orEmpty(), item.channelName)
                     val token = item.dontRecommendToken
                     if (token != null && Session.loggedIn) {
                         AppScope.scope.launch { InnerTubeClient.dontRecommendChannel(token) }
                     } else if (Session.loggedIn) {
-                        dev.sparkynox.sparkytube.logs.LogRecorder.w("Feed", "don't recommend: no token for $ch (hidden locally)")
+                        dev.sparkynox.sparkytube.logs.LogRecorder.w("Feed", "don't recommend: no token for ${item.channelId ?: item.channelName} (hidden locally)")
                     }
                     toast("Channel hidden from your feed")
                     onDismiss()

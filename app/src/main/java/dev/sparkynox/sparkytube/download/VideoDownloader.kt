@@ -119,53 +119,115 @@ object VideoDownloader {
 
                 if (task.cancelled) { cleanupCancelled(videoTemp, audioTemp, task); return@Thread }
 
+                if (videoTemp.length() <= 0L || audioTemp.length() <= 0L) {
+                    throw IllegalStateException("Downloaded stream was empty (video=${videoTemp.length()}B, audio=${audioTemp.length()}B)")
+                }
+
                 task.stage = MuxTaskTracker.Stage.MUXING
                 MuxTaskTracker.update(task)
 
-                val fileName = "${safeName}_$qualityLabel.mp4"
                 val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 if (!downloadsDir.exists()) downloadsDir.mkdirs()
-                val outputFile = java.io.File(downloadsDir, fileName)
+                val mp4Name = "${safeName}_$qualityLabel.mp4"
+                val mkvName = "${safeName}_$qualityLabel.mkv"
+                val mp4File = java.io.File(downloadsDir, mp4Name)
+                val mkvFile = java.io.File(downloadsDir, mkvName)
 
-                // -c copy: remux only, no re-encode -- both streams keep
-                // their original quality exactly, this just repackages
-                // them into one mp4 container with both tracks. This
-                // stage is fast (seconds, not the minutes people were
-                // seeing) since no actual video/audio encoding happens --
-                // if muxing itself feels slow, the bottleneck was almost
-                // always the two downloads above, not this step.
-                val command = "-y -i \"${videoTemp.absolutePath}\" -i \"${audioTemp.absolutePath}\" " +
-                    "-c copy -map 0:v:0 -map 1:a:0 \"${outputFile.absolutePath}\""
+                // executeWithArguments avoids quoting breakage on titles containing quotes/apostrophes/spaces.
+                // 1) Try lossless MP4 remux with faststart.
+                // 2) If MP4 rejects VP9/AV1/Opus streams, retry lossless MKV remux.
+                // 3) If FFmpeg fails (or native lib cannot load), fall back to Android's MediaMuxer.
+                var finalFile: java.io.File? = null
+                var finalName: String = mp4Name
+                var lastErr: String = ""
 
-                val session = com.arthenica.ffmpegkit.FFmpegKit.execute(command)
+                try {
+                    val mp4Args = arrayOf(
+                        "-y",
+                        "-fflags", "+genpts",
+                        "-i", videoTemp.absolutePath,
+                        "-i", audioTemp.absolutePath,
+                        "-c", "copy",
+                        "-map", "0:v:0",
+                        "-map", "1:a:0",
+                        "-movflags", "+faststart",
+                        mp4File.absolutePath,
+                    )
+                    val mp4Session = com.arthenica.ffmpegkit.FFmpegKit.executeWithArguments(mp4Args)
+                    if (com.arthenica.ffmpegkit.ReturnCode.isSuccess(mp4Session.returnCode) && mp4File.length() > 0L) {
+                        finalFile = mp4File
+                        finalName = mp4Name
+                    } else {
+                        lastErr = "mp4 rc=${mp4Session.returnCode}: ${mp4Session.allLogsAsString.orEmpty().takeLast(350)}"
+                        dev.sparkynox.sparkytube.logs.LogRecorder.w("Download", "FFmpeg mp4 mux failed, trying mkv ($lastErr)")
+                        mp4File.delete()
+                        val mkvArgs = arrayOf(
+                            "-y",
+                            "-fflags", "+genpts",
+                            "-i", videoTemp.absolutePath,
+                            "-i", audioTemp.absolutePath,
+                            "-c", "copy",
+                            "-map", "0:v:0",
+                            "-map", "1:a:0",
+                            mkvFile.absolutePath,
+                        )
+                        val mkvSession = com.arthenica.ffmpegkit.FFmpegKit.executeWithArguments(mkvArgs)
+                        if (com.arthenica.ffmpegkit.ReturnCode.isSuccess(mkvSession.returnCode) && mkvFile.length() > 0L) {
+                            finalFile = mkvFile
+                            finalName = mkvName
+                        } else {
+                            lastErr = "mkv rc=${mkvSession.returnCode}: ${mkvSession.allLogsAsString.orEmpty().takeLast(350)}"
+                            dev.sparkynox.sparkytube.logs.LogRecorder.w("Download", "FFmpeg mkv mux failed ($lastErr)")
+                            mkvFile.delete()
+                        }
+                    }
+                } catch (t: Throwable) {
+                    lastErr = "${t.javaClass.simpleName}: ${t.message}"
+                    dev.sparkynox.sparkytube.logs.LogRecorder.w("Download", "FFmpeg threw, trying MediaMuxer ($lastErr)")
+                    mp4File.delete()
+                    mkvFile.delete()
+                }
+
+                if (finalFile == null && !task.cancelled) {
+                    val webmFile = java.io.File(downloadsDir, "${safeName}_$qualityLabel.webm")
+                    val muxed = muxWithMediaMuxer(videoTemp, audioTemp, mp4File, webmFile)
+                    if (muxed != null) {
+                        finalFile = muxed
+                        finalName = muxed.name
+                    } else {
+                        mp4File.delete()
+                        webmFile.delete()
+                    }
+                }
 
                 videoTemp.delete()
                 audioTemp.delete()
 
-                if (task.cancelled) { MuxTaskTracker.remove(task.id); outputFile.delete(); return@Thread }
+                if (task.cancelled) {
+                    MuxTaskTracker.remove(task.id)
+                    finalFile?.delete()
+                    mp4File.delete()
+                    mkvFile.delete()
+                    return@Thread
+                }
 
                 Handler(Looper.getMainLooper()).post {
-                    if (com.arthenica.ffmpegkit.ReturnCode.isSuccess(session.returnCode)) {
-                        // MediaScanner needs to be told about the new file
-                        // explicitly -- files written directly to
-                        // Downloads via java.io.File (rather than through
-                        // DownloadManager or MediaStore) don't show up in
-                        // the Files/Downloads app or other media scanners
-                        // until a scan is requested for them.
+                    val out = finalFile
+                    if (out != null && out.exists() && out.length() > 0L) {
                         android.media.MediaScannerConnection.scanFile(
-                            appContext, arrayOf(outputFile.absolutePath), null, null
+                            appContext, arrayOf(out.absolutePath), null, null
                         )
                         task.stage = MuxTaskTracker.Stage.DONE
-                        task.outputPath = outputFile.absolutePath
+                        task.outputPath = out.absolutePath
                         MuxTaskTracker.update(task)
-                        Toast.makeText(appContext, "Download complete: $fileName", Toast.LENGTH_LONG).show()
+                        Toast.makeText(appContext, "Download complete: $finalName", Toast.LENGTH_LONG).show()
                     } else {
                         task.stage = MuxTaskTracker.Stage.FAILED
                         task.errorMessage = "Couldn't combine video and audio (FFmpeg error)"
                         MuxTaskTracker.update(task)
                         Toast.makeText(
                             appContext,
-                            "Couldn't combine video and audio (FFmpeg error). Try a lower quality with combined audio+video instead.",
+                            "Couldn't combine video and audio. Check Logs for details or try 360p combined.",
                             Toast.LENGTH_LONG
                         ).show()
                     }
@@ -186,6 +248,85 @@ object VideoDownloader {
             }
         }
         worker.start()
+    }
+
+    /** Native Android fallback muxer (no FFmpeg needed) for compatible MP4/M4A or WebM tracks. */
+    private fun muxWithMediaMuxer(
+        videoFile: java.io.File,
+        audioFile: java.io.File,
+        mp4Output: java.io.File,
+        webmOutput: java.io.File,
+    ): java.io.File? {
+        var vExtractor: android.media.MediaExtractor? = null
+        var aExtractor: android.media.MediaExtractor? = null
+        var muxer: android.media.MediaMuxer? = null
+        var started = false
+        var chosenOut: java.io.File? = null
+        return try {
+            vExtractor = android.media.MediaExtractor().apply { setDataSource(videoFile.absolutePath) }
+            aExtractor = android.media.MediaExtractor().apply { setDataSource(audioFile.absolutePath) }
+            val vIdx = (0 until vExtractor.trackCount).firstOrNull {
+                vExtractor.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("video/") == true
+            } ?: return null
+            val aIdx = (0 until aExtractor.trackCount).firstOrNull {
+                aExtractor.getTrackFormat(it).getString(android.media.MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            } ?: return null
+            val vFmt = vExtractor.getTrackFormat(vIdx)
+            val aFmt = aExtractor.getTrackFormat(aIdx)
+            val vMime = vFmt.getString(android.media.MediaFormat.KEY_MIME).orEmpty()
+            val aMime = aFmt.getString(android.media.MediaFormat.KEY_MIME).orEmpty()
+            val useWebm = vMime.contains("vp") || aMime.contains("opus") || aMime.contains("vorbis")
+            val format = if (useWebm) {
+                android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
+            } else {
+                android.media.MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4
+            }
+            val target = if (useWebm) webmOutput else mp4Output
+            chosenOut = target
+            muxer = android.media.MediaMuxer(target.absolutePath, format)
+            val outV = muxer.addTrack(vFmt)
+            val outA = muxer.addTrack(aFmt)
+            muxer.start()
+            started = true
+
+            val buf = java.nio.ByteBuffer.allocate(1024 * 1024)
+            val info = android.media.MediaCodec.BufferInfo()
+            vExtractor.selectTrack(vIdx)
+            while (true) {
+                info.size = vExtractor.readSampleData(buf, 0)
+                if (info.size < 0) break
+                info.offset = 0
+                info.presentationTimeUs = vExtractor.sampleTime.coerceAtLeast(0L)
+                info.flags = if (vExtractor.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
+                    android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME
+                } else 0
+                muxer.writeSampleData(outV, buf, info)
+                vExtractor.advance()
+            }
+            aExtractor.selectTrack(aIdx)
+            while (true) {
+                info.size = aExtractor.readSampleData(buf, 0)
+                if (info.size < 0) break
+                info.offset = 0
+                info.presentationTimeUs = aExtractor.sampleTime.coerceAtLeast(0L)
+                info.flags = if (aExtractor.sampleFlags and android.media.MediaExtractor.SAMPLE_FLAG_SYNC != 0) {
+                    android.media.MediaCodec.BUFFER_FLAG_KEY_FRAME
+                } else 0
+                muxer.writeSampleData(outA, buf, info)
+                aExtractor.advance()
+            }
+            dev.sparkynox.sparkytube.logs.LogRecorder.i("Download", "MediaMuxer fallback ok ($vMime + $aMime -> ${target.name})")
+            if (target.length() > 0L) target else null
+        } catch (t: Throwable) {
+            dev.sparkynox.sparkytube.logs.LogRecorder.w("Download", "MediaMuxer fallback failed: ${t.message}")
+            runCatching { chosenOut?.delete() }
+            null
+        } finally {
+            runCatching { vExtractor?.release() }
+            runCatching { aExtractor?.release() }
+            if (started) runCatching { muxer?.stop() }
+            runCatching { muxer?.release() }
+        }
     }
 
     /**

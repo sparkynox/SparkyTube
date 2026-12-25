@@ -1,8 +1,19 @@
 package dev.sparkynox.sparkytube.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.foundation.layout.height
 import dev.sparkynox.sparkytube.lunokit.ambient.ambientGlow
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.togetherWith
@@ -21,6 +32,7 @@ import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.TextButton
@@ -28,6 +40,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import dev.sparkynox.sparkytube.auth.Session
+import dev.sparkynox.sparkytube.homefeed.HiddenVideos
 import dev.sparkynox.sparkytube.homefeed.InnerTubeClient
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
@@ -62,21 +75,30 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.sparkynox.sparkytube.homefeed.HomeFeedItem
 
+private data class QueueMenuTarget(val item: HomeFeedItem, val fromUserQueue: Boolean)
+
 /**
  * Everything under the player while a video is open: title, channel, description, up next.
  * The player itself is the existing ExoPlayer view drawn on top of the first 220dp of the screen.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun WatchScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit, onMore: (HomeFeedItem) -> Unit) {
+fun WatchScreen(
+    nav: NavViewModel,
+    onOpen: (HomeFeedItem) -> Unit,
+    onMore: (HomeFeedItem) -> Unit,
+    onDownload: (HomeFeedItem) -> Unit = onMore,
+) {
     val info = nav.watchInfo
     val openChannel = LocalOpenChannel.current
     val openMenu = LocalOpenMenu.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     // the phone can turn window blur off at any time (battery saver), so look again for every video
-    LaunchedEffect(nav.watchId) { LunoGlass.refresh(ctx) }
-    // 0 none, 1 liked, 2 disliked, read from the watch page once it has loaded
-    var reaction by remember(nav.watchId, info?.likeStatus) { mutableStateOf(info?.likeStatus ?: 0) }
+    LaunchedEffect(nav.watchId) { LunoGlass.refresh(ctx); HiddenVideos.init(ctx) }
+    // Stored in NavViewModel so Like/Dislike/Subscribe glow persists across mini-player minimize/restore.
+    val curWatchId = nav.watchId
+    val reaction = curWatchId?.let { nav.reactionOverrides[it] } ?: (info?.likeStatus ?: 0)
     val rydOn = remember { dev.sparkynox.sparkytube.settings.SettingsPrefs.isDislikeCountEnabled(ctx) }
     var votes by remember(nav.watchId) { mutableStateOf<ReturnYouTubeDislike.Votes?>(null) }
     LaunchedEffect(nav.watchId) {
@@ -86,7 +108,7 @@ fun WatchScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit, onMore: (Home
     // the subscriptions list is the fallback when the watch page doesn't say
     LaunchedEffect(nav.watchId) { if (Session.loggedIn) nav.loadSubChannels() }
     val inSubList = info?.channelId?.let { id -> nav.subChannels.any { it.id == id } } ?: false
-    var subscribed by remember(nav.watchId, info?.subscribed, inSubList) { mutableStateOf((info?.subscribed ?: false) || inSubList) }
+    val subscribed = info?.channelId?.let { nav.subscribedOverrides[it] } ?: ((info?.subscribed ?: false) || inSubList)
     fun needLogin(): Boolean {
         if (Session.loggedIn) return false
         Toast.makeText(ctx, "Sign in first (Home tab)", Toast.LENGTH_SHORT).show()
@@ -94,6 +116,8 @@ fun WatchScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit, onMore: (Home
     }
     var expanded by remember(nav.watchId) { mutableStateOf(false) }
     var showComments by remember(nav.watchId) { mutableStateOf(false) }
+    var showAbout by remember(nav.watchId) { mutableStateOf(false) }
+    var queueMenuTarget by remember { mutableStateOf<QueueMenuTarget?>(null) }
     // the Playlist / Mix list under the player can be folded away with a tap on its title (it stays folded for the next videos)
     var queueCollapsed by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
@@ -184,10 +208,13 @@ fun WatchScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit, onMore: (Home
                         val onSub: () -> Unit = {
                             if (!needLogin()) {
                                 val target = !subscribed
-                                subscribed = target
+                                nav.subscribedOverrides[cid2] = target
                                 scope.launch {
                                     val ok = if (target) InnerTubeClient.subscribe(cid2) else InnerTubeClient.unsubscribe(cid2)
-                                    if (!ok) { subscribed = !target; Toast.makeText(ctx, "Couldn't update subscription", Toast.LENGTH_SHORT).show() }
+                                    if (!ok) {
+                                        nav.subscribedOverrides[cid2] = !target
+                                        Toast.makeText(ctx, "Couldn't update subscription", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             }
                         }
@@ -200,8 +227,14 @@ fun WatchScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit, onMore: (Home
                             },
                             label = "subscribe",
                         ) { sub ->
-                            if (sub) OutlinedButton(onClick = onSub) { Text("Subscribed") }
-                            else Button(onClick = onSub) { Text("Subscribe") }
+                            if (sub) {
+                                OutlinedButton(
+                                    onClick = onSub,
+                                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
+                                ) { Text("Subscribed", color = MaterialTheme.colorScheme.primary) }
+                            } else {
+                                Button(onClick = onSub) { Text("Subscribe") }
+                            }
                         }
                     }
                 }
@@ -223,26 +256,39 @@ fun WatchScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit, onMore: (Home
                             },
                             label = "react-$label",
                         ) { isOn ->
-                            if (isOn) Button(onClick = click) { ActionContent(iconRes, label) } else FilledTonalButton(onClick = click) { ActionContent(iconRes, label) }
+                            if (isOn) {
+                                Button(
+                                    onClick = click,
+                                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f)),
+                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
+                                ) { ActionContent(iconRes, label) }
+                            } else {
+                                FilledTonalButton(onClick = click) { ActionContent(iconRes, label) }
+                            }
                         }
                     }
-                    likeBtn("Like" + (votes?.let { " · " + ReturnYouTubeDislike.compact(it.likes) } ?: ""), reaction == 1, dev.sparkynox.sparkytube.R.drawable.ic_thumb_up) {
+                    val likeText = votes?.let { "Like · " + ReturnYouTubeDislike.compact(it.likes) }
+                        ?: info?.likeCount?.let { "Like · $it" }
+                        ?: "Like"
+                    likeBtn(likeText, reaction == 1, dev.sparkynox.sparkytube.R.drawable.ic_thumb_up) {
                         if (vid != null && !needLogin()) {
                             val prev = reaction
-                            reaction = if (prev == 1) 0 else 1
+                            val next = if (prev == 1) 0 else 1
+                            nav.reactionOverrides[vid] = next
                             scope.launch {
                                 val ok = if (prev == 1) InnerTubeClient.removeLike(vid) else InnerTubeClient.like(vid)
-                                if (!ok) reaction = prev
+                                if (!ok) nav.reactionOverrides[vid] = prev
                             }
                         }
                     }
                     likeBtn("Dislike" + (votes?.let { " · " + ReturnYouTubeDislike.compact(it.dislikes) } ?: ""), reaction == 2, dev.sparkynox.sparkytube.R.drawable.ic_thumb_down) {
                         if (vid != null && !needLogin()) {
                             val prev = reaction
-                            reaction = if (prev == 2) 0 else 2
+                            val next = if (prev == 2) 0 else 2
+                            nav.reactionOverrides[vid] = next
                             scope.launch {
                                 val ok = if (prev == 2) InnerTubeClient.removeLike(vid) else InnerTubeClient.dislike(vid)
-                                if (!ok) reaction = prev
+                                if (!ok) nav.reactionOverrides[vid] = prev
                             }
                         }
                     }
@@ -253,6 +299,11 @@ fun WatchScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit, onMore: (Home
                             ctx.startActivity(Intent.createChooser(send, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         }
                     }) { ActionContent(dev.sparkynox.sparkytube.R.drawable.ic_share, "Share") }
+                    FilledTonalButton(onClick = { showAbout = true }) {
+                        androidx.compose.material3.Icon(Icons.Filled.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+                        androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+                        Text("About")
+                    }
                     FilledTonalButton(onClick = {
                         if (vid != null) openMenu(
                             dev.sparkynox.sparkytube.homefeed.HomeFeedItem(
@@ -283,7 +334,10 @@ fun WatchScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit, onMore: (Home
                             Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Column(Modifier.padding(start = 12.dp)) {
-                            Text("Comments", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                info?.commentCount?.let { "Comments · $it" } ?: "Comments",
+                                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                            )
                             Text("Tap to read what people are saying", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -321,7 +375,11 @@ fun WatchScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit, onMore: (Home
                 items(nav.userQueue.toList(), key = { "uq-" + (it.videoId ?: it.playlistId) }) { q ->
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(14.dp))
-                            .clickable { onOpen(q) }.padding(6.dp),
+                            .combinedClickable(
+                                onClick = { onOpen(q) },
+                                onLongClick = { queueMenuTarget = QueueMenuTarget(q, fromUserQueue = true) },
+                            )
+                            .padding(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -347,7 +405,8 @@ fun WatchScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit, onMore: (Home
             }
 
             // a real playlist if one is playing, otherwise the Mix YouTube offers for this video
-            val panel = if (nav.queue.isNotEmpty()) nav.queue else nav.autoMix
+            val rawPanel = if (nav.queue.isNotEmpty()) nav.queue else nav.autoMix
+            val panel = rawPanel.filter { it.videoId == nav.watchId || !HiddenVideos.isHidden(it) }
             if (panel.isNotEmpty()) {
                 item(key = "queue-title") {
                     val idx = panel.indexOfFirst { it.videoId == nav.watchId } + 1
@@ -357,7 +416,7 @@ fun WatchScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit, onMore: (Home
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            kind + " \u2022 " + ((if (nav.queue.isNotEmpty()) info?.queueTitle else nav.autoMixTitle) ?: "Mix") + if (idx > 0) "  ($idx/${panel.size})" else "",
+                            kind + " \u2022 " + ((if (nav.queue.isNotEmpty()) nav.currentQueueTitle else nav.autoMixTitle) ?: "Mix") + if (idx > 0) "  ($idx/${panel.size})" else "",
                             Modifier.weight(1f),
                             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -369,12 +428,16 @@ fun WatchScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit, onMore: (Home
                         )
                     }
                 }
-                if (!queueCollapsed) items(panel, key = { "q-" + it.videoId }) { q ->
+                if (!queueCollapsed) items(panel, key = { "q-" + (it.videoId ?: it.playlistId ?: it.title) }) { q ->
                     val current = q.videoId == nav.watchId
                     Row(
                         Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(14.dp))
                             .background(if (current) panelColor(MaterialTheme.colorScheme.secondaryContainer, 0.55f) else Color.Transparent)
-                            .clickable { if (!current) onOpen(q) }.padding(6.dp),
+                            .combinedClickable(
+                                onClick = { if (!current) onOpen(q) },
+                                onLongClick = { queueMenuTarget = QueueMenuTarget(q, fromUserQueue = false) },
+                            )
+                            .padding(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -391,17 +454,24 @@ fun WatchScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit, onMore: (Home
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        IconButton(onClick = { queueMenuTarget = QueueMenuTarget(q, fromUserQueue = false) }) {
+                            androidx.compose.material3.Icon(
+                                Icons.Filled.MoreVert, "More options",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
 
-            if (nav.related.isNotEmpty()) item(key = "upnext") {
+            val visibleRelated = HiddenVideos.visible(nav.related)
+            if (visibleRelated.isNotEmpty()) item(key = "upnext") {
                 Text(
                     "Up next", Modifier.padding(horizontal = 16.dp),
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
                 )
             }
-            items(nav.related, key = { it.videoId ?: it.playlistId ?: it.title }) { item ->
+            items(visibleRelated, key = { it.videoId ?: it.playlistId ?: it.title }) { item ->
                 VideoCard(item, onOpen = { onOpen(item) }, onMore = { onMore(item) })
             }
             if (nav.relatedLoading) item(key = "more") {
@@ -412,6 +482,71 @@ fun WatchScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit, onMore: (Home
     }
     val cid = nav.watchId
     if (showComments && cid != null) CommentsSheet(videoId = cid, knownToken = info?.commentsToken, onDismiss = { showComments = false })
+    if (showAbout && cid != null) {
+        val likesText = votes?.let { ReturnYouTubeDislike.compact(it.likes) } ?: info?.likeCount ?: "Unavailable"
+        val dislikesText = votes?.let { ReturnYouTubeDislike.compact(it.dislikes) } ?: if (rydOn) "Unavailable" else "Turn on RYD in Settings"
+        val commentsText = info?.commentCount ?: "Tap Comments to view"
+        AlertDialog(
+            onDismissRequest = { showAbout = false },
+            title = { Text("About this video") },
+            text = {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AboutRow("Title", info?.title ?: nav.watchTitle)
+                    AboutRow("Channel", info?.channelName ?: "—")
+                    info?.subscribers?.let { AboutRow("Subscribers", it) }
+                    AboutRow("Views", info?.viewCount ?: info?.meta ?: "—")
+                    AboutRow("Published", info?.publishDate ?: "—")
+                    AboutRow("Likes", likesText)
+                    AboutRow("Dislikes", dislikesText)
+                    AboutRow("Comments", commentsText)
+                    AboutRow("Opened from", nav.watchOriginLabel.ifBlank { "—" })
+                    AboutRow("Stream source", nav.watchSourceLabel.ifBlank { "Resolving…" })
+                    if (nav.watchPlaylistId != null) AboutRow("Playlist / Mix ID", nav.watchPlaylistId!!)
+                    AboutRow("Video ID", cid)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAbout = false }) { Text("Close") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("YouTube link", "https://youtu.be/$cid"))
+                    Toast.makeText(ctx, "Link copied", Toast.LENGTH_SHORT).show()
+                }) { Text("Copy link") }
+            },
+        )
+    }
+    queueMenuTarget?.let { t ->
+        VideoMenuSheet(
+            item = t.item,
+            nav = nav,
+            onDownload = onDownload,
+            onDismiss = { queueMenuTarget = null },
+            onRemove = {
+                if (t.fromUserQueue) nav.userQueue.remove(t.item)
+                else nav.removeFromPanel(t.item)
+                Toast.makeText(ctx, if (t.fromUserQueue) "Removed from queue" else "Removed from list", Toast.LENGTH_SHORT).show()
+            },
+            removeLabel = if (t.fromUserQueue) "Remove from queue" else "Remove from list",
+            onCloseList = {
+                if (t.fromUserQueue) nav.clearQueue() else nav.dismissPanel()
+                Toast.makeText(ctx, if (t.fromUserQueue) "Queue cleared" else "Mix / Playlist closed", Toast.LENGTH_SHORT).show()
+            },
+            closeListLabel = if (t.fromUserQueue) "Clear queue" else "Close Mix / Playlist",
+        )
+    }
+}
+
+@Composable
+private fun AboutRow(label: String, value: String) {
+    Column {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodyMedium)
+    }
 }
 
 // icon + label inside the action buttons under the player

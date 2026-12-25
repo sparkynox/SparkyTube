@@ -100,15 +100,21 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private var controllerVideoId: String? = null
     private var lastGoodPos = 0L
     private var lastGoodPosId: String? = null
+    private var pendingSeekMs = 0L
+    private var pendingSeekForId: String? = null
+    private var pendingRestoreMini = false
     // red line from youtube's own progress overlay, remembered when a card is tapped
     private val ytWatchedPercent = HashMap<String, Int>()
 
     private fun rememberSpot(id: String) {
-        val c = mediaController ?: return
-        if (controllerVideoId != id || isLiveStream) return
-        val live = c.currentMediaItem != null && c.duration > 0 && c.currentPosition > 0
-        val pos = if (live) c.currentPosition else if (lastGoodPosId == id) lastGoodPos else 0L
-        if (pos > 0) {
+        if (isLiveStream) return
+        val livePos = if (controllerVideoId == id) bestPosition() else 0L
+        val pos = when {
+            livePos >= 3_000L -> livePos
+            lastGoodPosId == id && lastGoodPos >= 3_000L -> lastGoodPos
+            else -> dev.sparkynox.sparkytube.history.WatchHistoryStore.getPosition(this, id) ?: 0L
+        }
+        if (pos >= 3_000L) {
             resumeAtMs = pos
             resumeForId = id
         }
@@ -478,9 +484,14 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         val controller = mediaController ?: return
         val videoId = controllerVideoId ?: return
         if (controller.duration <= 0) return
+        if (pendingSeekMs > 0L && pendingSeekForId == videoId) return
+        if (controller.playbackState == Player.STATE_BUFFERING || controller.playbackState == Player.STATE_IDLE) return
+        val pos = controller.currentPosition
+        if (pos < 2_000L && lastGoodPosId == videoId && lastGoodPos >= 3_000L) return
         dev.sparkynox.sparkytube.history.WatchHistoryStore.savePosition(
-            this, videoId, controller.currentPosition, controller.duration
+            this, videoId, pos, controller.duration
         )
+        nav.saveLastSession(pos, controller.duration, isMusicModeActive, isMiniPlayerActive)
     }
 
     // SponsorBlock segments for the currently-playing video -- fetched
@@ -619,7 +630,19 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                         } else {
                             bufferingSinceMs = 0L
                         }
-                        if (playbackState == Player.STATE_READY) netRetryCount = 0
+                        if (playbackState == Player.STATE_READY) {
+                            netRetryCount = 0
+                            val cReady = mediaController
+                            if (cReady != null && pendingSeekMs >= 3_000L && pendingSeekForId == controllerVideoId) {
+                                val target = pendingSeekMs
+                                pendingSeekMs = 0L
+                                pendingSeekForId = null
+                                if (cReady.currentPosition < target - 3_000L && (cReady.duration <= 0 || target < cReady.duration - 10_000L)) {
+                                    dev.sparkynox.sparkytube.logs.LogRecorder.i("Player", "restoring resume position -> ${target / 1000}s")
+                                    cReady.seekTo(target)
+                                }
+                            }
+                        }
                         if (playbackState == Player.STATE_READY && prepareAtMs > 0) {
                             dev.sparkynox.sparkytube.logs.LogRecorder.i(
                                 "Player", "ready ${android.os.SystemClock.elapsedRealtime() - prepareAtMs} ms after prepare ($prepareDesc)"
@@ -2333,6 +2356,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
         nav.attachContext(applicationContext)
+        dev.sparkynox.sparkytube.homefeed.HiddenVideos.init(this)
         dev.sparkynox.sparkytube.player.PlaybackService.onSkipNext = { runOnUiThread { advanceToNextVideo(force = true) } }
         dev.sparkynox.sparkytube.player.PlaybackService.onSkipPrevious = { runOnUiThread { skipPrevious() } }
 
@@ -2354,6 +2378,21 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
         requestNotificationPermissionIfNeeded()
         connectMediaController()
+
+        // Restore last active video + MusicMode + position + Up Next + Mix/Playlist after update/force-stop/close.
+        if (composeNav() && nav.watchId == null && intent?.action != Intent.ACTION_VIEW) {
+            nav.loadLastSession()?.let { saved ->
+                isMusicModeActive = saved.musicMode
+                dev.sparkynox.sparkytube.settings.SettingsPrefs.setMusicModeActive(this, saved.musicMode)
+                nav.restoreSessionState(saved)
+                lastResolvedVideoId = saved.videoId
+                resumeAtMs = saved.positionMs
+                resumeForId = saved.videoId
+                pendingRestoreMini = saved.isMini
+                keepMiniOnce = saved.isMini
+                resolveAndPlayNative(saved.videoId, fallbackTitle = saved.title)
+            }
+        }
 
         checkForUpdatesOnce()
         showFirstLaunchDialogIfNeeded()
@@ -3166,6 +3205,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         dev.sparkynox.sparkytube.captions.Captions.onVideo(videoId)
         lastGoodPos = startPositionMs
         lastGoodPosId = videoId
+        pendingSeekMs = if (!isHls && startPositionMs >= 3_000L) startPositionMs else 0L
+        pendingSeekForId = if (pendingSeekMs > 0L) videoId else null
         prepareAtMs = android.os.SystemClock.elapsedRealtime()
         bufferingSinceMs = prepareAtMs
         prepareDesc = "${if (isHls) "hls" else if (audioUrl != null) "adaptive video+audio" else "muxed mp4"}, ${currentQualityLabel ?: "?"}"
@@ -4660,8 +4701,15 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             val ytPct = ytWatchedPercent.remove(videoId) ?: 0
             val ytPos = if (durMs > 0 && ytPct in 2..94) durMs * ytPct / 100 else 0L
             val localPos = dev.sparkynox.sparkytube.history.WatchHistoryStore.getPosition(this@MainActivity, videoId) ?: 0L
-            val savedPosition = if (isLiveStream) 0L else if (resumeOverride >= 0) resumeOverride
-                else maxOf(localPos, ytPos).takeIf { durMs <= 0 || it < durMs - 20_000 } ?: 0L
+            val savedPosition = if (isLiveStream) 0L
+                else if (resumeOverride > 0L) resumeOverride
+                else maxOf(localPos, ytPos).takeIf { durMs <= 0 || it < durMs - 15_000 } ?: 0L
+            val streamKind = if (resolved.isHls) "HLS Live"
+                else if ((chosenQuality?.audioUrl ?: resolved.defaultAudioUrl) != null) "Adaptive (video+audio)"
+                else "Progressive (muxed)"
+            val extractorLabel = dev.sparkynox.sparkytube.settings.SettingsPrefs.getExtractorMethod(this@MainActivity).name
+            nav.watchSourceLabel = listOf(extractorLabel, currentQualityLabel, streamKind)
+                .filter { it.isNotBlank() }.joinToString(" • ")
             playOnController(
                 streamUrl = chosenQuality?.url ?: resolved.url,
                 title = resolved.title.ifBlank { fallbackTitle },
@@ -4670,11 +4718,22 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 audioUrl = chosenQuality?.audioUrl ?: resolved.defaultAudioUrl,
                 videoId = videoId
             )
-            if (savedPosition > 0 && resumeOverride < 0) {
-                android.widget.Toast.makeText(this@MainActivity, "Resumed from where you left off", android.widget.Toast.LENGTH_SHORT).show()
+            if (savedPosition >= 3_000L && resumeOverride <= 0L) {
+                val totalSec = savedPosition / 1000
+                val stamp = if (totalSec >= 3600) {
+                    "%d:%02d:%02d".format(totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60)
+                } else {
+                    "%d:%02d".format(totalSec / 60, totalSec % 60)
+                }
+                android.widget.Toast.makeText(this@MainActivity, "Resumed from $stamp", android.widget.Toast.LENGTH_SHORT).show()
             }
             applyChapters(resolved.description, resolved.durationSeconds * 1000)
             isNativePlaybackActive = true
+            if (pendingRestoreMini) {
+                pendingRestoreMini = false
+                if (!isMiniPlayerActive) enterMiniPlayerMode()
+            }
+            nav.saveLastSession(savedPosition, durMs, isMusicModeActive, isMiniPlayerActive)
             ensurePlayerContainerMatchesState()
             binding.exoPlayerView.visibility = View.VISIBLE
             // Defer background ladder/NewPipe upgrades until the first frame renders (or 4s fallback)
@@ -4833,6 +4892,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         isLiveStream = false
         nav.watchLive = false
         pendingUpgrade = null
+        pendingSeekMs = 0L
+        pendingSeekForId = null
+        pendingRestoreMini = false
         playSeq++
         bufferingSinceMs = 0L
         lastSmartDowngradeAt = 0L
@@ -4857,7 +4919,10 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         // last 5s-throttled tick
         mediaController?.let { c ->
             controllerVideoId?.let { id ->
-                if (c.duration > 0) dev.sparkynox.sparkytube.history.WatchHistoryStore.savePosition(this, id, c.currentPosition, c.duration)
+                val bestPos = bestPosition()
+                if (c.duration > 0 && bestPos >= 3_000L) {
+                    dev.sparkynox.sparkytube.history.WatchHistoryStore.savePosition(this, id, bestPos, c.duration)
+                }
             }
         }
         pendingPlay = null
@@ -5171,6 +5236,15 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     override fun onPause() {
         endHoldSpeed()
+        if (isNativePlaybackActive && !isLiveStream) {
+            val id = controllerVideoId ?: lastResolvedVideoId
+            val dur = mediaController?.duration?.takeIf { it > 0L } ?: currentDurationMs
+            val pos = bestPosition()
+            if (id != null && dur > 0L && pos >= 3_000L && pendingSeekMs == 0L) {
+                dev.sparkynox.sparkytube.history.WatchHistoryStore.savePosition(this, id, pos, dur)
+            }
+            if (id != null) nav.saveLastSession(pos, dur, isMusicModeActive, isMiniPlayerActive)
+        }
         super.onPause()
         // YouTube rotates cookies, keep the saved copy of the active account fresh
         runCatching { dev.sparkynox.sparkytube.auth.AccountStore.syncActive() }

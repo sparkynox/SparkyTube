@@ -204,6 +204,33 @@ class SettingsComposeActivity : AppCompatActivity() {
                 toggle("ryd", "Return YouTube Dislike", "zap",
                         "Like and dislike counts on the watch page. Sends the video id to returnyoutubedislikeapi.com",
                         { p.isDislikeCountEnabled(this) }, { p.setDislikeCountEnabled(this, it) }),
+                toggle("brainrot_filter", "Filter AI brainrot & slop", "shield",
+                        "Hides AI brainrot, slop, and spammy meme titles across Home, Up Next, and Shorts",
+                        { dev.sparkynox.sparkytube.homefeed.HiddenVideos.init(this); dev.sparkynox.sparkytube.homefeed.HiddenVideos.brainrotFilterEnabled },
+                        { dev.sparkynox.sparkytube.homefeed.HiddenVideos.setBrainrotFilter(this, it) }),
+                link("muted_words", "Muted feed words", "shield", {
+                    dev.sparkynox.sparkytube.homefeed.HiddenVideos.init(this)
+                    val n = dev.sparkynox.sparkytube.homefeed.HiddenVideos.mutedWords.size
+                    if (n == 0) "Add words or hashtags to hide from your feed" else "$n muted word(s)"
+                }) {
+                    dev.sparkynox.sparkytube.homefeed.HiddenVideos.init(this)
+                    val box = android.widget.EditText(this).apply {
+                        hint = "One word or phrase per line"
+                        minLines = 3
+                        setText(dev.sparkynox.sparkytube.homefeed.HiddenVideos.mutedWords.joinToString("\n"))
+                    }
+                    AlertDialog.Builder(this)
+                        .setTitle("Muted feed words")
+                        .setMessage("Any video or short matching these words (one per line) will be hidden.")
+                        .setView(box)
+                        .setPositiveButton("Save") { _, _ ->
+                            val list = box.text.toString().split('\n', ',')
+                            dev.sparkynox.sparkytube.homefeed.HiddenVideos.setMutedWords(this, list)
+                            tick++
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                },
             )),
             Section("privacy", "Privacy", "shield", "App lock, panic lock", listOf(
                 link("applock", "App lock", "shield", {

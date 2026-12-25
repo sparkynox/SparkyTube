@@ -195,6 +195,14 @@ class NavViewModel : ViewModel() {
 
     var watchPlaylistId by mutableStateOf<String?>(null); private set
 
+    // Persisted across WatchScreen minimize/restore so Like/Dislike/Subscribe glow never resets.
+    val reactionOverrides = androidx.compose.runtime.mutableStateMapOf<String, Int>()
+    val subscribedOverrides = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
+
+    // Shown in the About sheet (extractor/client/quality + where the video was opened from).
+    var watchSourceLabel by mutableStateOf("")
+    var watchOriginLabel by mutableStateOf("")
+
     // videos added from the ⋮ menu, they play before playlist / related
     val userQueue = androidx.compose.runtime.mutableStateListOf<HomeFeedItem>()
     // playlists and mixes can be queued too, they have no videoId
@@ -209,48 +217,149 @@ class NavViewModel : ViewModel() {
         userQueue.add(to, item)
     }
 
-    // the queue survives app restarts
+    // the queue and last playback session survive app restarts, updates and force stops
     private var queuePrefs: android.content.SharedPreferences? = null
+    private var sessionPrefs: android.content.SharedPreferences? = null
+    private var restoredQueue: List<HomeFeedItem> = emptyList()
+    private var restoredQueueTitle: String? = null
+    private var panelDismissed = false
+
+    data class SavedSession(
+        val videoId: String,
+        val title: String,
+        val playlistId: String?,
+        val positionMs: Long,
+        val durationMs: Long,
+        val musicMode: Boolean,
+        val isMini: Boolean,
+        val queueTitle: String?,
+        val queue: List<HomeFeedItem>,
+        val autoMixTitle: String?,
+        val autoMix: List<HomeFeedItem>,
+        val related: List<HomeFeedItem>,
+    )
+
+    private fun itemToJson(it: HomeFeedItem): org.json.JSONObject =
+        org.json.JSONObject()
+            .put("v", it.videoId ?: "").put("p", it.playlistId ?: "")
+            .put("t", it.title).put("c", it.channelName).put("th", it.thumbnailUrl)
+            .put("d", it.durationText).put("vw", it.viewCountText)
+            .put("n", it.itemCountText ?: "").put("ci", it.channelId ?: "")
+            .put("av", it.channelAvatarUrl ?: "")
+            .put("ar", it.ageRestricted).put("mo", it.membersOnly)
+
+    private fun jsonToItem(o: org.json.JSONObject): HomeFeedItem =
+        HomeFeedItem(
+            videoId = o.optString("v").ifEmpty { null },
+            playlistId = o.optString("p").ifEmpty { null },
+            title = o.optString("t"),
+            channelName = o.optString("c"),
+            thumbnailUrl = o.optString("th"),
+            channelAvatarUrl = o.optString("av").ifEmpty { null },
+            durationText = o.optString("d"),
+            viewCountText = o.optString("vw"),
+            itemCountText = o.optString("n").ifEmpty { null },
+            channelId = o.optString("ci").ifEmpty { null },
+            ageRestricted = o.optBoolean("ar", false),
+            membersOnly = o.optBoolean("mo", false),
+        )
+
+    private fun listToJsonArray(list: List<HomeFeedItem>, limit: Int = 50): org.json.JSONArray {
+        val arr = org.json.JSONArray()
+        list.take(limit).forEach { arr.put(itemToJson(it)) }
+        return arr
+    }
+
+    private fun jsonArrayToList(raw: String?): List<HomeFeedItem> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            (0 until arr.length()).map { jsonToItem(arr.getJSONObject(it)) }
+        }.getOrDefault(emptyList())
+    }
 
     fun attachContext(ctx: android.content.Context) {
         if (queuePrefs != null) return
-        val sp = ctx.applicationContext.getSharedPreferences("sparkytube_queue", android.content.Context.MODE_PRIVATE)
+        val appCtx = ctx.applicationContext
+        val sp = appCtx.getSharedPreferences("sparkytube_queue", android.content.Context.MODE_PRIVATE)
         queuePrefs = sp
-        runCatching {
-            val arr = org.json.JSONArray(sp.getString("items", "[]"))
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                userQueue.add(
-                    HomeFeedItem(
-                        videoId = o.optString("v").ifEmpty { null },
-                        playlistId = o.optString("p").ifEmpty { null },
-                        title = o.optString("t"),
-                        channelName = o.optString("c"),
-                        thumbnailUrl = o.optString("th"),
-                        durationText = o.optString("d"),
-                        viewCountText = "",
-                        itemCountText = o.optString("n").ifEmpty { null },
-                        channelId = o.optString("ci").ifEmpty { null },
-                    )
-                )
-            }
-        }
+        sessionPrefs = appCtx.getSharedPreferences("sparkytube_last_session", android.content.Context.MODE_PRIVATE)
+        jsonArrayToList(sp.getString("items", "[]")).forEach { userQueue.add(it) }
         var first = true
         viewModelScope.launch {
             androidx.compose.runtime.snapshotFlow { userQueue.toList() }.collect { list ->
                 if (first) { first = false; return@collect }
-                val arr = org.json.JSONArray()
-                list.forEach {
-                    arr.put(
-                        org.json.JSONObject()
-                            .put("v", it.videoId ?: "").put("p", it.playlistId ?: "")
-                            .put("t", it.title).put("c", it.channelName).put("th", it.thumbnailUrl)
-                            .put("d", it.durationText).put("n", it.itemCountText ?: "").put("ci", it.channelId ?: "")
-                    )
-                }
-                sp.edit().putString("items", arr.toString()).apply()
+                sp.edit().putString("items", listToJsonArray(list, 100).toString()).apply()
             }
         }
+    }
+
+    fun saveLastSession(positionMs: Long, durationMs: Long, musicMode: Boolean, isMini: Boolean) {
+        val sp = sessionPrefs ?: return
+        val vid = watchId ?: return
+        if (vid.isBlank()) return
+        val curQueue = queue
+        val qTitle = watchInfo?.queueTitle ?: restoredQueueTitle
+        val prevPos = sp.getLong("pos", 0L)
+        val prevVid = sp.getString("vid", null)
+        // Never overwrite a good saved position with 0 during initial buffering/reload.
+        val safePos = if (positionMs >= 3_000L) positionMs
+            else if (prevVid == vid && prevPos >= 3_000L) prevPos
+            else positionMs.coerceAtLeast(0L)
+        val safeDur = if (durationMs > 0L) durationMs else if (prevVid == vid) sp.getLong("dur", 0L) else 0L
+        sp.edit()
+            .putString("vid", vid)
+            .putString("title", watchTitle.ifBlank { watchInfo?.title.orEmpty() })
+            .putString("pl", watchPlaylistId ?: "")
+            .putLong("pos", safePos)
+            .putLong("dur", safeDur)
+            .putBoolean("music", musicMode)
+            .putBoolean("mini", isMini)
+            .putString("qtitle", qTitle ?: "")
+            .putString("queue", listToJsonArray(curQueue, 50).toString())
+            .putString("mtitle", autoMixTitle ?: "")
+            .putString("mix", listToJsonArray(autoMix, 50).toString())
+            .putString("rel", listToJsonArray(related, 30).toString())
+            .apply()
+    }
+
+    fun loadLastSession(): SavedSession? {
+        val sp = sessionPrefs ?: return null
+        val vid = sp.getString("vid", null)?.takeIf { it.isNotBlank() } ?: return null
+        return SavedSession(
+            videoId = vid,
+            title = sp.getString("title", "").orEmpty(),
+            playlistId = sp.getString("pl", "").orEmpty().ifBlank { null },
+            positionMs = sp.getLong("pos", 0L).coerceAtLeast(0L),
+            durationMs = sp.getLong("dur", 0L).coerceAtLeast(0L),
+            musicMode = sp.getBoolean("music", false),
+            isMini = sp.getBoolean("mini", false),
+            queueTitle = sp.getString("qtitle", "").orEmpty().ifBlank { null },
+            queue = jsonArrayToList(sp.getString("queue", null)),
+            autoMixTitle = sp.getString("mtitle", "").orEmpty().ifBlank { null },
+            autoMix = jsonArrayToList(sp.getString("mix", null)),
+            related = jsonArrayToList(sp.getString("rel", null)),
+        )
+    }
+
+    fun clearLastSession() {
+        sessionPrefs?.edit()?.clear()?.apply()
+    }
+
+    fun restoreSessionState(s: SavedSession) {
+        panelDismissed = false
+        watchId = s.videoId
+        watchTitle = s.title
+        watchPlaylistId = s.playlistId
+        restoredQueue = s.queue
+        restoredQueueTitle = s.queueTitle
+        autoMix = s.autoMix
+        autoMixTitle = s.autoMixTitle
+        related = s.related
+        watchOriginLabel = "Restored session"
+        watchVisible = !s.isMini
+        playerReady = false
+        loadWatch(s.videoId, s.playlistId, keepRestoredLists = true)
     }
 
     // what was played before, for the Previous button
@@ -263,7 +372,44 @@ class NavViewModel : ViewModel() {
     // the playlist / mix that was playing when a queued video cut in, so it carries on afterwards
     private class Resume(val playlistId: String, val items: List<HomeFeedItem>, val fromId: String?)
     private var resume: Resume? = null
-    val queue: List<HomeFeedItem> get() = watchInfo?.queue ?: emptyList()
+    val queue: List<HomeFeedItem>
+        get() = if (panelDismissed) emptyList()
+            else (watchInfo?.queue?.takeIf { it.isNotEmpty() } ?: restoredQueue)
+    val currentQueueTitle: String? get() = watchInfo?.queueTitle ?: restoredQueueTitle
+
+    fun removeFromPanel(item: HomeFeedItem) {
+        val targetKey = key(item) ?: return
+        val curInfo = watchInfo
+        if (curInfo != null && curInfo.queue.isNotEmpty()) {
+            watchInfo = curInfo.copy(queue = curInfo.queue.filterNot { key(it) == targetKey })
+        }
+        if (restoredQueue.isNotEmpty()) {
+            restoredQueue = restoredQueue.filterNot { key(it) == targetKey }
+        }
+        if (autoMix.isNotEmpty()) {
+            autoMix = autoMix.filterNot { key(it) == targetKey }
+        }
+    }
+
+    fun dismissPanel() {
+        panelDismissed = true
+        restoredQueue = emptyList()
+        restoredQueueTitle = null
+        autoMix = emptyList()
+        autoMixTitle = null
+        val curInfo = watchInfo
+        if (curInfo != null && curInfo.queue.isNotEmpty()) {
+            watchInfo = curInfo.copy(queue = emptyList(), queueTitle = null)
+        }
+        watchPlaylistId = null
+        sessionPrefs?.edit()
+            ?.putString("pl", "")
+            ?.putString("qtitle", "")
+            ?.putString("queue", "[]")
+            ?.putString("mtitle", "")
+            ?.putString("mix", "[]")
+            ?.apply()
+    }
 
     // the Mix YouTube offers under a plain video. Kept apart from [queue] so autoplay is untouched
     // 0..1 while the video is dragged down to the mini player, the watch page fades with it
@@ -278,6 +424,7 @@ class NavViewModel : ViewModel() {
             watchVisible = true
             return
         }
+        panelDismissed = false
         playerReady = false
         watchLive = false
         val cur = watchId
@@ -297,15 +444,23 @@ class NavViewModel : ViewModel() {
         watchPlaylistId = playlistId
         watchTitle = title
         watchInfo = null
+        restoredQueue = emptyList()
+        restoredQueueTitle = null
         autoMix = emptyList(); autoMixTitle = null
         related = emptyList()
         relatedToken = null
+        watchOriginLabel = when {
+            back -> "Previous video"
+            auto -> "Autoplay / Next"
+            playlistId != null -> "Playlist / Mix"
+            else -> "Selected video"
+        }
         watchVisible = true
 
         loadWatch(videoId, playlistId)
     }
 
-    private fun loadWatch(videoId: String, playlistId: String?) {
+    private fun loadWatch(videoId: String, playlistId: String?, keepRestoredLists: Boolean = false) {
         watchJob?.cancel()
         watchJob = viewModelScope.launch {
             // the stream gets the connection first: page text and related videos (about 600 KB each) follow once the
@@ -316,13 +471,24 @@ class NavViewModel : ViewModel() {
             if (watchId != videoId) return@launch
             val info = InnerTubeClient.fetchWatch(videoId, playlistId)
             if (watchId != videoId) return@launch
-            watchInfo = info
-            related = info.related
-            relatedToken = info.continuation
+            if (keepRestoredLists && info.error != null) return@launch
+            watchInfo = if (keepRestoredLists && info.queue.isEmpty() && restoredQueue.isNotEmpty()) {
+                info.copy(queue = restoredQueue, queueTitle = restoredQueueTitle)
+            } else {
+                info
+            }
+            if (info.queue.isNotEmpty()) {
+                restoredQueue = emptyList()
+                restoredQueueTitle = null
+            }
+            if (info.related.isNotEmpty() || !keepRestoredLists) {
+                related = info.related
+                relatedToken = info.continuation
+            }
             // plain video: show the Mix YouTube would, after the page itself is already up
-            if (playlistId == null && info.queue.isEmpty() && info.error == null) {
+            if (!panelDismissed && playlistId == null && info.queue.isEmpty() && info.error == null) {
                 val (items, title) = InnerTubeClient.fetchMix(videoId)
-                if (watchId == videoId && items.size > 1) { autoMix = items; autoMixTitle = title }
+                if (watchId == videoId && !panelDismissed && items.size > 1) { autoMix = items; autoMixTitle = title }
             }
         }
     }
@@ -334,7 +500,7 @@ class NavViewModel : ViewModel() {
             openWatch(videoId, title, null, false, false)
             playerReady = true
         } else if (watchJob?.isActive != true && (watchInfo == null || watchInfo?.error != null || related.isEmpty())) {
-            loadWatch(videoId, watchPlaylistId)
+            loadWatch(videoId, watchPlaylistId, keepRestoredLists = related.isNotEmpty() || autoMix.isNotEmpty() || restoredQueue.isNotEmpty())
         }
         watchVisible = shown
     }
@@ -344,7 +510,9 @@ class NavViewModel : ViewModel() {
         val id = watchId
         if (id != null) {
             val info = watchInfo
-            if (info == null || info.error != null || related.isEmpty()) loadWatch(id, watchPlaylistId)
+            if (info == null || info.error != null || related.isEmpty()) {
+                loadWatch(id, watchPlaylistId, keepRestoredLists = related.isNotEmpty() || autoMix.isNotEmpty() || restoredQueue.isNotEmpty())
+            }
         }
         pages.forEach { p -> if (p.feed.error != null || (p.feed.items.isEmpty() && !p.feed.loading)) p.feed.refresh() }
         listOf(subs).forEach { f -> if (f.error != null) f.refresh() }
@@ -352,15 +520,21 @@ class NavViewModel : ViewModel() {
 
     fun closeWatch() {
         resume = null
+        panelDismissed = false
+        restoredQueue = emptyList()
+        restoredQueueTitle = null
         playerReady = false
         watchLive = false
         watchVisible = false
         watchId = null
         watchInfo = null
+        watchSourceLabel = ""
+        watchOriginLabel = ""
         autoMix = emptyList(); autoMixTitle = null
         related = emptyList()
         relatedToken = null
         watchJob?.cancel()
+        clearLastSession()
     }
 
     fun loadMoreRelated() {
@@ -392,7 +566,7 @@ class NavViewModel : ViewModel() {
             q.getOrNull(i + 1)?.let { return it }
         }
         // plain video with a Mix under it: carry on inside the Mix, like the YouTube site does
-        if (q.isEmpty() && autoMix.isNotEmpty()) {
+        if (!panelDismissed && q.isEmpty() && autoMix.isNotEmpty()) {
             val i = autoMix.indexOfFirst { it.videoId == watchId }
             if (i >= 0) autoMix.getOrNull(i + 1)?.let { return it }
         }

@@ -205,6 +205,10 @@ object InnerTubeClient {
         val likeStatus: Int = 0, // 0 none, 1 liked, 2 disliked
         val commentsToken: String? = null,
         val isLive: Boolean = false,
+        val viewCount: String? = null,
+        val publishDate: String? = null,
+        val likeCount: String? = null,
+        val commentCount: String? = null,
     )
 
     /** Everything under the player on a watch page: title, channel, description and the related list. */
@@ -221,6 +225,8 @@ object InnerTubeClient {
             val date = text(primary?.optJSONObject("dateText"))
             val desc = secondary?.optJSONObject("attributedDescription")?.optString("content")?.takeIf { it.isNotBlank() }
                 ?: text(secondary?.optJSONObject("description"))
+            val likes = findLikeCount(root)
+            val comments = findCommentCount(root)
 
             val results = findFirst(root, "secondaryResults")
             val related = ArrayList<HomeFeedItem>()
@@ -242,6 +248,10 @@ object InnerTubeClient {
                 isLive = findFirst(primary, "liveBadge") != null || (primary?.toString()?.contains("BADGE_STYLE_TYPE_LIVE_NOW") == true),
                 queue = if (playlistId != null) parseQueue(root, playlistId) else emptyList(),
                 queueTitle = if (playlistId != null) findFirst(root, "playlist")?.optJSONObject("playlist")?.optString("title")?.takeIf { it.isNotBlank() } else null,
+                viewCount = views,
+                publishDate = date,
+                likeCount = likes,
+                commentCount = comments,
             )
             LogRecorder.d(TAG, "watch $videoId: title=${info.title != null}, channel=${info.channelName != null}, related=${info.related.size}")
             info
@@ -249,6 +259,43 @@ object InnerTubeClient {
             LogRecorder.w(TAG, "watch info failed for $videoId", e)
             WatchInfo(null, null, null, null, null, null, emptyList(), null, e.message ?: "couldn't load")
         }
+    }
+
+    private fun findLikeCount(root: JSONObject): String? {
+        runCatching {
+            val vm = findFirst(root, "segmentedLikeDislikeButtonViewModel")
+            val title = vm?.optJSONObject("likeButtonViewModel")
+                ?.optJSONObject("likeButtonViewModel")
+                ?.optJSONObject("toggleButtonViewModel")
+                ?.optJSONObject("toggleButtonViewModel")
+                ?.optJSONObject("defaultButtonViewModel")
+                ?.optJSONObject("buttonViewModel")
+                ?.optString("title")
+                ?.takeIf { it.isNotBlank() && !it.equals("like", true) }
+            if (title != null) return title
+            val seg = findFirst(root, "segmentedLikeDislikeButtonRenderer")
+            val legacy = text(seg?.optJSONObject("likeButton")?.optJSONObject("toggleButtonRenderer")?.optJSONObject("defaultText"))
+                ?.takeIf { it.isNotBlank() && !it.equals("like", true) }
+            if (legacy != null) return legacy
+        }
+        return null
+    }
+
+    private fun findCommentCount(root: JSONObject): String? {
+        runCatching {
+            val entry = findFirst(root, "commentsEntryPointHeaderRenderer")
+            text(entry?.optJSONObject("commentCount"))?.takeIf { it.isNotBlank() }?.let { return it }
+            val panels = root.optJSONArray("engagementPanels") ?: return null
+            for (i in 0 until panels.length()) {
+                val p = panels.optJSONObject(i)?.optJSONObject("engagementPanelSectionListRenderer") ?: continue
+                val id = p.optString("panelIdentifier")
+                if (id.contains("comment", ignoreCase = true)) {
+                    val hdr = p.optJSONObject("header")?.optJSONObject("engagementPanelTitleHeaderRenderer")
+                    text(hdr?.optJSONObject("contextualInfo"))?.takeIf { it.isNotBlank() }?.let { return it }
+                }
+            }
+        }
+        return null
     }
 
     // YouTube has moved the like state around over the years, so look in all the known places

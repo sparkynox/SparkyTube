@@ -174,7 +174,7 @@ fun AppHost(
             enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)) +
                 androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(280)) { it / 5 },
             exit = androidx.compose.animation.ExitTransition.None,
-        ) { WatchScreen(nav, onOpen = onOpen, onMore = onMore) }
+        ) { WatchScreen(nav, onOpen = onOpen, onMore = onMore, onDownload = onDownload) }
         menuItem?.let { VideoMenuSheet(it, nav, onDownload, onDismiss = { menuItem = null }) }
         // the native Shorts player covers everything, bars included
         if (nav.shortsViewerOpen) dev.sparkynox.sparkytube.ui.shorts.ShortsViewer(nav, onDownload = onDownload, onClose = { nav.closeShorts() })

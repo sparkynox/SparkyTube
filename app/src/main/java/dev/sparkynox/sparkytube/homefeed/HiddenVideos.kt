@@ -4,20 +4,78 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.mutableStateListOf
 
-// Videos marked "Not interested" and channels marked "Don't recommend channel".
+// Videos marked "Not interested", channels marked "Don't recommend channel",
+// custom muted keywords, and built-in AI brainrot / slop filtering.
 // Persisted locally so they stay hidden after app restarts and even when YouTube ignores feedback.
 object HiddenVideos {
     private const val PREFS_NAME = "sparky_hidden_videos"
     private const val KEY_VIDEOS = "video_ids"
     private const val KEY_CHANNELS = "channel_ids"
+    private const val KEY_CHANNEL_NAMES = "channel_names"
+    private const val KEY_MUTED_WORDS = "muted_words"
+    private const val KEY_BRAINROT_ON = "brainrot_filter_on"
     private const val MAX_VIDEOS = 2000
     private const val MAX_CHANNELS = 500
+    private const val MAX_WORDS = 200
 
     val ids = mutableStateListOf<String>()
     val channelIds = mutableStateListOf<String>()
+    val channelNames = mutableStateListOf<String>()
+    val mutedWords = mutableStateListOf<String>()
 
     @Volatile private var sp: SharedPreferences? = null
     @Volatile private var loaded = false
+    @Volatile var brainrotFilterEnabled: Boolean = true
+        private set
+
+    // Curated AI-brainrot / slop terms. Kept specific so normal AI/tech/coding videos are never hidden.
+    private val brainrotPhrases = listOf(
+        "italian brainrot",
+        "brainrot",
+        "brain rot",
+        "ai brainrot",
+        "ai slop",
+        "ai cat story",
+        "ai kitten",
+        "sad cat ai",
+        "ai storytime",
+        "skibidi",
+        "tung tung",
+        "tralalero",
+        "bombardino",
+        "bombardiro",
+        "crocodilo",
+        "ballerina cappuccina",
+        "lirili larila",
+        "brr brr patapim",
+        "chimpanzini bananini",
+        "sprunki",
+        "cocomelon",
+        "lankybox",
+        "elsagate",
+        "elsa gate",
+        "sigma edit",
+        "fanum tax",
+        "gyatt",
+        "only in ohio",
+        "ohio meme",
+        "rizzler",
+        "monster school",
+        "garten of banban",
+        "rainbow friends",
+        "huggy wuggy",
+        "siren head",
+        "scary teacher",
+        "#brainrot",
+        "#aibrainrot",
+        "#italianbrainrot",
+        "#aislop",
+        "#skibidi",
+        "#sprunki",
+        "#aicat",
+        "#gyatt",
+        "#rizzler",
+    )
 
     fun init(context: Context) {
         if (sp == null) sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -29,10 +87,34 @@ object HiddenVideos {
                 .split(',').filter { it.isNotBlank() }
             val savedChannels = prefs.getString(KEY_CHANNELS, "").orEmpty()
                 .split(',').filter { it.isNotBlank() }
+            val savedNames = prefs.getString(KEY_CHANNEL_NAMES, "").orEmpty()
+                .split('\n').map { it.trim().lowercase() }.filter { it.isNotBlank() }
+            val savedWords = prefs.getString(KEY_MUTED_WORDS, "").orEmpty()
+                .split('\n').map { it.trim().lowercase() }.filter { it.isNotBlank() }
+            brainrotFilterEnabled = prefs.getBoolean(KEY_BRAINROT_ON, true)
             if (ids.isEmpty() && savedVideos.isNotEmpty()) ids.addAll(savedVideos)
             if (channelIds.isEmpty() && savedChannels.isNotEmpty()) channelIds.addAll(savedChannels)
+            if (channelNames.isEmpty() && savedNames.isNotEmpty()) channelNames.addAll(savedNames)
+            if (mutedWords.isEmpty() && savedWords.isNotEmpty()) mutedWords.addAll(savedWords)
             loaded = true
         }
+    }
+
+    fun setBrainrotFilter(context: Context, enabled: Boolean) {
+        init(context)
+        brainrotFilterEnabled = enabled
+        sp?.edit()?.putBoolean(KEY_BRAINROT_ON, enabled)?.apply()
+    }
+
+    fun setMutedWords(context: Context, words: List<String>) {
+        init(context)
+        val clean = words.map { it.trim().lowercase() }.filter { it.isNotBlank() }.distinct().take(MAX_WORDS)
+        val snapshot = synchronized(this) {
+            mutedWords.clear()
+            mutedWords.addAll(clean)
+            mutedWords.joinToString("\n")
+        }
+        sp?.edit()?.putString(KEY_MUTED_WORDS, snapshot)?.apply()
     }
 
     fun hideVideo(context: Context?, videoId: String) {
@@ -48,29 +130,55 @@ object HiddenVideos {
         sp?.edit()?.putString(KEY_VIDEOS, snapshot)?.apply()
     }
 
-    fun hideChannel(context: Context?, channelId: String) {
-        if (channelId.isBlank()) return
+    fun hideChannel(context: Context?, channelId: String, channelName: String? = null) {
         context?.let { init(it) }
-        val snapshot = synchronized(this) {
-            if (!channelIds.contains(channelId)) {
-                channelIds.add(channelId)
-                while (channelIds.size > MAX_CHANNELS) channelIds.removeAt(0)
+        if (channelId.isNotBlank()) {
+            val snapshot = synchronized(this) {
+                if (!channelIds.contains(channelId)) {
+                    channelIds.add(channelId)
+                    while (channelIds.size > MAX_CHANNELS) channelIds.removeAt(0)
+                }
+                channelIds.joinToString(",")
             }
-            channelIds.joinToString(",")
+            sp?.edit()?.putString(KEY_CHANNELS, snapshot)?.apply()
         }
-        sp?.edit()?.putString(KEY_CHANNELS, snapshot)?.apply()
+        val normName = channelName?.trim()?.lowercase()?.takeIf { it.length >= 2 }
+        if (normName != null) {
+            val nameSnapshot = synchronized(this) {
+                if (!channelNames.contains(normName)) {
+                    channelNames.add(normName)
+                    while (channelNames.size > MAX_CHANNELS) channelNames.removeAt(0)
+                }
+                channelNames.joinToString("\n")
+            }
+            sp?.edit()?.putString(KEY_CHANNEL_NAMES, nameSnapshot)?.apply()
+        }
+    }
+
+    private fun matchesText(title: String, channel: String): Boolean {
+        val hay = (title + " " + channel).lowercase()
+        if (brainrotFilterEnabled) {
+            if (brainrotPhrases.any { hay.contains(it) }) return true
+        }
+        if (mutedWords.isNotEmpty() && mutedWords.any { hay.contains(it) }) return true
+        return false
     }
 
     fun isHidden(item: HomeFeedItem): Boolean {
         val vid = item.videoId
         val ch = item.channelId
+        val chName = item.channelName.trim().lowercase()
         if (vid != null && vid in ids) return true
         if (ch != null && ch in channelIds) return true
+        if (chName.isNotEmpty() && chName in channelNames) return true
+        if (matchesText(item.title, item.channelName)) return true
         return false
     }
 
     fun visible(items: List<HomeFeedItem>): List<HomeFeedItem> {
-        if (ids.isEmpty() && channelIds.isEmpty()) return items
+        if (!brainrotFilterEnabled && ids.isEmpty() && channelIds.isEmpty() && channelNames.isEmpty() && mutedWords.isEmpty()) {
+            return items
+        }
         return items.mapNotNull { item ->
             val ss = item.shortsShelf
             if (ss != null) {
@@ -83,7 +191,13 @@ object HiddenVideos {
                 return@mapNotNull if (filtered.isEmpty()) null else item.copy(shelf = sh.copy(items = filtered))
             }
             val post = item.post
-            if (post != null && post.channelId != null && post.channelId in channelIds) return@mapNotNull null
+            if (post != null) {
+                if (post.channelId != null && post.channelId in channelIds) return@mapNotNull null
+                val author = post.author.trim().lowercase()
+                if (author.isNotEmpty() && author in channelNames) return@mapNotNull null
+                if (matchesText(post.text, post.author)) return@mapNotNull null
+                return@mapNotNull item
+            }
             if (isHidden(item)) null else item
         }
     }

@@ -17,7 +17,7 @@ import android.content.Context
 object WatchHistoryStore {
 
     private const val PREFS_NAME = "sparkytube_watch_history"
-    private const val MIN_POSITION_MS = 10_000L
+    private const val MIN_POSITION_MS = 3_000L
     private const val END_BUFFER_MS = 15_000L
 
     private fun prefs(context: Context) =
