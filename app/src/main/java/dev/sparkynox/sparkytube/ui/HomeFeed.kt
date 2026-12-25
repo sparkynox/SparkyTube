@@ -298,19 +298,30 @@ internal fun VideoCard(item: HomeFeedItem, onOpen: () -> Unit, onMore: () -> Uni
             ) {
                 Box(Modifier.fillMaxWidth(progress.coerceAtMost(100) / 100f).height(3.dp).background(Color(0xFFFF0000)))
             }
-            // 18+ top left (yellow), Watched top right
+            // 18+ (yellow) and Members only (green) badges top left, Watched top right
             val is18 = remember(item.videoId, item.ageRestricted) { item.ageRestricted || dev.sparkynox.sparkytube.history.AgeRestrictedStore.has(ctx, item.videoId) }
             val seen = remember(item.videoId, item.watchedPercent, progress) {
                 progress >= 5 || dev.sparkynox.sparkytube.history.WatchHistoryStore.isWatched(ctx, item.videoId)
             }
-            if (is18) Text(
-                "18+",
-                Modifier.align(Alignment.TopStart).padding(8.dp)
-                    .clip(RoundedCornerShape(8.dp)).background(Color(0xFFFFC107))
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
-                color = Color.Black, fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.labelSmall,
-            )
+            if (is18 || item.membersOnly) Row(
+                Modifier.align(Alignment.TopStart).padding(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (is18) Text(
+                    "18+",
+                    Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFFFFC107))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                    color = Color.Black, fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                if (item.membersOnly) Text(
+                    "Members only",
+                    Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF2BA640))
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                    color = Color.White, fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
             if (seen) Text(
                 "Watched",
                 Modifier.align(Alignment.TopEnd).padding(8.dp)
