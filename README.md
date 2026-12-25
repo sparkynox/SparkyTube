@@ -2,14 +2,26 @@
 
 # ⚡ SparkyTube
 
-**A fast, ad-free, hackable YouTube client for Android.**
-Native player, a C++ audio engine, an anime upscaler, and plugins you can write in JS or Kotlin.
+**YouTube on Android, minus the ads.**
+Background play, downloads, a C++ audio engine and plugins you can write yourself.
+
+[![Latest release](https://img.shields.io/github/v/release/sparkynox/SparkyTube?style=for-the-badge)](https://github.com/sparkynox/SparkyTube/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/sparkynox/SparkyTube/total?style=for-the-badge)](https://github.com/sparkynox/SparkyTube/releases)
 
 [![CI Build](https://github.com/sparkynox/SparkyTube/actions/workflows/android-build.yml/badge.svg)](https://github.com/sparkynox/SparkyTube/actions/workflows/android-build.yml)
 ![Android 7.0+](https://img.shields.io/badge/Android-7.0%2B-3DDC84)
 ![License GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)
 
 </div>
+
+## 🆕 New in v2.8
+
+- Feedback / Report inside Settings
+- Optional usage and crash analytics (Accept or Decline, the app works either way)
+- Mini player, autoplay and freeze fixes, better downloads
+- Developer Options and experimental fallback servers
+
+Details: [`RELEASE_NOTES.md`](RELEASE_NOTES.md) · [`CHANGELOG.md`](CHANGELOG.md)
 
 ---
 
@@ -19,6 +31,7 @@ Native player, a C++ audio engine, an anime upscaler, and plugins you can write 
 - 🚫 **No ads.** About 53,000 ad, tracker and anti-adblock domains (EasyList, EasyPrivacy, Anti-Adblock Warning Removal List), plus a C++ filter engine for the path and wildcard rules, plus YouTube-specific rules
 - 🎬 **Native ExoPlayer (Media3)** inside a clean Jetpack Compose UI: Home, Watch, Search, Library
 - 🎵 **Background audio, audio mode and Picture-in-Picture**
+- 🚷 **SponsorBlock** skips sponsor segments
 - ⏭️ **Autoplay and queue**: plays your queue first, then the playlist, then the next related video
 - 🕘 **Watch history keeps working** even when the app is in the background
 - ⬇️ **Downloads** with parallel segments, reserved disk space and resume after a retry
@@ -55,7 +68,7 @@ Scales low-resolution anime up (1.5x or 2x, never above 1080p) and runs a GPU pa
 
 Grab the latest APK from the [Releases](https://github.com/sparkynox/SparkyTube/releases) page, or from the artifact of a CI run in the [Actions](https://github.com/sparkynox/SparkyTube/actions) tab. Android 7.0 (API 24) or newer.
 
-What's new: [`RELEASE_NOTES_v2.4.md`](RELEASE_NOTES_v2.4.md) · full history: [`CHANGELOG.md`](CHANGELOG.md)
+Pick **arm64** for most phones, **armv7** for older ones.
 
 ---
 
@@ -88,6 +101,7 @@ The APK ends up in `app/build/outputs/apk/`.
 | `.../history`, `.../download`, `.../logs` | Background history, downloads, crash and session logs |
 | `app/src/main/cpp` | C++: audio engine, filter engine, crash catcher, file io, signature check |
 | `app/src/main/assets` | Block lists, injected JS/CSS, plugin runtime |
+| `.../telemetry` | Optional analytics and Feedback / Report |
 | `tools/` | Block list updater, remote config signing |
 | `plugins-examples/` | Example plugins (JS and Kotlin) |
 
