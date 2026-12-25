@@ -47,10 +47,13 @@ object LazyAria {
         paused[base.trimEnd('/')] = android.os.SystemClock.elapsedRealtime() + 10 * 60_000
     }
 
-    // that server's links didn't play, leave it alone for a while
-    fun failed(videoId: String): Boolean {
-        val base = served.remove(videoId) ?: return false
-        rest(base)
+    // that server's links didn't play, leave it alone for a while (never pause it for an unrelated extractor's 403)
+    fun failed(videoId: String, failingUrl: String? = null): Boolean {
+        val base = served[videoId] ?: return false
+        val cleanBase = base.trimEnd('/')
+        if (!failingUrl.isNullOrBlank() && !failingUrl.startsWith(cleanBase)) return false
+        served.remove(videoId)
+        rest(cleanBase)
         LogRecorder.w("LazyAria", "stream refused, that server is skipped for 10 min")
         return true
     }

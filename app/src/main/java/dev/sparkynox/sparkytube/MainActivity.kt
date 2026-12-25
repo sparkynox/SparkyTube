@@ -232,6 +232,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private var userPickedQuality = false
     private var bufferingSinceMs = 0L
     private var lastSmartSwitchAt = 0L
+    private var lastSmartDowngradeAt = 0L
+    private var stableFastSinceMs = 0L
+    private var stableCandidateRes = 0
     private var currentDurationMs = 0L
     private var pendingUpgrade: Pair<String, StreamExtractor.ResolvedStream>? = null
     // Bumped on every resolveAndPlayNative() call -- if a slower, older
@@ -270,6 +273,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             maybePrefetchNextVideo()
             maybeSkipSponsorSegment()
             maybeSmartDowngradeQuality()
+            maybeSmartUpgradeQuality()
             maybeSaveWatchPosition()
             updateDownloadCard()
             updatePluginSnapshot()
@@ -386,10 +390,14 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         }
     }
 
+    private var playSeq = 0
+
     // autoplay sometimes lands paused at 0:00 with everything loaded
-    private fun kickIfStuckPaused(id: String) {
+    private fun kickIfStuckPaused(id: String, seq: Int) {
+        if (seq != playSeq) return
         val c = mediaController ?: return
         if (id != controllerVideoId || userInitiatedPause || !isNativePlaybackActive) return
+        if (c.playerError != null) return // errored source: never re-prepare a refused URL in a loop
         if (c.playWhenReady && c.playbackState != Player.STATE_IDLE) return
         if (c.currentMediaItem == null) return
         dev.sparkynox.sparkytube.logs.LogRecorder.w("Player", "new video sat paused (state ${c.playbackState}), starting it")
@@ -398,19 +406,23 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     }
 
     // audio runs but no picture came: give the surface back to the player and nudge it
-    private fun checkFirstFrame(id: String, tries: Int) {
+    private fun checkFirstFrame(id: String, tries: Int, seq: Int) {
+        if (seq != playSeq) return
         if (id != lastResolvedVideoId || firstFrameSeen || !isNativePlaybackActive || isMusicModeActive) return
         val c = mediaController ?: return
+        if (c.playerError != null) return
         if (c.playbackState != Player.STATE_READY || !c.playWhenReady) {
-            if (tries < 5) pollHandler.postDelayed({ checkFirstFrame(id, tries + 1) }, 2000L)
+            if (tries < 5) pollHandler.postDelayed({ checkFirstFrame(id, tries + 1, seq) }, 2000L)
             return
         }
         dev.sparkynox.sparkytube.logs.LogRecorder.w("Player", "no first frame after ready, rebinding the surface (try ${tries + 1})")
         val p = binding.exoPlayerView.player
         binding.exoPlayerView.player = null
         binding.exoPlayerView.player = p
-        c.seekTo(c.currentPosition)
-        if (tries < 3) pollHandler.postDelayed({ checkFirstFrame(id, tries + 1) }, 2500L)
+        if (dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond() > 350_000L) {
+            c.seekTo(c.currentPosition)
+        }
+        if (tries < 3) pollHandler.postDelayed({ checkFirstFrame(id, tries + 1, seq) }, 2500L)
     }
 
     private fun maybeSaveWatchPosition() {
@@ -588,6 +600,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         if (playbackState == Player.STATE_BUFFERING) {
                             if (bufferingSinceMs == 0L) bufferingSinceMs = android.os.SystemClock.elapsedRealtime()
+                            stableFastSinceMs = 0L
+                            stableCandidateRes = 0
                         } else {
                             bufferingSinceMs = 0L
                         }
@@ -649,7 +663,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                         }
                         val failedVideoId = lastResolvedVideoId
                         val failedTitle = mediaController?.mediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() } ?: nav.watchTitle
-                        if (failedVideoId != null && dev.sparkynox.sparkytube.extractor.LazyAria.failed(failedVideoId)) {
+                        val failingUrl = mediaController?.currentMediaItem?.localConfiguration?.uri?.toString()
+                        if (failedVideoId != null && dev.sparkynox.sparkytube.extractor.LazyAria.failed(failedVideoId, failingUrl)) {
                             rememberSpot(failedVideoId)
                             dev.sparkynox.sparkytube.extractor.StreamExtractor.invalidate(failedVideoId)
                             keepMiniOnce = isMiniPlayerActive
@@ -674,7 +689,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                             val refusedBy = generateSequence<Throwable>(error) { it.cause }
                                 .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
                             if (refusedBy != null && refusedBy.responseCode in listOf(403, 410, 429)) {
-                                dev.sparkynox.sparkytube.extractor.LazyLunoResolver.onRefused(failedVideoId)
+                                dev.sparkynox.sparkytube.extractor.LazyLunoResolver.onRefused(failedVideoId, failingUrl)
                                 // age-gated and googlevideo said no: re-resolving gives the same answer, YouTube's own signed-in page plays it
                                 if (dev.sparkynox.sparkytube.history.AgeRestrictedStore.has(this@MainActivity, failedVideoId) &&
                                     dev.sparkynox.sparkytube.auth.Session.loggedIn
@@ -696,6 +711,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                             // failing) or we don't know which video it
                             // was -- move on instead of sitting frozen.
                             consecutivePlayerErrorCount = 0
+                            playSeq++
                             dev.sparkynox.sparkytube.logs.LogRecorder.w("Player", "gave up on ${failedVideoId} after repeated errors (autoplay=$lastOpenAuto): ${error.errorCodeName}")
                             if (!lastOpenAuto && failedVideoId != null) {
                                 // you tapped this video, so another one must not start by itself: stay and offer a retry
@@ -2888,6 +2904,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         if (nextIdx < 0) return
 
         lastSmartSwitchAt = now
+        lastSmartDowngradeAt = now
+        stableFastSinceMs = 0L
+        stableCandidateRes = 0
         bufferingSinceMs = now
         dev.sparkynox.sparkytube.logs.LogRecorder.i(
             "SmartAuto",
@@ -2895,6 +2914,91 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         )
         applyQuality(nextIdx, fromSmartAuto = true)
         android.widget.Toast.makeText(this, "Switched to ${next.label} (slow network)", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    /** Smart Auto: when playback stays smooth and measured speed holds comfortably above a higher rung
+     *  (480p -> 720p -> 1080p), automatically upgrade without ping-ponging. */
+    private fun maybeSmartUpgradeQuality() {
+        if (userPickedQuality || !isNativePlaybackActive || isLiveStream || isResolving ||
+            dev.sparkynox.sparkytube.settings.SettingsPrefs.isDataSaverEnabled(this)
+        ) {
+            stableFastSinceMs = 0L
+            stableCandidateRes = 0
+            return
+        }
+        val c = mediaController ?: return
+        if (c.playbackState != Player.STATE_READY || !c.playWhenReady || userInitiatedPause || c.playerError != null) {
+            stableFastSinceMs = 0L
+            stableCandidateRes = 0
+            return
+        }
+        if (currentQualities.size <= 1) return
+
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastSmartSwitchAt < 10_000L) return
+        if (lastSmartDowngradeAt > 0L && now - lastSmartDowngradeAt < 30_000L) return
+
+        val bufferedAheadMs = (c.bufferedPosition - c.currentPosition).coerceAtLeast(0L)
+        if (bufferedAheadMs < 4_000L) {
+            stableFastSinceMs = 0L
+            stableCandidateRes = 0
+            return
+        }
+
+        val curIdx = currentQualities.indexOfFirst { it.label == currentQualityLabel }
+        if (curIdx < 0) return
+        val cur = currentQualities[curIdx]
+        if (cur.resolutionValue >= 1080) {
+            stableFastSinceMs = 0L
+            stableCandidateRes = 0
+            return
+        }
+
+        val bps = dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond()
+        if (bps <= 0L) {
+            stableFastSinceMs = 0L
+            stableCandidateRes = 0
+            return
+        }
+
+        // Require ~1.35x headroom above the target resolution's floor before considering an upgrade.
+        val candidate = currentQualities
+            .filter { it.resolutionValue in (cur.resolutionValue + 1)..1080 }
+            .filter { bps >= dev.sparkynox.sparkytube.extractor.StreamExtractor.minBytesPerSecFor(it.resolutionValue) * 135 / 100 }
+            .maxWithOrNull(compareBy<StreamExtractor.QualityOption> { it.resolutionValue }.thenBy { it.audioUrl == null })
+        if (candidate == null) {
+            stableFastSinceMs = 0L
+            stableCandidateRes = 0
+            return
+        }
+
+        if (stableFastSinceMs == 0L || stableCandidateRes == 0) {
+            stableFastSinceMs = now
+            stableCandidateRes = candidate.resolutionValue
+            return
+        }
+        // Only jump up to a resolution that stayed supported for the full stability window (no spike jumps).
+        val targetRes = minOf(candidate.resolutionValue, stableCandidateRes)
+        stableCandidateRes = targetRes
+        val stableMs = now - stableFastSinceMs
+        if (stableMs < 8_000L) return
+
+        val next = currentQualities
+            .filter { it.resolutionValue == targetRes }
+            .maxByOrNull { it.audioUrl == null }
+            ?: return
+        val nextIdx = currentQualities.indexOf(next)
+        if (nextIdx < 0) return
+
+        lastSmartSwitchAt = now
+        stableFastSinceMs = 0L
+        stableCandidateRes = 0
+        dev.sparkynox.sparkytube.logs.LogRecorder.i(
+            "SmartAuto",
+            "upgrade ${cur.label} -> ${next.label} (stable=${stableMs}ms, speed=${bps / 1024} KB/s)",
+        )
+        applyQuality(nextIdx, fromSmartAuto = true)
+        android.widget.Toast.makeText(this, "Switched to ${next.label}", android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private fun showQualityPicker() {
@@ -3056,12 +3160,13 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         userInitiatedPause = false
         playStartedAt = android.os.SystemClock.elapsedRealtime()
         controller.play()
+        val seq = ++playSeq
         if (!videoId.isNullOrBlank()) for (wait in longArrayOf(1500L, 4000L, 9000L)) {
-            pollHandler.postDelayed({ kickIfStuckPaused(videoId) }, wait)
+            pollHandler.postDelayed({ kickIfStuckPaused(videoId, seq) }, wait)
         }
         firstFrameSeen = false
         endStuckTicks = 0
-        if (!videoId.isNullOrBlank()) pollHandler.postDelayed({ checkFirstFrame(videoId, 0) }, 3000L)
+        if (!videoId.isNullOrBlank()) pollHandler.postDelayed({ checkFirstFrame(videoId, 0, seq) }, 3000L)
 
         // Fresh media item just got set -- reset the save-throttle counter
         // so the next periodic save happens ~5s into THIS video, not
@@ -4493,6 +4598,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
             userPickedQuality = false
             bufferingSinceMs = 0L
+            lastSmartDowngradeAt = 0L
+            stableFastSinceMs = 0L
+            stableCandidateRes = 0
             pendingUpgrade = null
             currentDurationMs = resolved.durationSeconds * 1000L
             currentQualities = resolved.availableQualities
@@ -4625,6 +4733,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                         val lowerIdx = currentQualities.indexOf(lower)
                         if (lowerIdx >= 0) {
                             lastSmartSwitchAt = android.os.SystemClock.elapsedRealtime()
+                            lastSmartDowngradeAt = lastSmartSwitchAt
+                            stableFastSinceMs = 0L
+                            stableCandidateRes = 0
                             bufferingSinceMs = lastSmartSwitchAt
                             dev.sparkynox.sparkytube.logs.LogRecorder.i(
                                 "SmartAuto", "upgrade revealed lower ${lower.label} while buffering on ${curRes}p, switching",
@@ -4700,7 +4811,11 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         isLiveStream = false
         nav.watchLive = false
         pendingUpgrade = null
+        playSeq++
         bufferingSinceMs = 0L
+        lastSmartDowngradeAt = 0L
+        stableFastSinceMs = 0L
+        stableCandidateRes = 0
         currentDurationMs = 0L
         userPickedQuality = false
         miniAnimator?.cancel()

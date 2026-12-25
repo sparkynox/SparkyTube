@@ -25,16 +25,27 @@ object LazyLunoResolver {
     // IOS is not asked any more: its urls are a ~1 MiB preview that googlevideo cuts with a 403
     private val UPGRADE_CLIENTS = listOf("VISIONOS", "ANDROID_VR")
 
-    // googlevideo refused the streams of these videos: no direct clients for 10 minutes, NewPipe covers them
+    // googlevideo refused the streams of these videos: no direct clients for 10 minutes
     private val refused = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val signedInTried = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val signedInRefused = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
-    fun onRefused(videoId: String) {
-        refused[videoId] = System.currentTimeMillis() + 10 * 60_000
+    fun onRefused(videoId: String, failingUrl: String? = null) {
+        val until = System.currentTimeMillis() + 10 * 60_000
+        refused[videoId] = until
         fastStreams.remove(videoId)
-        LogRecorder.i(TAG, "googlevideo refused the streams of $videoId, direct clients skipped for 10 min")
+        val hasPot = failingUrl?.contains("pot=") == true
+        if (hasPot || isSignedInTried(videoId)) {
+            signedInRefused[videoId] = until
+            LogRecorder.i(TAG, "googlevideo refused signed-in/PO-token stream of $videoId, skipping LazyLuno for 10 min")
+        } else {
+            LogRecorder.i(TAG, "googlevideo refused the streams of $videoId, direct clients skipped for 10 min")
+        }
     }
 
     private fun isRefused(videoId: String) = (refused[videoId] ?: 0L) > System.currentTimeMillis()
+    private fun isSignedInTried(videoId: String) = (signedInTried[videoId] ?: 0L) > System.currentTimeMillis()
+    private fun isSignedInRefused(videoId: String) = (signedInRefused[videoId] ?: 0L) > System.currentTimeMillis()
 
     private fun visitorFor(ctx: Context): String =
         dev.sparkynox.sparkytube.auth.Session.visitorData ?: PoTokenService.visitorDataBlocking(ctx) ?: ""
@@ -86,11 +97,14 @@ object LazyLunoResolver {
         var vd = ""
         var playerTok = ""
         if (useClients == "AGE") {
+            signedInTried[videoId] = System.currentTimeMillis() + 10 * 60_000
             // signed in: googlevideo ties the streaming token to the account id (the part before "||" of the datasync id),
             // a token made for the visitor gets a 403 on signed-in urls
             val accountId = dev.sparkynox.sparkytube.auth.Session.dataSyncId?.substringBefore("||")?.takeIf { it.isNotBlank() }
             PoTokenService.forVideo(ctx, videoId, accountId)?.let { (v, pt, gvs) -> vd = v; playerTok = pt; pot = gvs }
-            LogRecorder.i(TAG, "age-restricted $videoId, PO token ${if (pot != null) "ready" else "not available"} (${if (accountId != null) "account" else "visitor"} bound)")
+            LogRecorder.i(TAG, "signed-in PO token ${if (pot != null) "ready" else "not available"} for $videoId (${if (accountId != null) "account" else "visitor"} bound)")
+        } else if (cookie.isEmpty() && (useClients == "MWEB" || useClients == "WEB" || useClients.isEmpty())) {
+            PoTokenService.ready()?.let { (v, gvs) -> vd = v; pot = gvs }
         }
         val raw = try {
             LazyLuno.resolveJson(videoId, cookie, "en", Locale.getDefault().country.ifBlank { "US" }, useClients, vd, playerTok)
@@ -324,6 +338,9 @@ object LazyLunoResolver {
             resolve(ctx, videoId, LIVE_CLIENTS)?.let { return it }
             return resolve(ctx, videoId, "")
         }
+        if (isRefused(videoId)) {
+            return if (!isSignedInRefused(videoId)) rescueSignedIn(ctx, videoId) else null
+        }
         // the direct clients are asked at the same time, the very first one with a playable quality wins immediately
         val fast = race(ctx, videoId, RACE_CLIENTS)
         if (fast != null) {
@@ -333,13 +350,19 @@ object LazyLunoResolver {
             val needMore = !dataSaver && fastStreams.containsKey(videoId) && (fast.availableQualities.size <= 1 || best < MAX_WANTED)
             return if (needMore) fast.copy(partial = true) else fast
         }
-        // nobody had a stream: the whole cascade once, then the rescue clients (signed in + PO token, TV and web ones)
+        // Direct clients failed (common when YouTube demands login + PO token on a bot-flagged IP).
+        // Signed-in users go straight to the account-bound PO token + TV/MWEB path instead of MWEB pot=0.
+        if (!isSignedInRefused(videoId)) {
+            rescueSignedIn(ctx, videoId)?.let { return it }
+            if (isSignedInTried(videoId)) return null
+        }
+        // Anonymous user: try the remaining cascade, then rescue clients (TV before MWEB).
         resolve(ctx, videoId, "")?.let { if (it.isLive) markLive(videoId); return it }
-        return race(ctx, videoId, RESCUE_CLIENTS) ?: rescueSignedIn(ctx, videoId)
+        return race(ctx, videoId, RESCUE_CLIENTS)
     }
 
     private val RACE_CLIENTS = listOf("ANDROID_APP", "ANDROID_VR", "VISIONOS")
-    private val RESCUE_CLIENTS = listOf("TV_SAMSUNG", "TVHTML5_SIMPLY", "MWEB", "WEB_CREATOR", "IOS", "TVHTML5")
+    private val RESCUE_CLIENTS = listOf("TV_SAMSUNG", "TVHTML5_SIMPLY", "TVHTML5", "IOS", "WEB_CREATOR", "MWEB")
     private val racePool = java.util.concurrent.Executors.newCachedThreadPool()
 
     /**
