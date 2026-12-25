@@ -23,10 +23,18 @@ object Session {
 
     private fun stored(key: String) = sp.getString(key, null)?.ifBlank { null }
 
+    // CookieManager.removeAllCookies runs asynchronously; prefer stored("cookie") while restoring
+    // so an immediate feed request after account switch/start never sends the previous account's cookies.
+    @Volatile private var restoringUntil = 0L
+
+    private fun sapisidOf(header: String): String? =
+        cookieValue(header, "SAPISID") ?: cookieValue(header, "__Secure-3PAPISID")
+
     val cookie: String?
         get() {
+            if (android.os.SystemClock.elapsedRealtime() < restoringUntil) return stored("cookie")
             val live = runCatching { CookieManager.getInstance().getCookie(ORIGIN) }.getOrNull()
-            return if (live != null && cookieValue(live, "SAPISID") != null) live else stored("cookie")
+            return if (live != null && sapisidOf(live) != null) live else stored("cookie")
         }
 
     val visitorData: String? get() = stored("visitor")
@@ -45,9 +53,10 @@ object Session {
 
     val loggedIn: Boolean get() = sapisid() != null
 
-    fun sapisid(): String? = cookie?.let { cookieValue(it, "SAPISID") ?: cookieValue(it, "__Secure-3PAPISID") }
+    fun sapisid(): String? = cookie?.let { sapisidOf(it) }
 
     fun save(cookie: String, visitor: String, sync: String, clientVersion: String) {
+        restoringUntil = 0L
         sp.edit()
             .putString("cookie", cookie)
             .putString("visitor", visitor)
@@ -64,7 +73,7 @@ object Session {
 
     fun snapshot(): Snapshot? {
         val c = cookie ?: return null
-        if (cookieValue(c, "SAPISID") == null && cookieValue(c, "__Secure-3PAPISID") == null) return null
+        if (sapisidOf(c) == null) return null
         return Snapshot(
             c, visitorData.orEmpty(), dataSyncId.orEmpty(), clientVersion.orEmpty(),
             accountName, accountHandle, accountPhoto,
@@ -73,6 +82,7 @@ object Session {
 
     /** Makes [a] the signed-in account: stored fields plus the WebView cookie jar. */
     fun restore(a: Snapshot) {
+        restoringUntil = android.os.SystemClock.elapsedRealtime() + 5_000L
         sp.edit().clear()
             .putString("cookie", a.cookie)
             .putString("visitor", a.visitor)
@@ -85,14 +95,18 @@ object Session {
         runCatching {
             val cm = CookieManager.getInstance()
             cm.removeAllCookies {
-                a.cookie.split(";").map { it.trim() }.filter { it.contains("=") }.forEach { pair ->
-                    val name = pair.substringBefore("=")
-                    val domain = if (name.startsWith("__Host-")) "" else "; Domain=.youtube.com"
-                    cm.setCookie(ORIGIN, "$pair$domain; Path=/; Secure; Max-Age=31536000")
+                try {
+                    a.cookie.split(";").map { it.trim() }.filter { it.contains("=") }.forEach { pair ->
+                        val name = pair.substringBefore("=")
+                        val domain = if (name.startsWith("__Host-")) "" else "; Domain=.youtube.com"
+                        cm.setCookie(ORIGIN, "$pair$domain; Path=/; Secure; Max-Age=31536000")
+                    }
+                    cm.flush()
+                } finally {
+                    restoringUntil = 0L
                 }
-                cm.flush()
             }
-        }
+        }.onFailure { restoringUntil = 0L }
     }
 
     /**
@@ -118,10 +132,11 @@ object Session {
 
     /** True when the WebView jar has a YouTube login. */
     fun jarLoggedIn(): Boolean = runCatching {
-        CookieManager.getInstance().getCookie(ORIGIN)?.let { cookieValue(it, "SAPISID") != null } == true
+        CookieManager.getInstance().getCookie(ORIGIN)?.let { sapisidOf(it) != null } == true
     }.getOrDefault(false)
 
     fun logout() {
+        restoringUntil = 0L
         sp.edit().clear().apply()
         // the WebView shares this cookie jar, so it is logged out as well
         runCatching {
