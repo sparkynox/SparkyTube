@@ -126,8 +126,32 @@ fun HomeFeedScreen(
                 if (vm.items.isEmpty()) item(key = "error") { ErrorCard(msg) { vm.refresh() } }
             }
 
-            items(dev.sparkynox.sparkytube.homefeed.HiddenVideos.visible(vm.items), key = { it.videoId ?: it.playlistId ?: it.title }) { item ->
-                VideoCard(item, onOpen = { onOpen(item) }, onMore = { onMore(item) }, modifier = Modifier.animateItem())
+            val visibleItems = dev.sparkynox.sparkytube.homefeed.HiddenVideos.visible(vm.items)
+            if (vm.isTrendingSelected && visibleItems.isNotEmpty()) {
+                val shelfVideos = visibleItems.filter { it.videoId != null && it.playlistId == null && it.shortsShelf == null && it.shelf == null && it.post == null }.take(6)
+                val shelfIds = shelfVideos.mapNotNull { it.videoId }.toSet()
+                if (shelfVideos.size >= 2) {
+                    item(key = "trending-shelf") {
+                        VideoShelf(
+                            dev.sparkynox.sparkytube.homefeed.ShelfData("Trending now", "Popular right now • separate from your feed", shelfVideos),
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                    items(
+                        visibleItems.filterNot { it.videoId != null && it.playlistId == null && it.videoId in shelfIds },
+                        key = { it.videoId ?: it.playlistId ?: it.title },
+                    ) { item ->
+                        VideoCard(item, onOpen = { onOpen(item) }, onMore = { onMore(item) }, modifier = Modifier.animateItem())
+                    }
+                } else {
+                    items(visibleItems, key = { it.videoId ?: it.playlistId ?: it.title }) { item ->
+                        VideoCard(item, onOpen = { onOpen(item) }, onMore = { onMore(item) }, modifier = Modifier.animateItem())
+                    }
+                }
+            } else {
+                items(visibleItems, key = { it.videoId ?: it.playlistId ?: it.title }) { item ->
+                    VideoCard(item, onOpen = { onOpen(item) }, onMore = { onMore(item) }, modifier = Modifier.animateItem())
+                }
             }
 
             if (vm.loadingMore) item(key = "more") {
