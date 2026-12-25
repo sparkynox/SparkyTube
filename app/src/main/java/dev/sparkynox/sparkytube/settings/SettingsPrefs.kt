@@ -54,6 +54,7 @@ object SettingsPrefs {
     private const val KEY_MUSIC_MODE_ACTIVE = "music_mode_active"
     private const val KEY_INNERTUBE_HISTORY = "innertube_history_enabled"
     private const val KEY_WEBVIEW_HISTORY = "webview_history_enabled"
+    private const val KEY_FULLSCREEN_RESIZE_MODE = "fullscreen_resize_mode"
 
     @Volatile
     private var migrated = false
@@ -502,5 +503,22 @@ object SettingsPrefs {
 
     fun setWebViewHistoryEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_WEBVIEW_HISTORY, enabled).apply()
+    }
+
+    /** Fullscreen video scaling mode selected from the player's Compose settings sheet. */
+    enum class FullscreenResizeMode(val label: String, val subtitle: String) {
+        FIT("Fit", "Shows whole video, keeps aspect ratio"),
+        ZOOM("Zoom", "Crops edges to fill screen"),
+        STRETCH("Stretch", "Stretches video to fill screen"),
+        FILL("Fill", "Fills width, keeps aspect ratio"),
+    }
+
+    fun getFullscreenResizeMode(context: Context): FullscreenResizeMode {
+        val raw = prefs(context).getString(KEY_FULLSCREEN_RESIZE_MODE, FullscreenResizeMode.ZOOM.name)
+        return FullscreenResizeMode.entries.firstOrNull { it.name == raw } ?: FullscreenResizeMode.ZOOM
+    }
+
+    fun setFullscreenResizeMode(context: Context, mode: FullscreenResizeMode) {
+        prefs(context).edit().putString(KEY_FULLSCREEN_RESIZE_MODE, mode.name).apply()
     }
 }
