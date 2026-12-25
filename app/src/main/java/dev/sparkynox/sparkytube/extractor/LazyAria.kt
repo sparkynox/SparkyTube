@@ -13,10 +13,21 @@ object LazyAria {
         // yt-dlp on half a core takes a while to answer the first time
         .readTimeout(60, TimeUnit.SECONDS).callTimeout(70, TimeUnit.SECONDS).build()
 
+    private val served = java.util.Collections.synchronizedSet(HashSet<String>())
+    @Volatile private var pausedUntil = 0L
+
+    // the server's links didn't play. leave it alone for a while instead of skipping every video
+    fun failed(videoId: String): Boolean {
+        if (!served.remove(videoId)) return false
+        pausedUntil = android.os.SystemClock.elapsedRealtime() + 10 * 60_000
+        LogRecorder.w("LazyAria", "stream refused, using the normal extractor for 10 min")
+        return true
+    }
+
     // blocking. null = off or failed, the normal extractor takes over
     fun resolve(ctx: Context, videoId: String): StreamExtractor.ResolvedStream? {
         val prefs = ctx.getSharedPreferences("developer", Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("aria_on", false)) return null
+        if (!prefs.getBoolean("aria_on", false) || android.os.SystemClock.elapsedRealtime() < pausedUntil) return null
         val base = prefs.getString("aria_url", "").orEmpty().trimEnd('/')
         if (base.isEmpty()) return null
         return try {
@@ -25,6 +36,7 @@ object LazyAria {
             val qualities = java.util.concurrent.CopyOnWriteArrayList(parse(base, json))
             if (json.optBoolean("more")) addRest("$url&full=1", base, qualities)
             val pick = qualities.firstOrNull { it.resolutionValue <= 360 } ?: qualities.last()
+            served.add(videoId)
             LogRecorder.i("LazyAria", "ok, ${qualities.size} qualities ($videoId)")
             StreamExtractor.ResolvedStream(
                 url = pick.url,
