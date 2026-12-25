@@ -628,6 +628,14 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                             return
                         }
                         val failedVideoId = lastResolvedVideoId
+                        if (failedVideoId != null && dev.sparkynox.sparkytube.extractor.LazyAria.failed(failedVideoId)) {
+                            rememberSpot(failedVideoId)
+                            dev.sparkynox.sparkytube.extractor.StreamExtractor.invalidate(failedVideoId)
+                            lastResolvedVideoId = null
+                            resolveAndPlayNative(failedVideoId, fallbackTitle = "")
+                            lastResolvedVideoId = failedVideoId
+                            return
+                        }
                         if (failedVideoId != null && failedVideoId == lastErroredVideoId) {
                             consecutivePlayerErrorCount++
                         } else {
