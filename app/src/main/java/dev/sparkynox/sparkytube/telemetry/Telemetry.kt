@@ -11,9 +11,9 @@ import org.json.JSONObject
 
 object Telemetry {
     // your panel host, no slash at the end. never put the admin path here
-    const val PANEL = "https://CHANGE-ME"
+    const val PANEL = "https://zlsgs4p8tf.apps.bot-hosting.cloud"
 
-    val ready get() = !PANEL.contains("CHANGE-ME")
+    val ready get() = !PANEL.contains("dummyapi.com")
     val http = OkHttpClient()
     private var startedAt = 0L
     private var lastVideo = ""
