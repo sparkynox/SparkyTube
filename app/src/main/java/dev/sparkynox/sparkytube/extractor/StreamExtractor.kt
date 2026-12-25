@@ -302,14 +302,15 @@ object StreamExtractor {
             extractor.fetchPage()
 
             val related = extractor.relatedItems ?: return@withContext emptyList()
-            related.items.mapNotNull { item ->
-                val itemUrl = item.url ?: return@mapNotNull null
+            related.getItems().mapNotNull { item ->
+                val itemUrl = item.url
+                if (itemUrl.isBlank()) return@mapNotNull null
                 val relatedVideoId = extractRelatedVideoId(itemUrl) ?: return@mapNotNull null
                 val duration = (item as? org.schabi.newpipe.extractor.stream.StreamInfoItem)?.duration ?: 0L
                 val uploader = (item as? org.schabi.newpipe.extractor.stream.StreamInfoItem)?.uploaderName ?: ""
                 RelatedVideo(
                     videoId = relatedVideoId,
-                    title = item.name ?: "",
+                    title = item.name,
                     uploaderName = uploader,
                     durationSeconds = duration,
                     thumbnailUrl = item.thumbnails.firstOrNull()?.url
