@@ -217,6 +217,7 @@ object NativePlugins {
             try { it.plugin.onUnload() } catch (t: Throwable) { LogRecorder.w(TAG, "${it.id} onUnload failed", t) }
         }
         loaded.clear()
+        dev.sparkynox.sparkytube.plugins.api.PluginHooks.clearAll()
         // text a plugin changed goes back to normal, plugins that are still on set it again in onLoad
         UiText.clearAll()
     }

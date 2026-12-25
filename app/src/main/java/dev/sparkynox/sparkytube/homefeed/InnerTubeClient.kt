@@ -1095,7 +1095,7 @@ object InnerTubeClient {
         val views = overlay?.optJSONObject("secondaryText")?.optString("content") ?: ""
         val thumb = lastThumb(l.optJSONObject("thumbnail")?.optJSONArray("sources"))
             ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
-        return HomeFeedItem(id, null, title, "", thumb, null, "", views, isShort = true)
+        return HomeFeedItem(id, null, title, "", thumb, null, "", views, isShort = true, channelId = findChannelId(l))
     }
 
     private fun parseReelItem(r: JSONObject): HomeFeedItem? {
@@ -1103,7 +1103,7 @@ object InnerTubeClient {
         val title = text(r.optJSONObject("headline")) ?: "Short"
         val thumb = lastThumb(r.optJSONObject("thumbnail")?.optJSONArray("thumbnails"))
             ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
-        return HomeFeedItem(id, null, title, "", thumb, null, "", text(r.optJSONObject("viewCountText")) ?: "", isShort = true)
+        return HomeFeedItem(id, null, title, "", thumb, null, "", text(r.optJSONObject("viewCountText")) ?: "", isShort = true, channelId = findChannelId(r))
     }
 
     private fun parseChips(root: JSONObject): List<FeedChip> {

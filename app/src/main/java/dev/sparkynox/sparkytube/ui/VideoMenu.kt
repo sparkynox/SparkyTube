@@ -163,6 +163,16 @@ fun VideoMenuSheet(
                     onDismiss()
                 }
             }
+            dev.sparkynox.sparkytube.plugins.api.PluginHooks.videoMenuActions().forEach { action ->
+                MenuRow(Icons.Filled.Add, action.label) {
+                    onDismiss()
+                    try {
+                        action.onClick(ctx, item)
+                    } catch (t: Throwable) {
+                        dev.sparkynox.sparkytube.logs.LogRecorder.w("PluginHooks", "menu action ${action.pluginId}/${action.id} threw", t)
+                    }
+                }
+            }
         }
     }
 }

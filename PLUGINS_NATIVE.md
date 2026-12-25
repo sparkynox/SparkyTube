@@ -68,6 +68,24 @@ class SparkyPluginMain : SparkyPlugin() {
 
 Beyond that, every class in the app is kept un-renamed in release builds, so reflection on `MainActivity` and the rest works.
 
+### System-level hooks (`PluginHooks`)
+
+Import `dev.sparkynox.sparkytube.plugins.api.PluginHooks` to add, remove, or override core app behavior without reflection (and everything registered with your `pluginId` is automatically cleaned up on unload/reload):
+
+- **Extractors**:
+  - `PluginHooks.addExtractor(pluginId, id, priority) { context, videoId -> ResolvedStream? }`
+  - `PluginHooks.removeExtractor(id)` / `PluginHooks.clearExtractors()`
+  - `PluginHooks.setBuiltInExtractorEnabled(pluginId, name, enabled)` — names: `PluginHooks.EXTRACTOR_LAZYLUNO`, `EXTRACTOR_LAZYARIA`, `EXTRACTOR_LAZYARIA_BACKUP`, `EXTRACTOR_NEWPIPE`
+  - `PluginHooks.addResolvedTransformer(pluginId, id, priority) { videoId, resolved -> ResolvedStream? }` (add/remove/modify qualities or URLs, or return `null` to reject)
+- **Feed (Home, Trending, Shorts, Up Next, Mix, Channels)**:
+  - `PluginHooks.addFeedTransformer(pluginId, id, priority) { items -> items }`
+- **Auto Quality Picker**:
+  - `PluginHooks.addQualitySelector(pluginId, id, priority) { qualities, dataSaver -> QualityOption? }`
+- **Events**:
+  - `PluginHooks.addEventInterceptor(pluginId, id, priority) { name, dataJson -> dataJson? }` (return `null` to cancel)
+- **Video 3-dot Menu**:
+  - `PluginHooks.addVideoMenuAction(pluginId, id, label) { context, item -> ... }`
+
 ### Control the audio engine
 
 ```kotlin

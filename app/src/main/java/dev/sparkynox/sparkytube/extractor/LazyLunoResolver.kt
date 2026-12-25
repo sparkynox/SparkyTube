@@ -491,25 +491,33 @@ object LazyLunoResolver {
         return result.copy(description = first.description)
     }
 
-    /** Fallback chain: LazyLuno -> LazyAria backup servers -> NewPipe. */
+    /** Fallback chain: LazyLuno -> LazyAria backup servers -> NewPipe (each toggleable by Kotlin plugins). */
     suspend fun resolveWithFallback(ctx: Context, videoId: String): StreamExtractor.ResolvedStream? {
         StreamExtractor.cached(videoId)?.let { return it }
+        val hooks = dev.sparkynox.sparkytube.plugins.api.PluginHooks
         val t0 = android.os.SystemClock.elapsedRealtime()
-        val own = resolveFast(ctx, videoId)
+        if (hooks.isBuiltInEnabled(dev.sparkynox.sparkytube.plugins.api.PluginHooks.EXTRACTOR_LAZYLUNO)) {
+            val own = resolveFast(ctx, videoId)
+            if (own != null) {
+                StreamExtractor.cacheResolved(videoId, own)
+                dev.sparkynox.sparkytube.net.NetCache.warm(own.defaultAudioUrl)
+                return own
+            }
+        }
         val ms = android.os.SystemClock.elapsedRealtime() - t0
-        if (own != null) {
-            StreamExtractor.cacheResolved(videoId, own)
-            dev.sparkynox.sparkytube.net.NetCache.warm(own.defaultAudioUrl)
-            return own
+        if (hooks.isBuiltInEnabled(dev.sparkynox.sparkytube.plugins.api.PluginHooks.EXTRACTOR_LAZYARIA)) {
+            val aria = LazyAria.fallback(videoId)
+            if (aria != null) {
+                LogRecorder.i("Resolve", "LazyLuno failed/skipped after $ms ms, LazyAria fallback ok ($videoId)")
+                StreamExtractor.cacheResolved(videoId, aria)
+                return aria
+            }
         }
-        val aria = LazyAria.fallback(videoId)
-        if (aria != null) {
-            LogRecorder.i("Resolve", "LazyLuno failed after $ms ms, LazyAria fallback ok ($videoId)")
-            StreamExtractor.cacheResolved(videoId, aria)
-            return aria
+        if (hooks.isBuiltInEnabled(dev.sparkynox.sparkytube.plugins.api.PluginHooks.EXTRACTOR_NEWPIPE)) {
+            val pipe = StreamExtractor.resolvePlayableUrl(videoId)
+            LogRecorder.i("Resolve", "LazyLuno + LazyAria failed/skipped after $ms ms, NewPipe fallback got=${pipe != null} ($videoId)")
+            return pipe
         }
-        val pipe = StreamExtractor.resolvePlayableUrl(videoId)
-        LogRecorder.i("Resolve", "LazyLuno + LazyAria failed after $ms ms, NewPipe fallback got=${pipe != null} ($videoId)")
-        return pipe
+        return null
     }
 }

@@ -94,21 +94,33 @@ class HomeFeedViewModel : ViewModel() {
     private var moreJob: kotlinx.coroutines.Job? = null
 
     fun loadMore() {
-        val token = continuation ?: return
+        var nextToken = continuation ?: return
         if (loadingMore || loading || refreshing) return
         val useSearch = continuationFromSearch
         moreJob = viewModelScope.launch {
             loadingMore = true
             try {
-                val r = if (useSearch) InnerTubeClient.fetchSearchContinuation(token)
-                else InnerTubeClient.fetchHomeFeedContinuation(token)
-                if (r.error != null) {
-                    LogRecorder.w("Home", "load more failed: ${r.error}")
-                    return@launch
+                var attempts = 0
+                var addedVisible = 0
+                while (attempts < 3) {
+                    attempts++
+                    val r = if (useSearch) InnerTubeClient.fetchSearchContinuation(nextToken)
+                    else InnerTubeClient.fetchHomeFeedContinuation(nextToken)
+                    if (r.error != null) {
+                        LogRecorder.w("Home", "load more failed: ${r.error}")
+                        return@launch
+                    }
+                    val seen = items.mapTo(HashSet()) { it.videoId ?: it.playlistId }
+                    val deduped = r.items.filter { (it.videoId ?: it.playlistId) !in seen }
+                    val kept = HiddenVideos.visible(deduped, applyPlugins = false)
+                    val dropped = deduped.size - kept.size
+                    if (dropped > 0) LogRecorder.i("AiSlopList", "filtered $dropped hidden/brainrot item(s) on scroll page")
+                    if (deduped.isNotEmpty()) items = items + deduped
+                    continuation = r.continuationToken
+                    nextToken = r.continuationToken ?: break
+                    addedVisible += kept.size
+                    if (addedVisible > 0) break
                 }
-                val seen = items.mapTo(HashSet()) { it.videoId ?: it.playlistId }
-                items = items + r.items.filter { (it.videoId ?: it.playlistId) !in seen }
-                continuation = r.continuationToken
             } catch (e: CancellationException) {
                 throw e
             } finally {

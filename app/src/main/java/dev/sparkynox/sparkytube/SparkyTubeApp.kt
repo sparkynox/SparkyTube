@@ -37,6 +37,9 @@ class SparkyTubeApp : Application() {
         dev.sparkynox.sparkytube.auth.Session.init(this)
         dev.sparkynox.sparkytube.auth.AccountStore.init(this)
         dev.sparkynox.sparkytube.homefeed.HiddenVideos.init(this)
+        if (dev.sparkynox.sparkytube.homefeed.HiddenVideos.brainrotFilterEnabled) {
+            dev.sparkynox.sparkytube.homefeed.AiSlopBlocklist.scheduleRefresh(this)
+        }
         dev.sparkynox.sparkytube.lunokit.glass.LunoGlass.init(this)
         dev.sparkynox.sparkytube.lunokit.ambient.AmbientPrefs.init(this)
 

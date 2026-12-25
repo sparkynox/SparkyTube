@@ -2,10 +2,14 @@ package dev.sparkynox.sparkytube.homefeed
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import dev.sparkynox.sparkytube.plugins.api.PluginHooks
 
 // Videos marked "Not interested", channels marked "Don't recommend channel",
-// custom muted keywords, and built-in AI brainrot / slop filtering.
+// custom muted keywords, built-in AI brainrot / slop filtering, and community AiSList channel blocking.
 // Persisted locally so they stay hidden after app restarts and even when YouTube ignores feedback.
 object HiddenVideos {
     private const val PREFS_NAME = "sparky_hidden_videos"
@@ -25,7 +29,7 @@ object HiddenVideos {
 
     @Volatile private var sp: SharedPreferences? = null
     @Volatile private var loaded = false
-    @Volatile var brainrotFilterEnabled: Boolean = true
+    var brainrotFilterEnabled by mutableStateOf(true)
         private set
 
     // Curated AI-brainrot / slop terms. Kept specific so normal AI/tech/coding videos are never hidden.
@@ -37,6 +41,11 @@ object HiddenVideos {
         "ai slop",
         "ai cat story",
         "ai kitten",
+        "ai baby podcast",
+        "ai talking baby",
+        "ai fruit cutting",
+        "ai glass cutting",
+        "ai rescue cat",
         "sad cat ai",
         "ai storytime",
         "skibidi",
@@ -49,6 +58,9 @@ object HiddenVideos {
         "lirili larila",
         "brr brr patapim",
         "chimpanzini bananini",
+        "cappuccino assassino",
+        "trippi troppi",
+        "boneca ambalabu",
         "sprunki",
         "cocomelon",
         "lankybox",
@@ -66,6 +78,10 @@ object HiddenVideos {
         "huggy wuggy",
         "siren head",
         "scary teacher",
+        "weird ai video",
+        "ai animal story",
+        "meow meow sad",
+        "1000 degree knife",
         "#brainrot",
         "#aibrainrot",
         "#italianbrainrot",
@@ -73,11 +89,15 @@ object HiddenVideos {
         "#skibidi",
         "#sprunki",
         "#aicat",
+        "#aistory",
+        "#aiart",
+        "#aigenerated",
         "#gyatt",
         "#rizzler",
     )
 
     fun init(context: Context) {
+        AiSlopBlocklist.init(context)
         if (sp == null) sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (loaded) return
         synchronized(this) {
@@ -170,29 +190,32 @@ object HiddenVideos {
         val chName = item.channelName.trim().lowercase()
         if (vid != null && vid in ids) return true
         if (ch != null && ch in channelIds) return true
+        if (brainrotFilterEnabled && AiSlopBlocklist.isBlocked(ch)) return true
         if (chName.isNotEmpty() && chName in channelNames) return true
         if (matchesText(item.title, item.channelName)) return true
         return false
     }
 
-    fun visible(items: List<HomeFeedItem>): List<HomeFeedItem> {
-        if (!brainrotFilterEnabled && ids.isEmpty() && channelIds.isEmpty() && channelNames.isEmpty() && mutedWords.isEmpty()) {
-            return items
-        }
-        return items.mapNotNull { item ->
+    fun visible(items: List<HomeFeedItem>, applyPlugins: Boolean = true): List<HomeFeedItem> {
+        val aiActive = brainrotFilterEnabled && AiSlopBlocklist.enabled && AiSlopBlocklist.blockedCount > 0
+        val localActive = brainrotFilterEnabled || aiActive ||
+            ids.isNotEmpty() || channelIds.isNotEmpty() || channelNames.isNotEmpty() || mutedWords.isNotEmpty()
+        val filtered = if (!localActive) items else items.mapNotNull { item ->
             val ss = item.shortsShelf
             if (ss != null) {
-                val filtered = ss.filterNot { isHidden(it) }
-                return@mapNotNull if (filtered.isEmpty()) null else item.copy(shortsShelf = filtered)
+                val keep = ss.filterNot { isHidden(it) }
+                return@mapNotNull if (keep.isEmpty()) null else item.copy(shortsShelf = keep)
             }
             val sh = item.shelf
             if (sh != null) {
-                val filtered = sh.items.filterNot { isHidden(it) }
-                return@mapNotNull if (filtered.isEmpty()) null else item.copy(shelf = sh.copy(items = filtered))
+                val keep = sh.items.filterNot { isHidden(it) }
+                return@mapNotNull if (keep.isEmpty()) null else item.copy(shelf = sh.copy(items = keep))
             }
             val post = item.post
             if (post != null) {
-                if (post.channelId != null && post.channelId in channelIds) return@mapNotNull null
+                if (post.channelId != null && (post.channelId in channelIds || (brainrotFilterEnabled && AiSlopBlocklist.isBlocked(post.channelId)))) {
+                    return@mapNotNull null
+                }
                 val author = post.author.trim().lowercase()
                 if (author.isNotEmpty() && author in channelNames) return@mapNotNull null
                 if (matchesText(post.text, post.author)) return@mapNotNull null
@@ -200,5 +223,6 @@ object HiddenVideos {
             }
             if (isHidden(item)) null else item
         }
+        return if (applyPlugins) PluginHooks.transformFeed(filtered) else filtered
     }
 }

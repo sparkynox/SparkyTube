@@ -55,6 +55,7 @@ object SettingsPrefs {
     private const val KEY_INNERTUBE_HISTORY = "innertube_history_enabled"
     private const val KEY_WEBVIEW_HISTORY = "webview_history_enabled"
     private const val KEY_FULLSCREEN_RESIZE_MODE = "fullscreen_resize_mode"
+    private const val KEY_AUTO_QUALITY_SWITCH = "auto_quality_switch_enabled"
 
     @Volatile
     private var migrated = false
@@ -520,5 +521,13 @@ object SettingsPrefs {
 
     fun setFullscreenResizeMode(context: Context, mode: FullscreenResizeMode) {
         prefs(context).edit().putString(KEY_FULLSCREEN_RESIZE_MODE, mode.name).apply()
+    }
+
+    /** Smart Auto quality switching (downgrade on slow network, upgrade up to 480p when stable). */
+    fun isAutoQualitySwitchEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUTO_QUALITY_SWITCH, true)
+
+    fun setAutoQualitySwitchEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AUTO_QUALITY_SWITCH, enabled).apply()
     }
 }

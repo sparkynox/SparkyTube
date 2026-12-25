@@ -425,18 +425,34 @@ object StreamExtractor {
      * MainActivity.onCreate calls it before any resolve can happen, but
      * this keeps every call site crash-safe regardless).
      */
+    /** Display-friendly label for quality pickers without changing internal QualityOption.label / download filenames. */
+    fun formatQualityLabel(rawLabel: String, resolutionValue: Int = 0): String {
+        val h = if (resolutionValue > 0) resolutionValue
+            else Regex("""(\d{3,4})p""").find(rawLabel)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val clean = rawLabel.trim()
+        if (clean.contains("(2K)", ignoreCase = true) ||
+            clean.contains("(4K)", ignoreCase = true) ||
+            clean.contains("(8K)", ignoreCase = true)
+        ) {
+            return clean
+        }
+        return when {
+            h >= 4320 -> "${clean.ifBlank { "${h}p" }} (8K)"
+            h >= 2160 -> "${clean.ifBlank { "${h}p" }} (4K)"
+            h >= 1440 -> "${clean.ifBlank { "${h}p" }} (2K)"
+            else -> clean.ifBlank { if (h > 0) "${h}p" else "Auto" }
+        }
+    }
+
     fun preferredQualityTarget(): Int {
         if (!::appContextRef.isInitialized) return 360
-        // Smart Auto: real measured throughput wins. linkDownstreamBandwidthKbps reports theoretical
-        // tower capacity (often 50+ Mbps even when getting 50-300 KB/s), so cold starts begin safely
-        // at 360p (or lower if link estimate itself is tiny) and never jump straight to 1080p unmeasured.
+        // Smart Auto: real measured throughput wins, capped at 480p so auto-switching never jumps
+        // unexpectedly to 720p/1080p. Users can still pick higher qualities (720p–4K) manually.
         val measured = dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond()
         if (measured > 0) {
             val kbps = measured * 8 / 1000
             return when {
-                kbps >= 12_000 -> 1080   // >= 1.5 MB/s
-                kbps >= 5_000 -> 720     // >= 625 KB/s
-                kbps >= 2_400 -> 480     // >= 300 KB/s
+                kbps >= 2_400 -> 480     // >= 300 KB/s (Smart Auto cap)
                 kbps >= 1_200 -> 360     // >= 150 KB/s
                 kbps >= 600 -> 240       // >= 75 KB/s
                 else -> 144              // < 75 KB/s (50 KB/s range)
@@ -454,6 +470,7 @@ object StreamExtractor {
      *  On slow networks or Data Saver, prefers lower resolutions (480 -> 360 -> 240 -> 144p). */
     fun pickSmartQuality(qualities: List<QualityOption>, dataSaver: Boolean): QualityOption? {
         if (qualities.isEmpty()) return null
+        dev.sparkynox.sparkytube.plugins.api.PluginHooks.pickQuality(qualities, dataSaver)?.let { return it }
         if (dataSaver) return qualities.minByOrNull { it.resolutionValue }
         val target = preferredQualityTarget()
         val atOrBelow = qualities.filter { it.resolutionValue > 0 && it.resolutionValue <= target }

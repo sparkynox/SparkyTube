@@ -292,19 +292,20 @@ fun ShortsScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit) {
             if (nav.shortsLoading && nav.shorts.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                 Box(Modifier.fillMaxWidth().height(240.dp), contentAlignment = Alignment.Center) { LunoLoader() }
             }
-            if (!nav.shortsLoading && nav.shorts.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+            val visibleShorts = HiddenVideos.visible(nav.shorts)
+            if (!nav.shortsLoading && visibleShorts.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
                     nav.shortsError ?: "No Shorts found in your feed right now. Pull down to try again.",
                     Modifier.padding(horizontal = 4.dp),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            items(nav.shorts, key = { it.videoId ?: it.title }) { s ->
+            items(visibleShorts, key = { it.videoId ?: it.title }) { s ->
                 Box(
                     Modifier.fillMaxWidth().aspectRatio(9f / 16f)
                         .clip(RoundedCornerShape(18.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .clickable { openShorts(nav.shorts, nav.shorts.indexOf(s)) },
+                        .clickable { openShorts(visibleShorts, visibleShorts.indexOf(s)) },
                 ) {
                     AsyncImage(s.thumbnailUrl, s.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                     Column(

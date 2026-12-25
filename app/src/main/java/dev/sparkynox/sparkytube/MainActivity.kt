@@ -1014,8 +1014,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 onAudio = { showAudioTrackPicker() },
                 onMusic = { toggleMusicMode() },
                 onSpeed = { showSpeedPicker() },
-                qualityLabel = { currentQualityLabel.ifBlank { "Auto" } },
-                qualities = { currentQualities.map { it.label } },
+                qualityLabel = { StreamExtractor.formatQualityLabel(currentQualityLabel.ifBlank { "Auto" }) },
+                qualities = { currentQualities.map { StreamExtractor.formatQualityLabel(it.label, it.resolutionValue) } },
                 onPickQuality = { applyQuality(it) },
                 speed = { currentPlaybackSpeed },
                 speeds = PLAYBACK_SPEEDS.toList(),
@@ -1541,7 +1541,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         }
 
         val audios = currentDownloadAudios
-        val labels = (currentQualities.map { it.label } + (if (audios.isNotEmpty()) listOf("Audio only…") else emptyList()) + "Thumbnail (image)").toTypedArray()
+        val labels = (currentQualities.map { StreamExtractor.formatQualityLabel(it.label, it.resolutionValue) } + (if (audios.isNotEmpty()) listOf("Audio only…") else emptyList()) + "Thumbnail (image)").toTypedArray()
         val title = mediaController?.mediaMetadata?.title?.toString() ?: "video"
 
         AlertDialog.Builder(this)
@@ -1584,10 +1584,11 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     }
 
     private fun emitPluginEvent(name: String, dataJson: String) {
-        dev.sparkynox.sparkytube.plugins.NativePlugins.emit(name, dataJson)
+        val finalJson = dev.sparkynox.sparkytube.plugins.api.PluginHooks.interceptEvent(name, dataJson) ?: return
+        dev.sparkynox.sparkytube.plugins.NativePlugins.emit(name, finalJson)
         webView.post {
             webView.evaluateJavascript(
-                "window.__sparkyPlugins&&window.__sparkyPlugins.emit(${org.json.JSONObject.quote(name)},$dataJson)", null
+                "window.__sparkyPlugins&&window.__sparkyPlugins.emit(${org.json.JSONObject.quote(name)},$finalJson)", null
             )
         }
     }
@@ -2822,7 +2823,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     }
 
     private fun showFeedQualityPicker(videoId: String, title: String, qualities: List<StreamExtractor.QualityOption>) {
-        val labels = qualities.map { it.label }.toTypedArray()
+        val labels = qualities.map { StreamExtractor.formatQualityLabel(it.label, it.resolutionValue) }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("Video quality")
             .setItems(labels) { _, which ->
@@ -2830,7 +2831,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 dev.sparkynox.sparkytube.download.VideoDownloader.downloadVideo(
                     this, chosen.url, chosen.audioUrl, title, chosen.label, videoId
                 )
-                android.widget.Toast.makeText(this, "Downloading ${chosen.label}", android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(this, "Downloading ${labels[which]}", android.widget.Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -2923,8 +2924,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     }
 
     /** Smart Auto: if buffering drags out or measured speed drops below what the current quality needs,
-     *  automatically step down (1080p -> 720p -> 480p -> 360p -> 240p -> 144p). */
+     *  automatically step down (480p -> 360p -> 240p -> 144p, or down from manually picked HD). */
     private fun maybeSmartDowngradeQuality() {
+        if (!dev.sparkynox.sparkytube.settings.SettingsPrefs.isAutoQualitySwitchEnabled(this)) return
         if (userPickedQuality || !isNativePlaybackActive || isLiveStream || isResolving) return
         val c = mediaController ?: return
         if (!c.playWhenReady || userInitiatedPause) return
@@ -2966,13 +2968,18 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             "downgrade ${cur.label} -> ${next.label} (stalled=${stalledMs}ms, speed=${bps / 1024} KB/s)",
         )
         applyQuality(nextIdx, fromSmartAuto = true)
-        android.widget.Toast.makeText(this, "Switched to ${next.label} (slow network)", android.widget.Toast.LENGTH_SHORT).show()
+        android.widget.Toast.makeText(
+            this,
+            "Switched to ${StreamExtractor.formatQualityLabel(next.label, next.resolutionValue)} (slow network)",
+            android.widget.Toast.LENGTH_SHORT,
+        ).show()
     }
 
     /** Smart Auto: when playback stays smooth and measured speed holds comfortably above a higher rung
-     *  (480p -> 720p -> 1080p), automatically upgrade without ping-ponging. */
+     *  (144p -> 240p -> 360p -> 480p, capped at 480p), automatically upgrade without ping-ponging. */
     private fun maybeSmartUpgradeQuality() {
-        if (userPickedQuality || !isNativePlaybackActive || isLiveStream || isResolving ||
+        if (!dev.sparkynox.sparkytube.settings.SettingsPrefs.isAutoQualitySwitchEnabled(this) ||
+            userPickedQuality || !isNativePlaybackActive || isLiveStream || isResolving ||
             dev.sparkynox.sparkytube.settings.SettingsPrefs.isDataSaverEnabled(this)
         ) {
             stableFastSinceMs = 0L
@@ -3001,7 +3008,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         val curIdx = currentQualities.indexOfFirst { it.label == currentQualityLabel }
         if (curIdx < 0) return
         val cur = currentQualities[curIdx]
-        if (cur.resolutionValue >= 1080) {
+        if (cur.resolutionValue >= 480) {
             stableFastSinceMs = 0L
             stableCandidateRes = 0
             return
@@ -3014,9 +3021,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             return
         }
 
-        // Require ~1.35x headroom above the target resolution's floor before considering an upgrade.
+        // Require ~1.35x headroom above the target resolution's floor, capped at 480p.
         val candidate = currentQualities
-            .filter { it.resolutionValue in (cur.resolutionValue + 1)..1080 }
+            .filter { it.resolutionValue in (cur.resolutionValue + 1)..480 }
             .filter { bps >= dev.sparkynox.sparkytube.extractor.StreamExtractor.minBytesPerSecFor(it.resolutionValue) * 135 / 100 }
             .maxWithOrNull(compareBy<StreamExtractor.QualityOption> { it.resolutionValue }.thenBy { it.audioUrl == null })
         if (candidate == null) {
@@ -3051,7 +3058,11 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             "upgrade ${cur.label} -> ${next.label} (stable=${stableMs}ms, speed=${bps / 1024} KB/s)",
         )
         applyQuality(nextIdx, fromSmartAuto = true)
-        android.widget.Toast.makeText(this, "Switched to ${next.label}", android.widget.Toast.LENGTH_SHORT).show()
+        android.widget.Toast.makeText(
+            this,
+            "Switched to ${StreamExtractor.formatQualityLabel(next.label, next.resolutionValue)}",
+            android.widget.Toast.LENGTH_SHORT,
+        ).show()
     }
 
     private fun showQualityPicker() {
@@ -3064,7 +3075,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             return
         }
 
-        val labels = currentQualities.map { it.label }.toTypedArray()
+        val labels = currentQualities.map { StreamExtractor.formatQualityLabel(it.label, it.resolutionValue) }.toTypedArray()
         val currentIndex = currentQualities.indexOfFirst { it.label == currentQualityLabel }.coerceAtLeast(0)
 
         AlertDialog.Builder(this)
@@ -4304,7 +4315,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                     org.json.JSONObject().apply {
                         put("title", "Recommended")
                         put("horizontal", false)
-                        put("items", org.json.JSONArray(result.items.map { feedItemToJson(it) }))
+                        put("items", org.json.JSONArray(dev.sparkynox.sparkytube.homefeed.HiddenVideos.visible(result.items).map { feedItemToJson(it) }))
                     }
                 ))
             }
@@ -4324,9 +4335,10 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             val result = dev.sparkynox.sparkytube.homefeed.InnerTubeClient.fetchHomeFeedContinuation(token)
             isLoadingMoreCustomFeed = false
             customFeedContinuationToken = result.continuationToken
-            if (result.items.isNotEmpty()) {
+            val visible = dev.sparkynox.sparkytube.homefeed.HiddenVideos.visible(result.items)
+            if (visible.isNotEmpty()) {
                 val json = org.json.JSONObject().apply {
-                    put("items", org.json.JSONArray(result.items.map { feedItemToJson(it) }))
+                    put("items", org.json.JSONArray(visible.map { feedItemToJson(it) }))
                 }
                 webView.evaluateJavascript("__sparkyAppendFeed(${org.json.JSONObject.quote(json.toString())})", null)
             }
@@ -4453,6 +4465,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
      * reaching out to a server the person hasn't turned on.
      */
     private suspend fun resolveStream(videoId: String): StreamExtractor.ResolvedStream? {
+        val hooks = dev.sparkynox.sparkytube.plugins.api.PluginHooks
         val method = dev.sparkynox.sparkytube.settings.SettingsPrefs.getExtractorMethod(this)
         val localServerEnabled = false // local servers were removed from the app
 
@@ -4463,19 +4476,28 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             return StreamExtractor.resolveViaLocalServer(videoId, baseUrl, apiKey)
         }
 
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            dev.sparkynox.sparkytube.extractor.LazyAria.resolve(this@MainActivity, videoId)
-        }?.let { return it }
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            dev.sparkynox.sparkytube.extractor.LazyAria.resolveBackup(this@MainActivity, videoId)
-        }?.let { return it }
+        // Native Kotlin plugins can register highest-priority extractors or replace built-in ones.
+        hooks.resolveCustom(this@MainActivity, videoId)?.let { custom ->
+            hooks.transformResolved(videoId, custom)?.let { return it }
+        }
+
+        if (hooks.isBuiltInEnabled(dev.sparkynox.sparkytube.plugins.api.PluginHooks.EXTRACTOR_LAZYARIA)) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                dev.sparkynox.sparkytube.extractor.LazyAria.resolve(this@MainActivity, videoId)
+            }?.let { res -> hooks.transformResolved(videoId, res)?.let { return it } }
+        }
+        if (hooks.isBuiltInEnabled(dev.sparkynox.sparkytube.plugins.api.PluginHooks.EXTRACTOR_LAZYARIA_BACKUP)) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                dev.sparkynox.sparkytube.extractor.LazyAria.resolveBackup(this@MainActivity, videoId)
+            }?.let { res -> hooks.transformResolved(videoId, res)?.let { return it } }
+        }
 
         val found = try {
           when (method) {
             dev.sparkynox.sparkytube.settings.SettingsPrefs.ExtractorMethod.LOCAL_SERVER ->
-                StreamExtractor.resolvePlayableUrl(videoId) // old setting, local servers are gone
+                if (hooks.isBuiltInEnabled(dev.sparkynox.sparkytube.plugins.api.PluginHooks.EXTRACTOR_NEWPIPE)) StreamExtractor.resolvePlayableUrl(videoId) else null
             dev.sparkynox.sparkytube.settings.SettingsPrefs.ExtractorMethod.NEWPIPE ->
-                StreamExtractor.resolvePlayableUrl(videoId)
+                if (hooks.isBuiltInEnabled(dev.sparkynox.sparkytube.plugins.api.PluginHooks.EXTRACTOR_NEWPIPE)) StreamExtractor.resolvePlayableUrl(videoId) else null
             dev.sparkynox.sparkytube.settings.SettingsPrefs.ExtractorMethod.LAZYLUNO -> {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     dev.sparkynox.sparkytube.extractor.LazyLunoResolver.resolveWithFallback(this@MainActivity, videoId)
@@ -4497,17 +4519,17 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                         StreamExtractor.cacheResolved(videoId, viaItx)
                         dev.sparkynox.sparkytube.logs.LogRecorder.i("Resolve", "InnerTubeX ok in $ms ms ($videoId)")
                         viaItx
-                    } else {
+                    } else if (hooks.isBuiltInEnabled(dev.sparkynox.sparkytube.plugins.api.PluginHooks.EXTRACTOR_NEWPIPE)) {
                         val viaPipe = StreamExtractor.resolvePlayableUrl(videoId)
                         dev.sparkynox.sparkytube.logs.LogRecorder.i(
                             "Resolve", "InnerTubeX failed after $ms ms, NewPipe fallback got=${viaPipe != null} ($videoId)"
                         )
                         viaPipe
-                    }
+                    } else null
                 }
             }
             dev.sparkynox.sparkytube.settings.SettingsPrefs.ExtractorMethod.AUTO ->
-                tryLocalServer() ?: tryFastResolve(videoId) ?: StreamExtractor.resolvePlayableUrl(videoId)
+                tryLocalServer() ?: tryFastResolve(videoId) ?: if (hooks.isBuiltInEnabled(dev.sparkynox.sparkytube.plugins.api.PluginHooks.EXTRACTOR_NEWPIPE)) StreamExtractor.resolvePlayableUrl(videoId) else null
         }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -4516,12 +4538,14 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             null
         }
         // LAZYLUNO mode already ran LazyLuno -> LazyAria -> NewPipe inside resolveWithFallback()
-        if (found != null) return found
+        if (found != null) return hooks.transformResolved(videoId, found)
         if (method == dev.sparkynox.sparkytube.settings.SettingsPrefs.ExtractorMethod.LAZYLUNO) return null
+        if (!hooks.isBuiltInEnabled(dev.sparkynox.sparkytube.plugins.api.PluginHooks.EXTRACTOR_LAZYARIA)) return null
         // nothing on the phone worked for other modes: ask our servers
-        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val fallback = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             dev.sparkynox.sparkytube.extractor.LazyAria.fallback(videoId)
         }
+        return hooks.transformResolved(videoId, fallback)
     }
 
     private suspend fun tryFastResolve(videoId: String): StreamExtractor.ResolvedStream? =
@@ -4708,7 +4732,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 else if ((chosenQuality?.audioUrl ?: resolved.defaultAudioUrl) != null) "Adaptive (video+audio)"
                 else "Progressive (muxed)"
             val extractorLabel = dev.sparkynox.sparkytube.settings.SettingsPrefs.getExtractorMethod(this@MainActivity).name
-            nav.watchSourceLabel = listOf(extractorLabel, currentQualityLabel, streamKind)
+            nav.watchSourceLabel = listOf(extractorLabel, StreamExtractor.formatQualityLabel(currentQualityLabel), streamKind)
                 .filter { it.isNotBlank() }.joinToString(" • ")
             playOnController(
                 streamUrl = chosenQuality?.url ?: resolved.url,

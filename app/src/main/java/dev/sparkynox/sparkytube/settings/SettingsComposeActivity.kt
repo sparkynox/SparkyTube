@@ -205,9 +205,29 @@ class SettingsComposeActivity : AppCompatActivity() {
                         "Like and dislike counts on the watch page. Sends the video id to returnyoutubedislikeapi.com",
                         { p.isDislikeCountEnabled(this) }, { p.setDislikeCountEnabled(this, it) }),
                 toggle("brainrot_filter", "Filter AI brainrot & slop", "shield",
-                        "Hides AI brainrot, slop, and spammy meme titles across Home, Up Next, and Shorts",
+                        "Hides AI brainrot, slop, and spammy meme titles across Home, Shorts, Up Next, and Mix",
                         { dev.sparkynox.sparkytube.homefeed.HiddenVideos.init(this); dev.sparkynox.sparkytube.homefeed.HiddenVideos.brainrotFilterEnabled },
                         { dev.sparkynox.sparkytube.homefeed.HiddenVideos.setBrainrotFilter(this, it) }),
+                toggle("aislist_enabled", "Community AI blocklist (AiSList)", "shield",
+                        "Blocks 93k+ community-reported AI slop channels (aisloplist.com, CC BY-NC 4.0)",
+                        { dev.sparkynox.sparkytube.homefeed.AiSlopBlocklist.init(this); dev.sparkynox.sparkytube.homefeed.AiSlopBlocklist.enabled },
+                        { dev.sparkynox.sparkytube.homefeed.AiSlopBlocklist.setEnabled(this, it) }),
+                link("aislist_sync", "Update AI blocklist", "shield", {
+                    dev.sparkynox.sparkytube.homefeed.AiSlopBlocklist.init(this)
+                    dev.sparkynox.sparkytube.homefeed.AiSlopBlocklist.statusText()
+                }) {
+                    android.widget.Toast.makeText(this, "Updating AI slop blocklist…", android.widget.Toast.LENGTH_SHORT).show()
+                    lifecycleScope.launch {
+                        val res = dev.sparkynox.sparkytube.homefeed.AiSlopBlocklist.refreshNow(this@SettingsComposeActivity)
+                        res.onSuccess { count ->
+                            android.widget.Toast.makeText(this@SettingsComposeActivity, "Updated: $count AI slop channels blocked", android.widget.Toast.LENGTH_SHORT).show()
+                            tick++
+                        }.onFailure { err ->
+                            android.widget.Toast.makeText(this@SettingsComposeActivity, "Update failed: ${err.message}", android.widget.Toast.LENGTH_LONG).show()
+                            tick++
+                        }
+                    }
+                },
                 link("muted_words", "Muted feed words", "shield", {
                     dev.sparkynox.sparkytube.homefeed.HiddenVideos.init(this)
                     val n = dev.sparkynox.sparkytube.homefeed.HiddenVideos.mutedWords.size
@@ -269,7 +289,10 @@ class SettingsComposeActivity : AppCompatActivity() {
                         })
             )),
             Section("player", "Player", "play", "Quality and data saver", listOf(
-                info("quality", "Video quality", "sliders", { "Auto, picked for your connection. Change it per video in the player" }),
+                info("quality", "Video quality", "sliders", { "Smart Auto starts safely (max 480p). Pick 720p–4K manually per video in the player" }),
+                toggle("autoquality", "Auto quality switching", "sliders",
+                        "Automatically lowers quality on slow networks and upgrades up to 480p when stable",
+                        { p.isAutoQualitySwitchEnabled(this) }, { p.setAutoQualitySwitchEnabled(this, it) }),
                 toggle("datasaver", "Data Saver Mode", "pulse",
                         "Blocks telemetry, turns images off, starts at the lowest quality",
                         { p.isDataSaverEnabled(this) }, { p.setDataSaverEnabled(this, it); StreamExtractor.clearCache() })
