@@ -47,7 +47,7 @@ import dev.sparkynox.sparkytube.sleep.SleepTimer
 import dev.sparkynox.sparkytube.captions.Captions
 import dev.sparkynox.sparkytube.lunokit.ambient.AmbientPrefs
 
-private enum class Page { ROOT, QUALITY, SPEED, MORE, AMBIENT, CAPTIONS }
+private enum class Page { ROOT, QUALITY, SPEED, FULLSCREEN_FIT, MORE, AMBIENT, CAPTIONS }
 
 /**
  * The player's own settings menu, opened from the gear on the player (like YouTube's).
@@ -62,6 +62,7 @@ fun PlayerSettingsSheet(h: PlayerControlsHost, onDismiss: () -> Unit, onSleep: (
     var music by remember { mutableStateOf(h.musicOn()) }
     var speed by remember { mutableStateOf(h.speed()) }
     var quality by remember { mutableStateOf(h.qualityLabel()) }
+    var fitMode by remember { mutableStateOf(h.fullscreenResizeMode()) }
     val onIcon = MaterialTheme.colorScheme.onSecondaryContainer
 
     LunoSheet(onDismissRequest = onDismiss) {
@@ -78,7 +79,14 @@ fun PlayerSettingsSheet(h: PlayerControlsHost, onDismiss: () -> Unit, onSleep: (
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
                         }
                         Text(
-                            when (p) { Page.QUALITY -> "Quality"; Page.SPEED -> "Playback speed"; Page.AMBIENT -> "Ambient mode"; Page.CAPTIONS -> "Subtitles / CC"; else -> "More" },
+                            when (p) {
+                                Page.QUALITY -> "Quality"
+                                Page.SPEED -> "Playback speed"
+                                Page.FULLSCREEN_FIT -> "Fullscreen video fit"
+                                Page.AMBIENT -> "Ambient mode"
+                                Page.CAPTIONS -> "Subtitles / CC"
+                                else -> "More"
+                            },
                             style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
                         )
                     }
@@ -87,6 +95,7 @@ fun PlayerSettingsSheet(h: PlayerControlsHost, onDismiss: () -> Unit, onSleep: (
                     Page.ROOT -> {
                         Row0(R.drawable.ic_quality, onIcon, "Quality", quality, chevron = true) { page = Page.QUALITY }
                         Row0(R.drawable.ic_play, onIcon, "Playback speed", fmtSpeed(speed), chevron = true) { page = Page.SPEED }
+                        Row0(R.drawable.ic_fullscreen, onIcon, "Fullscreen video fit", fitMode.label, chevron = true) { page = Page.FULLSCREEN_FIT }
                         Row0(
                             android.R.drawable.ic_menu_info_details, onIcon, "Subtitles / CC",
                             if (Captions.selected >= 0) Captions.tracks.getOrNull(Captions.selected)?.label ?: "On"
@@ -132,6 +141,13 @@ fun PlayerSettingsSheet(h: PlayerControlsHost, onDismiss: () -> Unit, onSleep: (
                     }
                     Page.SPEED -> h.speeds.forEach { s ->
                         ChoiceRow(fmtSpeed(s), s == speed) { speed = s; h.setSpeed(s); onDismiss() }
+                    }
+                    Page.FULLSCREEN_FIT -> dev.sparkynox.sparkytube.settings.SettingsPrefs.FullscreenResizeMode.entries.forEach { mode ->
+                        ChoiceRow(mode.label, mode == fitMode, subtitle = mode.subtitle) {
+                            fitMode = mode
+                            h.setFullscreenResizeMode(mode)
+                            onDismiss()
+                        }
                     }
                     Page.CAPTIONS -> {
                         if (Captions.tracks.isEmpty()) Text(
@@ -198,16 +214,21 @@ private fun SettingRow(icon: @Composable () -> Unit, label: String, trailing: @C
 }
 
 @Composable
-private fun ChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun ChoiceRow(label: String, selected: Boolean, subtitle: String? = null, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                label, style = MaterialTheme.typography.titleMedium,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         if (selected) Icon(Icons.Filled.Check, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
     }
 }
