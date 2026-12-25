@@ -4114,7 +4114,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             dev.sparkynox.sparkytube.extractor.LazyAria.resolve(this@MainActivity, videoId)
         }?.let { return it }
 
-        return when (method) {
+        val found = try {
+          when (method) {
             dev.sparkynox.sparkytube.settings.SettingsPrefs.ExtractorMethod.LOCAL_SERVER ->
                 StreamExtractor.resolvePlayableUrl(videoId) // old setting, local servers are gone
             dev.sparkynox.sparkytube.settings.SettingsPrefs.ExtractorMethod.NEWPIPE ->
@@ -4151,6 +4152,16 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             }
             dev.sparkynox.sparkytube.settings.SettingsPrefs.ExtractorMethod.AUTO ->
                 tryLocalServer() ?: tryFastResolve(videoId) ?: StreamExtractor.resolvePlayableUrl(videoId)
+        }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            dev.sparkynox.sparkytube.logs.LogRecorder.w("Resolve", "extractors threw ${e.javaClass.simpleName} ($videoId)")
+            null
+        }
+        // nothing on the phone worked: ask our servers
+        return found ?: kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            dev.sparkynox.sparkytube.extractor.LazyAria.fallback(videoId)
         }
     }
 
