@@ -1001,8 +1001,10 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     // cycle (matching how the button already shows the current value) is
     // faster than a dialog for the common case; the fixed step order
     // also makes the button's next value predictable without looking.
-    private val PLAYBACK_SPEEDS = floatArrayOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
+    private val PLAYBACK_SPEEDS = floatArrayOf(0.25f, 0.5f, 0.75f, 0.9f, 1f, 1.1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
     private var currentPlaybackSpeed = 1f
+    private var isPlayerLocked by androidx.compose.runtime.mutableStateOf(false)
+    private var lastPersistedAdBlocks = 0
 
     private fun formatSpeedLabel(speed: Float): String {
         // "1x" not "1.0x" for the common case -- 0.5x/1.5x still show
@@ -1010,12 +1012,158 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         return if (speed == speed.toInt().toFloat()) "${speed.toInt()}x" else "${speed}x"
     }
 
+    private fun maybeHaptic(view: View = binding.exoPlayerView, kind: Int = android.view.HapticFeedbackConstants.CLOCK_TICK) {
+        if (dev.sparkynox.sparkytube.settings.SettingsPrefs.isHapticsEnabled(this)) {
+            runCatching { view.performHapticFeedback(kind) }
+        }
+    }
+
+    private fun applyChosenSpeed(f: Float) {
+        currentPlaybackSpeed = f
+        mediaController?.setPlaybackSpeed(f)
+        if (dev.sparkynox.sparkytube.settings.SettingsPrefs.isRememberSpeedEnabled(this)) {
+            dev.sparkynox.sparkytube.settings.SettingsPrefs.setDefaultSpeed(this, f)
+        }
+    }
+
+    private fun copyTimestampLink() {
+        val vid = lastResolvedVideoId ?: controllerVideoId
+        if (vid.isNullOrBlank()) {
+            android.widget.Toast.makeText(this, "No video playing", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        val sec = (bestPosition() / 1000L).coerceAtLeast(0L)
+        val link = if (sec > 0L) "https://youtu.be/$vid?t=$sec" else "https://youtu.be/$vid"
+        val cm = getSystemService(android.content.ClipboardManager::class.java)
+        cm?.setPrimaryClip(android.content.ClipData.newPlainText("YouTube link", link))
+        android.widget.Toast.makeText(this, "Copied link at ${formatChapterTime(sec * 1000L)}", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    private fun captureVideoFrame() {
+        val surface = binding.exoPlayerView.videoSurfaceView
+        if (surface == null || surface.width <= 0 || surface.height <= 0) {
+            android.widget.Toast.makeText(this, "Video frame not ready yet", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        fun saveBitmap(bmp: android.graphics.Bitmap) {
+            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                val ok = try {
+                    val name = "SparkyTube_${lastResolvedVideoId ?: "frame"}_${System.currentTimeMillis()}.png"
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                        val values = android.content.ContentValues().apply {
+                            put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
+                            put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+                            put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, android.os.Environment.DIRECTORY_PICTURES + "/SparkyTube")
+                            put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+                        }
+                        val uri = contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                            ?: error("MediaStore returned null")
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                        } ?: error("Couldn't open output stream")
+                        values.clear()
+                        values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
+                        contentResolver.update(uri, values, null, null)
+                        true
+                    } else {
+                        val dir = java.io.File(
+                            android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_PICTURES),
+                            "SparkyTube"
+                        ).apply { mkdirs() }
+                        val outFile = java.io.File(dir, name)
+                        java.io.FileOutputStream(outFile).use { out ->
+                            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+                        }
+                        android.media.MediaScannerConnection.scanFile(this@MainActivity, arrayOf(outFile.absolutePath), arrayOf("image/png"), null)
+                        true
+                    }
+                } catch (e: Exception) {
+                    dev.sparkynox.sparkytube.logs.LogRecorder.w("Screenshot", "save failed: ${e.message}")
+                    false
+                } finally {
+                    bmp.recycle()
+                }
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    android.widget.Toast.makeText(
+                        this@MainActivity,
+                        if (ok) "Frame saved to Pictures/SparkyTube" else "Couldn't save frame",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+        val tv = surface as? android.view.TextureView
+        if (tv != null && tv.isAvailable) {
+            val bmp = runCatching { tv.bitmap }.getOrNull()
+            if (bmp != null) { saveBitmap(bmp); return }
+        }
+        if (surface is android.view.SurfaceView && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            val bmp = android.graphics.Bitmap.createBitmap(surface.width, surface.height, android.graphics.Bitmap.Config.ARGB_8888)
+            android.view.PixelCopy.request(surface, bmp, { result ->
+                if (result == android.view.PixelCopy.SUCCESS) saveBitmap(bmp)
+                else {
+                    bmp.recycle()
+                    android.widget.Toast.makeText(this, "Couldn't capture frame", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }, pollHandler)
+        } else {
+            android.widget.Toast.makeText(this, "Frame capture unavailable on this surface", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun updateFullscreenLetterbox(tintColor: Int? = null) {
+        if (!isPlayerFullscreen || !dev.sparkynox.sparkytube.settings.SettingsPrefs.isAmbientLetterboxEnabled(this)) {
+            binding.exoPlayerView.setBackgroundColor(android.graphics.Color.BLACK)
+            return
+        }
+        val c = tintColor
+        if (c != null) {
+            val r = (android.graphics.Color.red(c) * 0.28f).toInt().coerceIn(0, 80)
+            val g = (android.graphics.Color.green(c) * 0.28f).toInt().coerceIn(0, 80)
+            val b = (android.graphics.Color.blue(c) * 0.28f).toInt().coerceIn(0, 80)
+            val dark = android.graphics.Color.rgb(r, g, b)
+            val grad = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(dark, android.graphics.Color.BLACK, dark),
+            )
+            binding.exoPlayerView.background = grad
+            return
+        }
+        val vid = lastResolvedVideoId ?: return
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val color = sampleThumbnailColor(vid)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                if (isPlayerFullscreen && lastResolvedVideoId == vid &&
+                    dev.sparkynox.sparkytube.settings.SettingsPrefs.isAmbientLetterboxEnabled(this@MainActivity)
+                ) {
+                    updateFullscreenLetterbox(color)
+                }
+            }
+        }
+    }
+
+    private fun sampleThumbnailColor(videoId: String): Int? = runCatching {
+        val url = "https://i.ytimg.com/vi/$videoId/mqdefault.jpg"
+        val conn = java.net.URL(url).openConnection().apply { connectTimeout = 3000; readTimeout = 3000 }
+        val bmp = conn.getInputStream().use { android.graphics.BitmapFactory.decodeStream(it) } ?: return null
+        val small = android.graphics.Bitmap.createScaledBitmap(bmp, 8, 8, true)
+        var r = 0L; var g = 0L; var b = 0L; var n = 0L
+        for (y in 0 until small.height) for (x in 0 until small.width) {
+            val p = small.getPixel(x, y)
+            r += android.graphics.Color.red(p); g += android.graphics.Color.green(p); b += android.graphics.Color.blue(p); n++
+        }
+        small.recycle(); bmp.recycle()
+        if (n > 0) android.graphics.Color.rgb((r / n).toInt(), (g / n).toInt(), (b / n).toInt()) else null
+    }.getOrNull()
+
     // Compose controls on top of the player, see ui/PlayerControls.kt
     private var playerControlsAttached = false
     private fun attachPlayerControls() {
         if (playerControlsAttached) return
         playerControlsAttached = true
         val speedLabelHolder = android.widget.TextView(this)
+        dev.sparkynox.sparkytube.ui.PlayerBridge.positionMs = { bestPosition() }
+        dev.sparkynox.sparkytube.ui.PlayerBridge.seekTo = { ms -> mediaController?.seekTo(ms) }
         dev.sparkynox.sparkytube.captions.Captions.attach(binding.exoPlayerView) { mediaController }
         dev.sparkynox.sparkytube.ui.attachComposePlayerControls(
             binding.exoPlayerView,
@@ -1042,9 +1190,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 speed = { currentPlaybackSpeed },
                 speeds = PLAYBACK_SPEEDS.toList(),
                 setSpeed = { f ->
-                    currentPlaybackSpeed = f
                     speedLabelHolder.text = formatSpeedLabel(f)
-                    mediaController?.setPlaybackSpeed(f)
+                    applyChosenSpeed(f)
                 },
                 sleepPause = { userInitiatedPause = true; mediaController?.pause() },
                 onAudioFx = { startActivity(Intent(this, dev.sparkynox.sparkytube.fx.AudioFxActivity::class.java)) },
@@ -1055,6 +1202,17 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                     if (isPlayerFullscreen) applyFullscreenResizeMode(mode)
                 },
                 fallbackDurationMs = { currentDurationMs },
+                chapters = { currentChapters },
+                onOpenChapters = { showChapterList() },
+                onCopyTimestamp = { copyTimestampLink() },
+                onScreenshot = { captureVideoFrame() },
+                thumbnailUrl = { lastResolvedVideoId?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" } },
+                isFullscreen = { isPlayerFullscreen },
+                isLocked = { isPlayerLocked },
+                onToggleLock = {
+                    isPlayerLocked = !isPlayerLocked
+                    if (isPlayerLocked) dev.sparkynox.sparkytube.ui.PlayerControlsVisibility.poke()
+                },
                 onPlayPause = {
                     mediaController?.let { c ->
                         userInitiatedPause = c.isPlaying
@@ -1072,8 +1230,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         AlertDialog.Builder(this)
             .setTitle("Playback speed")
             .setSingleChoiceItems(labels, current) { dialog, which ->
-                currentPlaybackSpeed = PLAYBACK_SPEEDS[which]
-                mediaController?.setPlaybackSpeed(currentPlaybackSpeed)
+                applyChosenSpeed(PLAYBACK_SPEEDS[which])
                 dialog.dismiss()
             }
             .setNegativeButton("Cancel", null)
@@ -1083,9 +1240,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private fun cyclePlaybackSpeed(speedBtn: android.widget.TextView) {
         val currentIndex = PLAYBACK_SPEEDS.indexOfFirst { it == currentPlaybackSpeed }.coerceAtLeast(0)
         val nextIndex = (currentIndex + 1) % PLAYBACK_SPEEDS.size
-        currentPlaybackSpeed = PLAYBACK_SPEEDS[nextIndex]
-        speedBtn.text = formatSpeedLabel(currentPlaybackSpeed)
-        mediaController?.setPlaybackSpeed(currentPlaybackSpeed)
+        val nextSpeed = PLAYBACK_SPEEDS[nextIndex]
+        speedBtn.text = formatSpeedLabel(nextSpeed)
+        applyChosenSpeed(nextSpeed)
     }
 
     /**
@@ -1130,6 +1287,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 }
 
                 override fun onDoubleTap(e: android.view.MotionEvent): Boolean {
+                    if (isPlayerLocked) return true
                     if (videoScale > 1f) {
                         // Already zoomed in — double-tap resets back to normal
                         // instead of seeking, since a zoomed view makes the
@@ -1146,6 +1304,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                     if (viewWidth <= 0) return true
 
                     val seekMs = 10_000L
+                    maybeHaptic()
                     if (e.x < viewWidth / 2f) {
                         controller.seekTo((controller.currentPosition - seekMs).coerceAtLeast(0))
                         showSeekFeedback(isForward = false)
@@ -1163,6 +1322,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                     distanceX: Float,
                     distanceY: Float
                 ): Boolean {
+                    if (isPlayerLocked) return false
                     if (videoScale > 1f) {
                         videoTranslationX -= distanceX
                         videoTranslationY -= distanceY
@@ -1187,17 +1347,39 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                         return false
                     }
 
-                    // Fullscreen only -- vertical swipe controls volume (right
-                    // half) or screen brightness (left half), same split as
-                    // double-tap seek uses. Only treat it as a vol/brightness
-                    // gesture once the swipe is clearly more vertical than
-                    // horizontal, so an ordinary horizontal seek-scrub-ish
-                    // drag doesn't accidentally change volume mid-swipe.
-                    val startX = e1?.x ?: return false
-                    if (kotlin.math.abs(distanceY) <= kotlin.math.abs(distanceX)) return false
+                    if (!dev.sparkynox.sparkytube.settings.SettingsPrefs.isSwipeControlsEnabled(this@MainActivity)) {
+                        return false
+                    }
 
+                    val startX = e1?.x ?: return false
                     val viewWidth = binding.exoPlayerView.width
                     if (viewWidth <= 0) return false
+
+                    // Horizontal swipe in fullscreen -> smooth seek preview committed on finger release
+                    if (!isLiveStream && kotlin.math.abs(distanceX) > kotlin.math.abs(distanceY) * 1.3f) {
+                        val c = mediaController ?: return false
+                        val dur = c.duration.takeIf { it > 0L } ?: currentDurationMs
+                        if (dur > 0L) {
+                            if (swipeSeekTargetMs < 0L) {
+                                swipeSeekOriginMs = c.currentPosition.coerceAtLeast(0L)
+                                swipeSeekTargetMs = swipeSeekOriginMs
+                            }
+                            val totalDx = e2.x - startX
+                            val deltaMs = (totalDx / viewWidth * 90_000f).toLong()
+                            swipeSeekTargetMs = (swipeSeekOriginMs + deltaMs).coerceIn(0L, dur)
+                            val diffSec = (swipeSeekTargetMs - swipeSeekOriginMs) / 1000L
+                            val sign = if (diffSec >= 0) "+" else ""
+                            showGestureText(
+                                "${formatChapterTime(swipeSeekTargetMs)}  (${sign}${diffSec}s)",
+                                if (diffSec >= 0) R.drawable.ic_skip_next else R.drawable.ic_skip_previous,
+                                hold = true,
+                            )
+                            return true
+                        }
+                    }
+
+                    if (swipeSeekTargetMs >= 0L) return true
+                    if (kotlin.math.abs(distanceY) <= kotlin.math.abs(distanceX)) return false
 
                     if (startX < viewWidth / 2f) {
                         adjustBrightness(distanceY)
@@ -1207,7 +1389,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                     return true
                 }
             }
-        ).apply { setIsLongpressEnabled(false) } // the 2x hold has its own 2s timer
+        ).apply { setIsLongpressEnabled(false) } // the 2x hold has its own snappy 500ms timer
 
         val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
         var tapX = 0f
@@ -1225,12 +1407,18 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 }
                 return@setOnTouchListener true
             }
+            if (isPlayerLocked) {
+                gestureDetector.onTouchEvent(event)
+                return@setOnTouchListener true
+            }
             when (event.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
                     cancelHoldTimer()
                     tapX = event.x
                     tapY = event.y
-                    holdRunnable = Runnable { startHoldSpeed() }.also { pollHandler.postDelayed(it, 2000L) }
+                    if (dev.sparkynox.sparkytube.settings.SettingsPrefs.isHold2xEnabled(this)) {
+                        holdRunnable = Runnable { startHoldSpeed() }.also { pollHandler.postDelayed(it, 500L) }
+                    }
                 }
                 android.view.MotionEvent.ACTION_MOVE ->
                     if (holdBackSpeed == 0f && kotlin.math.hypot(event.x - tapX, event.y - tapY) > slop) cancelHoldTimer()
@@ -1243,6 +1431,17 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 mediaController?.setPlaybackSpeed(holdBackSpeed)
                 holdBackSpeed = 0f
                 hideGestureOverlayNow()
+            }
+            if (event.actionMasked == android.view.MotionEvent.ACTION_UP || event.actionMasked == android.view.MotionEvent.ACTION_CANCEL) {
+                if (swipeSeekTargetMs >= 0L) {
+                    if (event.actionMasked == android.view.MotionEvent.ACTION_UP) {
+                        mediaController?.seekTo(swipeSeekTargetMs)
+                        maybeHaptic()
+                    }
+                    swipeSeekTargetMs = -1L
+                    swipeSeekOriginMs = -1L
+                    hideGestureOverlayNow()
+                }
             }
             // velocity of the drag, for the flick-to-minimize decision
             if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
@@ -1284,21 +1483,23 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     // speed before a hold-to-2x, 0 = no hold going on
     private var holdBackSpeed = 0f
     private var holdRunnable: Runnable? = null
+    private var swipeSeekOriginMs = -1L
+    private var swipeSeekTargetMs = -1L
 
     private fun cancelHoldTimer() {
         holdRunnable?.let { pollHandler.removeCallbacks(it) }
         holdRunnable = null
     }
 
-    // finger stayed down for 2s on the video: play at 2x until it lifts
+    // finger stayed down for 500ms on the video: play at 2x until it lifts
     private fun startHoldSpeed() {
         holdRunnable = null
         val c = mediaController ?: return
-        if (videoScale > 1f || isMiniPlayerActive || isLiveStream || !c.isPlaying || holdBackSpeed > 0f) return
+        if (isPlayerLocked || videoScale > 1f || isMiniPlayerActive || isLiveStream || !c.isPlaying || holdBackSpeed > 0f) return
         holdBackSpeed = currentPlaybackSpeed
         c.setPlaybackSpeed(2f)
-        binding.exoPlayerView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-        showGestureText("2x speed", R.drawable.ic_skip_next, hold = true)
+        maybeHaptic(kind = android.view.HapticFeedbackConstants.LONG_PRESS)
+        showGestureText("2x >>", R.drawable.ic_skip_next, hold = true)
     }
 
     private fun hideGestureOverlayNow() {
@@ -1358,6 +1559,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         val newVolume = volumeFraction.toInt()
         if (newVolume != audioManager.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)) {
             audioManager.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, newVolume, 0)
+            maybeHaptic()
         }
         // percent uses the smooth fractional value, not the stepped int,
         // so the on-screen number/bar itself feels continuous too
@@ -1732,7 +1934,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             binding.topBar.visibility = View.GONE
             binding.bottomNav.visibility = View.GONE
             applyFullscreenResizeMode()
+            updateFullscreenLetterbox()
         } else {
+            isPlayerLocked = false
             params.height = (220 * resources.displayMetrics.density).toInt()
             androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, true)
             insetsController.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
@@ -1740,6 +1944,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             binding.topBar.visibility = View.VISIBLE
             binding.bottomNav.visibility = View.VISIBLE
             binding.exoPlayerView.resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+            updateFullscreenLetterbox()
 
             // Bug fix: pinch-zoom/pan while in fullscreen was carrying
             // over into the normal (mini/portrait) player view on exit --
@@ -2006,10 +2211,83 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     }
 
     private var miniListener: androidx.media3.common.Player.Listener? = null
+    private var miniProgressBg: View? = null
+    private var miniProgressFill: View? = null
+    private var miniTintOverlay: View? = null
+    private var miniProgressRunnable: Runnable? = null
 
-    // title + play/pause on the glass bar, kept in sync with the player while it is shown
+    // title + play/pause + thumbnail tint + thin live progress bar on the glass bar
     private fun bindMiniBar() {
         val player = binding.exoPlayerView.player
+        val d = resources.displayMetrics.density
+        if (miniTintOverlay == null) {
+            miniTintOverlay = View(this).apply {
+                isClickable = false
+                isFocusable = false
+            }
+            binding.miniPlayerContainer.addView(
+                miniTintOverlay,
+                1,
+                android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+        if (miniProgressBg == null) {
+            val h = (2.5f * d).toInt().coerceAtLeast(2)
+            miniProgressBg = View(this).apply { setBackgroundColor(0x44FFFFFF) }
+            miniProgressFill = View(this).apply { setBackgroundColor(0xFFFF3B3B.toInt()) }
+            binding.miniPlayerContainer.addView(
+                miniProgressBg,
+                android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.MATCH_PARENT, h,
+                    android.view.Gravity.BOTTOM
+                )
+            )
+            binding.miniPlayerContainer.addView(
+                miniProgressFill,
+                android.widget.FrameLayout.LayoutParams(0, h, android.view.Gravity.BOTTOM or android.view.Gravity.START)
+            )
+        }
+        fun applyMiniTint() {
+            val vid = lastResolvedVideoId ?: return
+            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                val c = sampleThumbnailColor(vid) ?: return@launch
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    if (lastResolvedVideoId == vid) {
+                        val r = android.graphics.Color.red(c)
+                        val g = android.graphics.Color.green(c)
+                        val b = android.graphics.Color.blue(c)
+                        val startCol = android.graphics.Color.argb(115, r, g, b)
+                        val endCol = android.graphics.Color.argb(70, (r * 0.4f).toInt(), (g * 0.4f).toInt(), (b * 0.4f).toInt())
+                        miniTintOverlay?.background = android.graphics.drawable.GradientDrawable(
+                            android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                            intArrayOf(startCol, endCol)
+                        )
+                        val bright = android.graphics.Color.rgb(
+                            (r + 80).coerceAtMost(255),
+                            (g + 80).coerceAtMost(255),
+                            (b + 80).coerceAtMost(255),
+                        )
+                        miniProgressFill?.setBackgroundColor(bright)
+                    }
+                }
+            }
+        }
+        fun updateProgress() {
+            val bg = miniProgressBg ?: return
+            val fill = miniProgressFill ?: return
+            val c = mediaController ?: player ?: return
+            val dur = c.duration.takeIf { it > 0L && it != androidx.media3.common.C.TIME_UNSET } ?: currentDurationMs
+            val w = bg.width
+            if (dur > 0L && w > 0) {
+                val frac = (c.currentPosition.coerceAtLeast(0L).toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                val lp = fill.layoutParams
+                lp.width = (w * frac).toInt()
+                fill.layoutParams = lp
+            }
+        }
         fun title() {
             val t = player?.mediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() } ?: nav.watchTitle
             binding.miniPlayerTitle.text = t
@@ -2017,7 +2295,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         fun icon() {
             binding.miniPlayerPlayPause.setImageResource(if (player?.isPlaying == true) R.drawable.ic_pause else R.drawable.ic_play)
         }
-        title(); icon()
+        title(); icon(); applyMiniTint(); updateProgress()
         dev.sparkynox.sparkytube.lunokit.blur.GlassBackdrop.load(binding.miniPlayerBackdrop, lastResolvedVideoId)
         binding.miniPlayerPlayPause.setOnClickListener {
             val c = mediaController ?: return@setOnClickListener
@@ -2027,14 +2305,28 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             override fun onIsPlayingChanged(isPlaying: Boolean) = icon()
             override fun onMediaMetadataChanged(mediaMetadata: androidx.media3.common.MediaMetadata) {
                 title()
+                applyMiniTint()
                 dev.sparkynox.sparkytube.lunokit.blur.GlassBackdrop.load(binding.miniPlayerBackdrop, lastResolvedVideoId)
             }
         }
         miniListener = l
         player?.addListener(l)
+        miniProgressRunnable?.let { pollHandler.removeCallbacks(it) }
+        val pr = object : Runnable {
+            override fun run() {
+                if (binding.miniPlayerContainer.visibility == View.VISIBLE) {
+                    updateProgress()
+                    pollHandler.postDelayed(this, 500L)
+                }
+            }
+        }
+        miniProgressRunnable = pr
+        pollHandler.post(pr)
     }
 
     private fun unbindMiniBar() {
+        miniProgressRunnable?.let { pollHandler.removeCallbacks(it) }
+        miniProgressRunnable = null
         miniListener?.let { binding.exoPlayerView.player?.removeListener(it) }
         miniListener = null
         binding.miniPlayerPlayPause.setOnClickListener(null)
@@ -4694,10 +4986,14 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 ?: resolved.defaultQualityLabel ?: resolved.availableQualities.firstOrNull()?.label ?: ""
             topQuality = currentQualities.size > 1
 
+            val preferOrig = dev.sparkynox.sparkytube.settings.SettingsPrefs.isPreferOriginalAudioEnabled(this@MainActivity)
             currentAudioTracks = resolved.availableAudioTracks
-            currentAudioTrackLabel = currentAudioTracks.firstOrNull { it.isOriginal }?.label
+            currentAudioTrackLabel = (if (preferOrig) currentAudioTracks.firstOrNull { it.isOriginal }
+                else currentAudioTracks.firstOrNull { !it.isOriginal })?.label
                 ?: currentAudioTracks.firstOrNull()?.label ?: ""
             topAudio = currentAudioTracks.size > 1
+            currentPlaybackSpeed = dev.sparkynox.sparkytube.settings.SettingsPrefs.getDefaultSpeed(this@MainActivity)
+            mediaController?.setPlaybackSpeed(currentPlaybackSpeed)
 
             // web <video> stays muted and keeps playing so youtube counts a real
             // watch for history, it only stops by itself when it ends (see injected.js)
@@ -5024,6 +5320,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
         controller.seekTo((segment.endSeconds * 1000).toLong())
         lastSkippedSegmentEnd = segment.endSeconds
+        val savedMs = ((segment.endSeconds - positionSeconds).coerceAtLeast(0.0) * 1000.0).toLong()
+        dev.sparkynox.sparkytube.lunokit.stats.StatsStore.addSponsorSkip(this, savedMs)
+        maybeHaptic()
         android.widget.Toast.makeText(this, "Skipped ${segment.category.label}", android.widget.Toast.LENGTH_SHORT).show()
     }
 
@@ -5247,6 +5546,11 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     override fun onPause() {
         endHoldSpeed()
+        val curAds = dev.sparkynox.sparkytube.adblock.AdBlockEngine.blockedSoFar()
+        if (curAds > lastPersistedAdBlocks) {
+            dev.sparkynox.sparkytube.lunokit.stats.StatsStore.addAdsBlocked(this, (curAds - lastPersistedAdBlocks).toLong())
+            lastPersistedAdBlocks = curAds
+        }
         if (isNativePlaybackActive && !isLiveStream) {
             val id = controllerVideoId ?: lastResolvedVideoId
             val dur = mediaController?.duration?.takeIf { it > 0L } ?: currentDurationMs

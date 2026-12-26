@@ -32,17 +32,21 @@ import org.schabi.newpipe.extractor.ServiceList
 object Captions {
 
     class Track(val label: String, val lang: String, val url: String, val auto: Boolean)
-    private class Cue(val start: Long, val end: Long, val text: String)
+    data class Cue(val start: Long, val end: Long, val text: String)
 
     val tracks = mutableStateListOf<Track>()
+    val transcriptCues = mutableStateListOf<Cue>()
     var selected by mutableIntStateOf(-1); private set
     var loading by mutableStateOf(false); private set
+    var transcriptLoading by mutableStateOf(false); private set
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val main = Handler(Looper.getMainLooper())
     private val http by lazy { OkHttpClient() }
     private var cues: List<Cue> = emptyList()
+    private var transcriptTrackIndex = -1
     private var job: Job? = null
+    private var transcriptJob: Job? = null
     private var videoId: String? = null
     private var view: TextView? = null
     private var controller: (() -> MediaController?)? = null
@@ -105,7 +109,9 @@ object Captions {
         if (id == null || id == videoId) return
         videoId = id
         job?.cancel()
-        tracks.clear(); cues = emptyList(); selected = -1
+        transcriptJob?.cancel()
+        tracks.clear(); transcriptCues.clear(); cues = emptyList(); selected = -1; transcriptTrackIndex = -1
+        transcriptLoading = false
         view?.visibility = android.view.View.GONE
         loading = true
         job = scope.launch {
@@ -195,10 +201,58 @@ object Captions {
                 }
                 val parsed = parse(body)
                 LogRecorder.i("CC", "${t.label}: ${parsed.size} cues")
-                main.post { if (videoId == id && selected == index) cues = parsed }
+                main.post {
+                    if (videoId == id && selected == index) {
+                        cues = parsed
+                        transcriptTrackIndex = index
+                        transcriptCues.clear()
+                        transcriptCues.addAll(parsed)
+                    }
+                }
             } catch (e: Exception) {
                 LogRecorder.w("CC", "load ${t.label} failed: ${e.message}")
                 main.post { if (videoId == id) { selected = -1; android.widget.Toast.makeText(view?.context ?: return@post, "Couldn't load captions", android.widget.Toast.LENGTH_SHORT).show() } }
+            }
+        }
+    }
+
+    /** Loads cues into transcriptCues without turning on the video overlay captions. */
+    fun ensureLoadedForTranscript() {
+        if (transcriptCues.isNotEmpty() || transcriptLoading || tracks.isEmpty()) return
+        val idx = when {
+            selected >= 0 && selected < tracks.size -> selected
+            else -> tracks.indexOfFirst { it.lang.startsWith(wantLang) && !it.auto }
+                .takeIf { it >= 0 }
+                ?: tracks.indexOfFirst { it.lang.startsWith(wantLang) }.takeIf { it >= 0 }
+                ?: 0
+        }
+        val t = tracks[idx]
+        if (selected == idx && cues.isNotEmpty()) {
+            transcriptTrackIndex = idx
+            transcriptCues.clear()
+            transcriptCues.addAll(cues)
+            return
+        }
+        val id = videoId
+        transcriptLoading = true
+        transcriptJob?.cancel()
+        transcriptJob = scope.launch {
+            try {
+                val body = http.newCall(Request.Builder().url(t.url).build()).execute().use { r ->
+                    if (!r.isSuccessful) error("http ${r.code}") else r.body?.string().orEmpty()
+                }
+                val parsed = parse(body)
+                main.post {
+                    if (videoId == id) {
+                        transcriptTrackIndex = idx
+                        transcriptCues.clear()
+                        transcriptCues.addAll(parsed)
+                        transcriptLoading = false
+                    }
+                }
+            } catch (e: Exception) {
+                LogRecorder.w("CC", "transcript load failed: ${e.message}")
+                main.post { if (videoId == id) transcriptLoading = false }
             }
         }
     }

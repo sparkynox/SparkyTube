@@ -80,6 +80,14 @@ class PlayerControlsHost(
     },
     val setFullscreenResizeMode: (dev.sparkynox.sparkytube.settings.SettingsPrefs.FullscreenResizeMode) -> Unit = {},
     val fallbackDurationMs: () -> Long = { 0L },
+    val chapters: () -> List<dev.sparkynox.sparkytube.extractor.Chapter> = { emptyList() },
+    val onOpenChapters: () -> Unit = {},
+    val onCopyTimestamp: () -> Unit = {},
+    val onScreenshot: () -> Unit = {},
+    val thumbnailUrl: () -> String? = { null },
+    val isFullscreen: () -> Boolean = { false },
+    val isLocked: () -> Boolean = { false },
+    val onToggleLock: () -> Unit = {},
 )
 
 // The native controller stays in the PlayerView but is invisible (see exo_player_controls.xml),
@@ -96,7 +104,7 @@ fun attachComposePlayerControls(playerView: PlayerView, host: PlayerControlsHost
 }
 
 private val ScrimTop = Brush.verticalGradient(listOf(Color(0xB3000000), Color.Transparent))
-private val ScrimBottom = Brush.verticalGradient(listOf(Color.Transparent, Color(0xB3000000)))
+private val ScrimBottom = Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -104,6 +112,12 @@ fun PlayerControls(h: PlayerControlsHost) {
     // bumped by player events and a timer, makes the lambdas below get read again
     var tick by remember { mutableIntStateOf(0) }
     val c = h.controller()
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val uiPrefs = dev.sparkynox.sparkytube.settings.UiPrefs
+
+    fun tapHaptic() {
+        if (uiPrefs.haptics) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+    }
 
     DisposableEffect(c) {
         val l = object : Player.Listener {
@@ -126,29 +140,57 @@ fun PlayerControls(h: PlayerControlsHost) {
     val rawDur = c?.duration ?: 0L
     val duration = if (rawDur != C.TIME_UNSET && rawDur > 0) rawDur else h.fallbackDurationMs().coerceAtLeast(0L)
     val position = (c?.currentPosition ?: 0L).coerceAtLeast(0L)
+    val chapterList = h.chapters()
 
     var showSettings by remember { mutableStateOf(false) }
     var showSleep by remember { mutableStateOf(false) }
+    var showTranscript by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableStateOf(0f) }
     val shown = if (dragging) dragValue else position.toFloat()
     val live = h.isLive()
     val atEdge = live && (c?.currentLiveOffset ?: Long.MAX_VALUE).let { it != C.TIME_UNSET && it < 10_000 }
+    val locked = h.isLocked()
+    val isMuted = (c?.volume ?: 1f) <= 0.01f
+    val isLooping = c?.repeatMode == Player.REPEAT_MODE_ONE
 
     // tap on the video shows / hides the controls, they hide on their own while playing
     val vis = PlayerControlsVisibility
-    LaunchedEffect(vis.visible, vis.pokes, playing, dragging) {
-        if (vis.visible && playing && !dragging) {
-            delay(3500)
+    LaunchedEffect(vis.visible, vis.pokes, playing, dragging, locked) {
+        if (vis.visible && (playing || locked) && !dragging) {
+            delay(if (locked) 2500 else 3500)
             vis.visible = false
         }
     }
     fun poke(f: () -> Unit): () -> Unit = { vis.poke(); f() }
 
+    val activeChapter = if (chapterList.isNotEmpty()) {
+        chapterList.lastOrNull { it.startMs <= shown.toLong() } ?: chapterList.first()
+    } else null
+
     Box(Modifier.fillMaxSize()) {
+      if (locked) {
+          if (vis.visible) {
+              androidx.compose.material3.Surface(
+                  onClick = { tapHaptic(); vis.poke(); h.onToggleLock() },
+                  shape = CircleShape,
+                  color = Color(0xBB000000),
+                  modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
+              ) {
+                  Text(
+                      "\uD83D\uDD12 Screen locked · Tap to unlock",
+                      color = Color.White,
+                      style = MaterialTheme.typography.labelLarge,
+                      modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                  )
+              }
+          }
+          return@Box
+      }
+
       if (vis.visible) {
         Box(Modifier.fillMaxWidth().height(90.dp).align(Alignment.TopCenter).background(ScrimTop))
-        Box(Modifier.fillMaxWidth().height(100.dp).align(Alignment.BottomCenter).background(ScrimBottom))
+        Box(Modifier.fillMaxWidth().height(132.dp).align(Alignment.BottomCenter).background(ScrimBottom))
 
         // top row
         Row(
@@ -174,70 +216,214 @@ fun PlayerControls(h: PlayerControlsHost) {
             if (buffering) {
                 LunoLoader(size = 56.dp, color = Color.White)
             } else if (vis.visible) {
-                RoundButton(onClick = poke(h.onPlayPause), size = 64.dp, highlight = true) {
+                RoundButton(onClick = poke { tapHaptic(); h.onPlayPause() }, size = 64.dp, highlight = true) {
                     ResIcon(if (playing) R.drawable.ic_pause else R.drawable.ic_play, Color.White, 34.dp)
                 }
             }
         }
 
-        // bottom row: time, seek bar, duration, speed, fullscreen
-        if (vis.visible) Row(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (live) {
-                // red LIVE pill at the live edge, grey GO LIVE when behind it
+        // scrub preview floating pill (thumbnail + timestamp + chapter name)
+        if (dragging && !live && duration > 0) {
+            val previewThumb = h.thumbnailUrl()
+            androidx.compose.foundation.layout.Column(
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = if (h.isFullscreen()) 112.dp else 76.dp)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                    .background(Color(0xDD111111))
+                    .padding(6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (!previewThumb.isNullOrBlank()) {
+                    coil.compose.AsyncImage(
+                        model = previewThumb,
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.size(width = 112.dp, height = 63.dp)
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)),
+                    )
+                }
                 Text(
-                    if (atEdge) "\u25CF LIVE" else "GO LIVE", color = Color.White,
-                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clip(CircleShape)
-                        .background(if (atEdge) Color(0xFFE62117) else Color(0x99555555))
-                        .clickable { vis.poke(); c?.seekToDefaultPosition() }
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                    clock(shown.toLong()) + (activeChapter?.let { " · ${it.title}" } ?: ""),
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 180.dp).padding(top = 4.dp, start = 4.dp, end = 4.dp),
                 )
-            } else {
-                Text(clock(shown.toLong()), color = Color.White, style = MaterialTheme.typography.labelMedium)
             }
-            Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-                Slider(
-                    value = shown.coerceIn(0f, duration.coerceAtLeast(1L).toFloat()),
-                    onValueChange = { vis.poke(); dragging = true; dragValue = it },
-                    onValueChangeFinished = {
-                        c?.seekTo(dragValue.toLong())
-                        dragging = false
-                    },
-                    valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
-                    modifier = Modifier.fillMaxWidth(),
+        }
+
+        // bottom controls: optional chapter label + custom fullscreen overlay pills + seek bar row
+        if (vis.visible) androidx.compose.foundation.layout.Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            val showPills = h.isFullscreen() && (
+                uiPrefs.overlayLoop || uiPrefs.overlayMute || uiPrefs.overlayLock ||
+                    uiPrefs.overlayTimestamp || uiPrefs.overlayScreenshot
                 )
-                // SponsorBlock segments as coloured marks on the track (10dp = the slider thumb radius)
-                val segs = dev.sparkynox.sparkytube.sponsorblock.SponsorBlockManager.shown
-                if (duration > 0 && segs.isNotEmpty()) {
-                    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(4.dp).padding(horizontal = 10.dp)) {
-                        for (sg in segs) {
-                            val x0 = (sg.startSeconds * 1000 / duration).toFloat().coerceIn(0f, 1f) * size.width
-                            val x1 = (sg.endSeconds * 1000 / duration).toFloat().coerceIn(0f, 1f) * size.width
-                            drawRect(
-                                color = Color(sg.category.color),
-                                topLeft = androidx.compose.ui.geometry.Offset(x0, 0f),
-                                size = androidx.compose.ui.geometry.Size(kotlin.math.max(x1 - x0, 3f), size.height),
-                            )
+            if (activeChapter != null || showPills) {
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (activeChapter != null) {
+                        Text(
+                            "${activeChapter.title} \u203A",
+                            color = Color.White.copy(alpha = 0.92f),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                                .clip(CircleShape)
+                                .background(Color(0x66000000))
+                                .clickable { vis.poke(); h.onOpenChapters() }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    } else {
+                        androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                    }
+                    if (showPills) {
+                        if (uiPrefs.overlayLoop && !live) OverlayPill(
+                            if (isLooping) "Loop ON" else "Loop",
+                            active = isLooping,
+                        ) {
+                            tapHaptic(); vis.poke()
+                            c?.repeatMode = if (isLooping) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
+                        }
+                        if (uiPrefs.overlayMute) OverlayPill(
+                            if (isMuted) "Muted" else "Mute",
+                            active = isMuted,
+                        ) {
+                            tapHaptic(); vis.poke()
+                            c?.volume = if (isMuted) 1f else 0f
+                        }
+                        if (uiPrefs.overlayTimestamp && !live) OverlayPill("Copy @time") {
+                            tapHaptic(); vis.poke(); h.onCopyTimestamp()
+                        }
+                        if (uiPrefs.overlayScreenshot) OverlayPill("Snap") {
+                            tapHaptic(); vis.poke(); h.onScreenshot()
+                        }
+                        if (uiPrefs.overlayLock) OverlayPill("Lock") {
+                            tapHaptic(); h.onToggleLock()
                         }
                     }
                 }
             }
-            if (!live) Text(clock(duration), color = Color.White, style = MaterialTheme.typography.labelMedium)
-            else if (!atEdge) Text("-" + clock((duration - position).coerceAtLeast(0)), color = Color.White, style = MaterialTheme.typography.labelMedium)
-            if (!live) RoundButton(onClick = poke(h.onSpeed), modifier = Modifier.padding(start = 8.dp), wide = true) {
-                Text(h.speedLabel(), color = Color.White, style = MaterialTheme.typography.labelLarge)
-            }
-            RoundButton(onClick = poke(h.onFullscreen), modifier = Modifier.padding(start = 6.dp)) {
-                ResIcon(R.drawable.ic_fullscreen, Color.White, 22.dp)
+
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (live) {
+                    // red LIVE pill at the live edge, grey GO LIVE when behind it
+                    Text(
+                        if (atEdge) "\u25CF LIVE" else "GO LIVE", color = Color.White,
+                        style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clip(CircleShape)
+                            .background(if (atEdge) Color(0xFFE62117) else Color(0x99555555))
+                            .clickable { vis.poke(); c?.seekToDefaultPosition() }
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                    )
+                } else {
+                    Text(clock(shown.toLong()), color = Color.White, style = MaterialTheme.typography.labelMedium)
+                }
+                val primaryColor = MaterialTheme.colorScheme.primary
+                val tertiaryColor = MaterialTheme.colorScheme.tertiary
+                Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                    // Gradient active track under the Slider thumb when enabled
+                    if (uiPrefs.gradientSeekbar && duration > 0) {
+                        val frac = (shown / duration.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(4.dp).padding(horizontal = 10.dp)) {
+                            drawRoundRect(
+                                color = Color(0x4DFFFFFF),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2, size.height / 2),
+                            )
+                            val w = size.width * frac
+                            if (w > 1f) drawRoundRect(
+                                brush = Brush.horizontalGradient(listOf(primaryColor, tertiaryColor)),
+                                size = androidx.compose.ui.geometry.Size(w, size.height),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2, size.height / 2),
+                            )
+                        }
+                    }
+                    Slider(
+                        value = shown.coerceIn(0f, duration.coerceAtLeast(1L).toFloat()),
+                        onValueChange = { vis.poke(); dragging = true; dragValue = it },
+                        onValueChangeFinished = {
+                            c?.seekTo(dragValue.toLong())
+                            dragging = false
+                        },
+                        valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
+                        colors = if (uiPrefs.gradientSeekbar) androidx.compose.material3.SliderDefaults.colors(
+                            activeTrackColor = Color.Transparent,
+                            inactiveTrackColor = Color.Transparent,
+                            thumbColor = Color.White,
+                        ) else androidx.compose.material3.SliderDefaults.colors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    // Chapter divider notches + SponsorBlock segments on the track
+                    val segs = dev.sparkynox.sparkytube.sponsorblock.SponsorBlockManager.shown
+                    if (duration > 0 && (segs.isNotEmpty() || chapterList.size > 1)) {
+                        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(6.dp).padding(horizontal = 10.dp)) {
+                            for (sg in segs) {
+                                val x0 = (sg.startSeconds * 1000 / duration).toFloat().coerceIn(0f, 1f) * size.width
+                                val x1 = (sg.endSeconds * 1000 / duration).toFloat().coerceIn(0f, 1f) * size.width
+                                drawRect(
+                                    color = Color(sg.category.color),
+                                    topLeft = androidx.compose.ui.geometry.Offset(x0, 1f),
+                                    size = androidx.compose.ui.geometry.Size(kotlin.math.max(x1 - x0, 3f), size.height - 2f),
+                                )
+                            }
+                            if (chapterList.size > 1) {
+                                for (ch in chapterList.drop(1)) {
+                                    val x = (ch.startMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f) * size.width
+                                    drawRect(
+                                        color = Color.Black.copy(alpha = 0.85f),
+                                        topLeft = androidx.compose.ui.geometry.Offset(x - 1.5f, 0f),
+                                        size = androidx.compose.ui.geometry.Size(3f, size.height),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!live) Text(clock(duration), color = Color.White, style = MaterialTheme.typography.labelMedium)
+                else if (!atEdge) Text("-" + clock((duration - position).coerceAtLeast(0)), color = Color.White, style = MaterialTheme.typography.labelMedium)
+                if (!live) RoundButton(onClick = poke(h.onSpeed), modifier = Modifier.padding(start = 8.dp), wide = true) {
+                    Text(h.speedLabel(), color = Color.White, style = MaterialTheme.typography.labelLarge)
+                }
+                RoundButton(onClick = poke(h.onFullscreen), modifier = Modifier.padding(start = 6.dp)) {
+                    ResIcon(R.drawable.ic_fullscreen, Color.White, 22.dp)
+                }
             }
         }
 
-        if (showSettings) PlayerSettingsSheet(h, onDismiss = { showSettings = false }, onSleep = { showSettings = false; showSleep = true })
+        if (showSettings) PlayerSettingsSheet(
+            h,
+            onDismiss = { showSettings = false },
+            onSleep = { showSettings = false; showSleep = true },
+            onTranscript = { showSettings = false; showTranscript = true },
+        )
         if (showSleep) SleepTimerSheet(player = { h.controller() }, pause = h.sleepPause, onDismiss = { showSleep = false })
+        if (showTranscript) TranscriptSheet(
+            currentPosMs = { (h.controller()?.currentPosition ?: 0L).coerceAtLeast(0L) },
+            onSeek = { h.controller()?.seekTo(it) },
+            onDismiss = { showTranscript = false },
+        )
     }
+}
+
+@Composable
+private fun OverlayPill(label: String, active: Boolean = false, onClick: () -> Unit) {
+    val bg = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.85f) else Color(0x7A000000)
+    Text(
+        label,
+        color = Color.White,
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.clip(CircleShape)
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+    )
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)

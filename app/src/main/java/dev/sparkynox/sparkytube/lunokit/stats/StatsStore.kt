@@ -23,7 +23,27 @@ object StatsStore {
         val topVideos: List<Video>,
         val topChannels: List<Pair<String, Long>>,
         val week: List<Day>,
+        val sponsorSkippedMs: Long = 0L,
+        val sponsorSkippedCount: Int = 0,
+        val adsBlockedCount: Long = 0L,
     )
+
+    fun addSponsorSkip(ctx: Context, durationMs: Long) {
+        if (durationMs <= 0L) return
+        val sp = p(ctx)
+        sp.edit()
+            .putLong("sb_skipped_ms", sp.getLong("sb_skipped_ms", 0L) + durationMs)
+            .putInt("sb_skipped_count", sp.getInt("sb_skipped_count", 0) + 1)
+            .apply()
+    }
+
+    fun addAdsBlocked(ctx: Context, delta: Long) {
+        if (delta <= 0L) return
+        val sp = p(ctx)
+        sp.edit()
+            .putLong("ads_blocked_count", sp.getLong("ads_blocked_count", 0L) + delta)
+            .apply()
+    }
 
     fun add(ctx: Context, videoId: String, title: String, channel: String, ms: Long, music: Boolean) {
         if (ms <= 0) return
@@ -71,6 +91,9 @@ object StatsStore {
             topVideos = vids.sortedByDescending { it.ms }.take(5),
             topChannels = channels,
             week = days,
+            sponsorSkippedMs = sp.getLong("sb_skipped_ms", 0L),
+            sponsorSkippedCount = sp.getInt("sb_skipped_count", 0),
+            adsBlockedCount = sp.getLong("ads_blocked_count", 0L),
         )
     }
 

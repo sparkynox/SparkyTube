@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
@@ -106,9 +107,37 @@ class SettingsComposeActivity : AppCompatActivity() {
     // bumped whenever a value changed, so rows re-read their summary/value lambdas
     private var tick by mutableIntStateOf(0)
     private var openKey by mutableStateOf<String?>(null)
+    private var searchQuery by mutableStateOf("")
     private var choiceFor by mutableStateOf<Item?>(null)
     private var cssOpen by mutableStateOf(false)
     private var lockDialog by mutableStateOf<String?>(null)
+
+    private val exportBackupLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        SettingsBackup.exportToUri(this, uri)
+            .onSuccess {
+                android.widget.Toast.makeText(this, "Settings backup saved", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            .onFailure { e ->
+                android.widget.Toast.makeText(this, "Export failed: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
+            }
+    }
+
+    private val importBackupLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        SettingsBackup.importFromUri(this, uri)
+            .onSuccess { count ->
+                tick++
+                android.widget.Toast.makeText(this, "Restored $count setting(s)", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            .onFailure { e ->
+                android.widget.Toast.makeText(this, "Import failed: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
+            }
+    }
 
     private val sections: List<Section> by lazy { buildSections() }
 
@@ -291,14 +320,66 @@ class SettingsComposeActivity : AppCompatActivity() {
                             }
                         })
             )),
-            Section("player", "Player", "play", "Quality and data saver", listOf(
+            Section("player", "Player", "play", "Speed, gestures, seekbar, audio and data saver", listOf(
                 info("quality", "Video quality", "sliders", { "Smart Auto starts safely (max 480p). Pick 720p–4K manually per video in the player" }),
                 toggle("autoquality", "Auto quality switching", "sliders",
                         "Automatically lowers quality on slow networks and upgrades up to 480p when stable",
                         { p.isAutoQualitySwitchEnabled(this) }, { p.setAutoQualitySwitchEnabled(this, it) }),
+                choice("defspeed", "Default playback speed", "play",
+                        listOf("0.5", "0.75", "0.9", "1.0", "1.1", "1.25", "1.5", "1.75", "2.0").map { s ->
+                            s to (if (s == "1.0") "1x (Normal)" else "${s.removeSuffix(".0")}x")
+                        },
+                        { p.getDefaultSpeed(this).toString() },
+                        { p.setDefaultSpeed(this, it.toFloatOrNull() ?: 1f) },
+                        sub = { "Starting speed for new videos" }),
+                toggle("rememberspeed", "Remember last speed", "play",
+                        "Automatically save the last playback speed you picked",
+                        { p.isRememberSpeedEnabled(this) }, { p.setRememberSpeedEnabled(this, it) }),
+                toggle("origaudio", "Always prefer original audio", "play",
+                        "Avoid YouTube auto-dubbed tracks when the original audio is available",
+                        { p.isPreferOriginalAudioEnabled(this) }, { p.setPreferOriginalAudioEnabled(this, it) }),
+                toggle("swipecontrols", "Swipe controls (fullscreen)", "sliders",
+                        "Left brightness, right volume, horizontal seek preview",
+                        { p.isSwipeControlsEnabled(this) }, { p.setSwipeControlsEnabled(this, it) }),
+                toggle("hold2x", "Hold-to-2x speed", "zap",
+                        "Long-press the video (0.5s) for temporary 2x playback",
+                        { p.isHold2xEnabled(this) }, { p.setHold2xEnabled(this, it) }),
+                toggle("gradseek", "Gradient seekbar", "drop",
+                        "Draws a Material You gradient along the player progress bar",
+                        { p.isGradientSeekbarEnabled(this) }, { p.setGradientSeekbarEnabled(this, it) }),
+                toggle("ambientletterbox", "Ambient letterbox fill", "layers",
+                        "Soft video-color glow behind fullscreen side bars instead of pure black",
+                        { p.isAmbientLetterboxEnabled(this) }, { p.setAmbientLetterboxEnabled(this, it) }),
+                toggle("haptics", "Micro-haptics", "pulse",
+                        "Subtle vibration ticks on likes, subscribe, skips, and gestures",
+                        { p.isHapticsEnabled(this) }, { p.setHapticsEnabled(this, it) }),
                 toggle("datasaver", "Data Saver Mode", "pulse",
                         "Blocks telemetry, turns images off, starts at the lowest quality",
                         { p.isDataSaverEnabled(this) }, { p.setDataSaverEnabled(this, it); StreamExtractor.clearCache() })
+            )),
+            Section("overlays", "Overlay Pills", "layout", "Quick action buttons in fullscreen player", listOf(
+                toggle("ov_loop", "Loop video pill", "refresh", "One-tap repeat toggle in fullscreen",
+                        { p.isOverlayLoopEnabled(this) }, { p.setOverlayLoopEnabled(this, it) }),
+                toggle("ov_mute", "Mute pill", "eyeoff", "One-tap mute/unmute toggle in fullscreen",
+                        { p.isOverlayMuteEnabled(this) }, { p.setOverlayMuteEnabled(this, it) }),
+                toggle("ov_timestamp", "Copy @time pill", "ext", "Copy video link at the exact current second",
+                        { p.isOverlayTimestampEnabled(this) }, { p.setOverlayTimestampEnabled(this, it) }),
+                toggle("ov_shot", "Frame screenshot pill", "film", "Save the current video frame to Pictures/SparkyTube",
+                        { p.isOverlayScreenshotEnabled(this) }, { p.setOverlayScreenshotEnabled(this, it) }),
+                toggle("ov_lock", "Touch lock pill", "shield", "Lock screen touches while watching",
+                        { p.isOverlayLockEnabled(this) }, { p.setOverlayLockEnabled(this, it) }),
+            )),
+            Section("cleanup", "Interface Cleanup", "eyeoff", "Hide Shorts, Members-only, Live, Mixes, Comments", listOf(
+                toggle("hide_shorts", "Hide Shorts", "eyeoff", "Removes the Shorts tab and Shorts shelves across feeds",
+                        { p.isHideShortsEnabled(this) }, { p.setHideShortsEnabled(this, it) }),
+                toggle("hide_members", "Hide Members-only videos", "eyeoff", "Filters out channel-membership locked videos",
+                        { p.isHideMembersOnlyEnabled(this) }, { p.setHideMembersOnlyEnabled(this, it) }),
+                toggle("hide_live", "Hide Live streams", "eyeoff", "Hides live broadcasts from Home and Up Next",
+                        { p.isHideLiveEnabled(this) }, { p.setHideLiveEnabled(this, it) }),
+                toggle("hide_mixes", "Hide Mixes", "eyeoff", "Hides auto-generated YouTube Mix playlists",
+                        { p.isHideMixesEnabled(this) }, { p.setHideMixesEnabled(this, it) }),
+                toggle("hide_comments", "Hide Comments", "eyeoff", "Hides the Comments card on the watch screen",
+                        { p.isHideCommentsEnabled(this) }, { p.setHideCommentsEnabled(this, it) }),
             )),
             Section("downloads", "Downloads", "download", "Queue, progress and offline library", listOf(
                 toggle("download", "Download button", "download", "Shows the download button on videos",
@@ -317,7 +398,7 @@ class SettingsComposeActivity : AppCompatActivity() {
                         open(dev.sparkynox.sparkytube.download.OfflineLibraryActivity::class.java)
                     }
             )),
-            Section("appearance", "Appearance", "moon", "Theme, colors and custom CSS", listOf(
+            Section("appearance", "Appearance", "moon", "Theme, AMOLED black, colors and custom CSS", listOf(
                 choice("theme", "Theme", "moon",
                         listOf("DARK" to "Dark", "LIGHT" to "Light", "SYSTEM" to "Follow system"),
                         { p.getThemeMode(this).name }, {
@@ -326,6 +407,9 @@ class SettingsComposeActivity : AppCompatActivity() {
                             p.applyThemeMode(this)
                         },
                         sub = { "Dark, Light, or follow your phone" }),
+                toggle("amoled", "Pure AMOLED black", "moon",
+                        "Uses true #000000 backgrounds in dark mode (saves OLED battery)",
+                        { p.isAmoledEnabled(this) }, { p.setAmoledEnabled(this, it) }),
                 toggle("dynamiccolor", "Dynamic color (Material You)", "drop",
                         "Colors from your wallpaper, Android 12+. Restart the app to apply",
                         { p.isDynamicColorEnabled(this) }, { p.setDynamicColorEnabled(this, it) }),
@@ -368,7 +452,16 @@ class SettingsComposeActivity : AppCompatActivity() {
                 toggle("updatenotif", "Update notifications", "bell", "A notification when a version or a message arrives",
                         { p.isUpdateNotificationsEnabled(this) }, { p.setUpdateNotificationsEnabled(this, it) })
             )),
-            Section("app", "App", "file", "Plugins, popups and logs", listOf(
+            Section("app", "App", "file", "Stats, backup, plugins, popups and logs", listOf(
+                link("stats", "Stats & Time Saved", "pulse", { "See sponsor time skipped, ads blocked, and watch history" }) {
+                        open(dev.sparkynox.sparkytube.lunokit.stats.StatsActivity::class.java)
+                    },
+                link("backup_export", "Export settings (JSON)", "download", { "Save all toggles, hidden channels, and filters to a file" }) {
+                        exportBackupLauncher.launch("sparkytube-settings-backup.json")
+                    },
+                link("backup_import", "Import settings (JSON)", "refresh", { "Restore settings and filters from a backup file" }) {
+                        importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    },
                 toggle("popups", "Block all popups", "eyeoff", "Hides the contact, update and welcome dialogs",
                         { p.arePopupsBlocked(this) }, { p.setPopupsBlocked(this, it) }),
                 toggle("cronet", "HTTP/3 network (Cronet)", "pulse", "Loads video through Chromium's network stack. Needs Google Play services, restart to apply",
@@ -490,17 +583,66 @@ class SettingsComposeActivity : AppCompatActivity() {
                 ) { k ->
                     val sec = shown.firstOrNull { it.key == k }
                     if (sec == null) {
+                        val q = searchQuery.trim().lowercase()
+                        val matches = if (q.isEmpty()) emptyList() else shown.flatMap { s ->
+                            s.items.filter { item ->
+                                item.title.lowercase().contains(q) ||
+                                    item.sub().lowercase().contains(q) ||
+                                    s.title.lowercase().contains(q)
+                            }.map { s to it }
+                        }
                         LazyColumn(
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             item(key = "hero") { Hero() }
-                            items(shown.size, key = { shown[it].key }) { i -> Stagger(i) { CategoryCard(shown[i]) } }
-                            item(key = "feedback") {
-                                androidx.compose.material3.FilledTonalButton(
-                                    onClick = { startActivity(android.content.Intent(this@SettingsComposeActivity, dev.sparkynox.sparkytube.telemetry.FeedbackActivity::class.java)) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) { Text("Feedback / Report") }
+                            item(key = "search") {
+                                OutlinedTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    placeholder = { Text("Search settings…") },
+                                    leadingIcon = { Icon(Icons.Filled.Search, null) },
+                                    trailingIcon = {
+                                        if (searchQuery.isNotEmpty()) IconButton(onClick = { searchQuery = "" }) {
+                                            Icon(Icons.Filled.Clear, "Clear")
+                                        }
+                                    },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(22.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                )
+                            }
+                            if (q.isEmpty()) {
+                                items(shown.size, key = { shown[it].key }) { i -> Stagger(i) { CategoryCard(shown[i]) } }
+                                item(key = "feedback") {
+                                    androidx.compose.material3.FilledTonalButton(
+                                        onClick = { startActivity(android.content.Intent(this@SettingsComposeActivity, dev.sparkynox.sparkytube.telemetry.FeedbackActivity::class.java)) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) { Text("Feedback / Report") }
+                                }
+                            } else if (matches.isEmpty()) {
+                                item(key = "nomatch") {
+                                    Text(
+                                        "No settings match \"$searchQuery\".",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = cs.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 20.dp),
+                                    )
+                                }
+                            } else {
+                                item(key = "search_results") {
+                                    Surface(shape = RoundedCornerShape(28.dp), color = cs.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                                        Column {
+                                            matches.forEachIndexed { i, (parentSec, item) ->
+                                                if (i > 0) Box(
+                                                    Modifier.fillMaxWidth().padding(start = 72.dp, end = 16.dp).height(1.dp)
+                                                        .background(cs.outlineVariant.copy(alpha = 0.35f)),
+                                                )
+                                                SettingRow(item, parentSec.key)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     } else {

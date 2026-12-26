@@ -37,6 +37,7 @@ class SparkyTubeApp : Application() {
         dev.sparkynox.sparkytube.auth.Session.init(this)
         dev.sparkynox.sparkytube.auth.AccountStore.init(this)
         dev.sparkynox.sparkytube.homefeed.HiddenVideos.init(this)
+        dev.sparkynox.sparkytube.settings.UiPrefs.load(this)
         if (dev.sparkynox.sparkytube.homefeed.HiddenVideos.brainrotFilterEnabled) {
             dev.sparkynox.sparkytube.homefeed.AiSlopBlocklist.scheduleRefresh(this)
         }

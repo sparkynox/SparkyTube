@@ -184,7 +184,25 @@ object HiddenVideos {
         return false
     }
 
+    fun reload(context: Context) {
+        loaded = false
+        synchronized(this) {
+            ids.clear()
+            channelIds.clear()
+            channelNames.clear()
+            mutedWords.clear()
+        }
+        init(context)
+    }
+
     fun isHidden(item: HomeFeedItem): Boolean {
+        val ui = dev.sparkynox.sparkytube.settings.UiPrefs
+        if (ui.hideShorts && (item.isShort || item.shortsShelf != null)) return true
+        if (ui.hideMembersOnly && item.membersOnly) return true
+        if (ui.hideLive && item.durationText.equals("LIVE", ignoreCase = true)) return true
+        if (ui.hideMixes && (item.title.startsWith("Mix -", ignoreCase = true) ||
+                item.title.startsWith("Mix –", ignoreCase = true) ||
+                (item.playlistId != null && item.playlistId.startsWith("RD")))) return true
         val vid = item.videoId
         val ch = item.channelId
         val chName = item.channelName.trim().lowercase()
@@ -197,12 +215,15 @@ object HiddenVideos {
     }
 
     fun visible(items: List<HomeFeedItem>, applyPlugins: Boolean = true): List<HomeFeedItem> {
+        val ui = dev.sparkynox.sparkytube.settings.UiPrefs
+        val hideActive = ui.hideShorts || ui.hideMembersOnly || ui.hideLive || ui.hideMixes
         val aiActive = brainrotFilterEnabled && AiSlopBlocklist.enabled && AiSlopBlocklist.blockedCount > 0
-        val localActive = brainrotFilterEnabled || aiActive ||
+        val localActive = hideActive || brainrotFilterEnabled || aiActive ||
             ids.isNotEmpty() || channelIds.isNotEmpty() || channelNames.isNotEmpty() || mutedWords.isNotEmpty()
         val filtered = if (!localActive) items else items.mapNotNull { item ->
             val ss = item.shortsShelf
             if (ss != null) {
+                if (ui.hideShorts) return@mapNotNull null
                 val keep = ss.filterNot { isHidden(it) }
                 return@mapNotNull if (keep.isEmpty()) null else item.copy(shortsShelf = keep)
             }

@@ -55,7 +55,12 @@ private enum class Page { ROOT, QUALITY, SPEED, FULLSCREEN_FIT, MORE, AMBIENT, C
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlayerSettingsSheet(h: PlayerControlsHost, onDismiss: () -> Unit, onSleep: () -> Unit) {
+fun PlayerSettingsSheet(
+    h: PlayerControlsHost,
+    onDismiss: () -> Unit,
+    onSleep: () -> Unit,
+    onTranscript: () -> Unit = {},
+) {
     var page by remember { mutableStateOf(Page.ROOT) }
     val c = h.controller()
     var loop by remember { mutableStateOf(c?.repeatMode == Player.REPEAT_MODE_ONE) }
@@ -102,6 +107,9 @@ fun PlayerSettingsSheet(h: PlayerControlsHost, onDismiss: () -> Unit, onSleep: (
                             else if (Captions.loading) "Loading" else if (Captions.tracks.isEmpty()) "None" else "Off",
                             chevron = true,
                         ) { page = Page.CAPTIONS }
+                        Row0(android.R.drawable.ic_menu_sort_by_size, onIcon, "Transcript", "Search", chevron = true) { onTranscript() }
+                        val chCount = h.chapters().size
+                        if (chCount > 0) Row0(android.R.drawable.ic_menu_agenda, onIcon, "Chapters", "$chCount", chevron = true) { onDismiss(); h.onOpenChapters() }
                         if (h.audioTracks() > 1) Row0(R.drawable.ic_audio_track, onIcon, "Audio track", null, chevron = true) { onDismiss(); h.onAudio() }
                         SettingRow(
                             icon = { Icon(Icons.Filled.Refresh, null, tint = onIcon) }, label = "Loop video",
@@ -176,6 +184,8 @@ fun PlayerSettingsSheet(h: PlayerControlsHost, onDismiss: () -> Unit, onSleep: (
                         ) { AmbientPrefs.changeSmooth(!AmbientPrefs.smooth) }
                     }
                     Page.MORE -> {
+                        Row0(R.drawable.ic_share, onIcon, "Copy link at current time", null) { onDismiss(); h.onCopyTimestamp() }
+                        Row0(android.R.drawable.ic_menu_camera, onIcon, "Save frame screenshot", null) { onDismiss(); h.onScreenshot() }
                         if (h.downloadEnabled()) Row0(R.drawable.ic_download, onIcon, "Download", null) { onDismiss(); h.onDownload() }
                         Row0(R.drawable.ic_library, onIcon, "Downloaded videos", null) { onDismiss(); h.onDownloadsList() }
                         Row0(R.drawable.ic_volume_up, onIcon, "Audio FX", null) { onDismiss(); h.onAudioFx() }

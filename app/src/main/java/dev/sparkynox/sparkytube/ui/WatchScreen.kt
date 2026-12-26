@@ -94,6 +94,11 @@ fun WatchScreen(
     val openMenu = LocalOpenMenu.current
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val uiPrefs = dev.sparkynox.sparkytube.settings.UiPrefs
+    fun tapHaptic() {
+        if (uiPrefs.haptics) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+    }
     // the phone can turn window blur off at any time (battery saver), so look again for every video
     LaunchedEffect(nav.watchId) { LunoGlass.refresh(ctx); HiddenVideos.init(ctx) }
     // Stored in NavViewModel so Like/Dislike/Subscribe glow persists across mini-player minimize/restore.
@@ -117,6 +122,7 @@ fun WatchScreen(
     var expanded by remember(nav.watchId) { mutableStateOf(false) }
     var showComments by remember(nav.watchId) { mutableStateOf(false) }
     var showAbout by remember(nav.watchId) { mutableStateOf(false) }
+    var showTranscript by remember(nav.watchId) { mutableStateOf(false) }
     var queueMenuTarget by remember { mutableStateOf<QueueMenuTarget?>(null) }
     // the Playlist / Mix list under the player can be folded away with a tap on its title (it stays folded for the next videos)
     var queueCollapsed by remember { mutableStateOf(false) }
@@ -215,6 +221,7 @@ fun WatchScreen(
                     if (cid2 != null) {
                         val onSub: () -> Unit = {
                             if (!needLogin()) {
+                                tapHaptic()
                                 val target = !subscribed
                                 nav.subscribedOverrides[cid2] = target
                                 scope.launch {
@@ -249,86 +256,124 @@ fun WatchScreen(
             }
 
             item(key = "actions") {
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    val vid = nav.watchId
-                    val likeBtn: @Composable (String, Boolean, Int, () -> Unit) -> Unit = { label, on, iconRes, click ->
-                        androidx.compose.animation.AnimatedContent(
-                            targetState = on,
-                            transitionSpec = {
-                                (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)) +
-                                    androidx.compose.animation.scaleIn(initialScale = 0.8f)) togetherWith
-                                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(100))
-                            },
-                            label = "react-$label",
-                        ) { isOn ->
-                            if (isOn) {
-                                Button(
-                                    onClick = click,
-                                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f)),
-                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
-                                ) { ActionContent(iconRes, label) }
-                            } else {
-                                FilledTonalButton(onClick = click) { ActionContent(iconRes, label) }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val vid = nav.watchId
+                        val likeBtn: @Composable (String, Boolean, Int, () -> Unit) -> Unit = { label, on, iconRes, click ->
+                            androidx.compose.animation.AnimatedContent(
+                                targetState = on,
+                                transitionSpec = {
+                                    (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)) +
+                                        androidx.compose.animation.scaleIn(initialScale = 0.78f)) togetherWith
+                                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(100))
+                                },
+                                label = "react-$label",
+                            ) { isOn ->
+                                if (isOn) {
+                                    Button(
+                                        onClick = click,
+                                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.95f)),
+                                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp),
+                                    ) { ActionContent(iconRes, label) }
+                                } else {
+                                    FilledTonalButton(onClick = click) { ActionContent(iconRes, label) }
+                                }
                             }
                         }
-                    }
-                    val likeText = votes?.let { "Like · " + ReturnYouTubeDislike.compact(it.likes) }
-                        ?: info?.likeCount?.let { "Like · $it" }
-                        ?: "Like"
-                    likeBtn(likeText, reaction == 1, dev.sparkynox.sparkytube.R.drawable.ic_thumb_up) {
-                        if (vid != null && !needLogin()) {
-                            val prev = reaction
-                            val next = if (prev == 1) 0 else 1
-                            nav.reactionOverrides[vid] = next
-                            scope.launch {
-                                val ok = if (prev == 1) InnerTubeClient.removeLike(vid) else InnerTubeClient.like(vid)
-                                if (!ok) nav.reactionOverrides[vid] = prev
+                        val likeText = votes?.let { "Like · " + ReturnYouTubeDislike.compact(it.likes) }
+                            ?: info?.likeCount?.let { "Like · $it" }
+                            ?: "Like"
+                        likeBtn(likeText, reaction == 1, dev.sparkynox.sparkytube.R.drawable.ic_thumb_up) {
+                            if (vid != null && !needLogin()) {
+                                tapHaptic()
+                                val prev = reaction
+                                val next = if (prev == 1) 0 else 1
+                                nav.reactionOverrides[vid] = next
+                                scope.launch {
+                                    val ok = if (prev == 1) InnerTubeClient.removeLike(vid) else InnerTubeClient.like(vid)
+                                    if (!ok) nav.reactionOverrides[vid] = prev
+                                }
                             }
                         }
-                    }
-                    likeBtn("Dislike" + (votes?.let { " · " + ReturnYouTubeDislike.compact(it.dislikes) } ?: ""), reaction == 2, dev.sparkynox.sparkytube.R.drawable.ic_thumb_down) {
-                        if (vid != null && !needLogin()) {
-                            val prev = reaction
-                            val next = if (prev == 2) 0 else 2
-                            nav.reactionOverrides[vid] = next
-                            scope.launch {
-                                val ok = if (prev == 2) InnerTubeClient.removeLike(vid) else InnerTubeClient.dislike(vid)
-                                if (!ok) nav.reactionOverrides[vid] = prev
+                        likeBtn("Dislike" + (votes?.let { " · " + ReturnYouTubeDislike.compact(it.dislikes) } ?: ""), reaction == 2, dev.sparkynox.sparkytube.R.drawable.ic_thumb_down) {
+                            if (vid != null && !needLogin()) {
+                                tapHaptic()
+                                val prev = reaction
+                                val next = if (prev == 2) 0 else 2
+                                nav.reactionOverrides[vid] = next
+                                scope.launch {
+                                    val ok = if (prev == 2) InnerTubeClient.removeLike(vid) else InnerTubeClient.dislike(vid)
+                                    if (!ok) nav.reactionOverrides[vid] = prev
+                                }
                             }
                         }
-                    }
-                    FilledTonalButton(onClick = {
-                        if (vid != null) {
-                            val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                                .putExtra(Intent.EXTRA_TEXT, "https://youtu.be/$vid")
-                            ctx.startActivity(Intent.createChooser(send, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        FilledTonalButton(onClick = { showTranscript = true }) {
+                            ActionContent(android.R.drawable.ic_menu_sort_by_size, "Transcript")
                         }
-                    }) { ActionContent(dev.sparkynox.sparkytube.R.drawable.ic_share, "Share") }
-                    FilledTonalButton(onClick = { showAbout = true }) {
-                        androidx.compose.material3.Icon(Icons.Filled.Info, contentDescription = null, modifier = Modifier.size(18.dp))
-                        androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
-                        Text("About")
-                    }
-                    FilledTonalButton(onClick = {
-                        if (vid != null) openMenu(
-                            dev.sparkynox.sparkytube.homefeed.HomeFeedItem(
-                                videoId = vid, playlistId = null,
-                                title = info?.title ?: nav.watchTitle,
-                                channelName = info?.channelName ?: "",
-                                thumbnailUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
-                                channelAvatarUrl = info?.channelAvatar,
-                                durationText = "", viewCountText = "",
-                                channelId = info?.channelId,
+                        FilledTonalButton(onClick = {
+                            if (vid != null) {
+                                val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                                    .putExtra(Intent.EXTRA_TEXT, "https://youtu.be/$vid")
+                                ctx.startActivity(Intent.createChooser(send, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
+                        }) { ActionContent(dev.sparkynox.sparkytube.R.drawable.ic_share, "Share") }
+                        FilledTonalButton(onClick = { showAbout = true }) {
+                            androidx.compose.material3.Icon(Icons.Filled.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+                            androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+                            Text("About")
+                        }
+                        FilledTonalButton(onClick = {
+                            if (vid != null) openMenu(
+                                dev.sparkynox.sparkytube.homefeed.HomeFeedItem(
+                                    videoId = vid, playlistId = null,
+                                    title = info?.title ?: nav.watchTitle,
+                                    channelName = info?.channelName ?: "",
+                                    thumbnailUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg",
+                                    channelAvatarUrl = info?.channelAvatar,
+                                    durationText = "", viewCountText = "",
+                                    channelId = info?.channelId,
+                                )
                             )
-                        )
-                    }) { ActionContent(dev.sparkynox.sparkytube.R.drawable.ic_more, "More") }
+                        }) { ActionContent(dev.sparkynox.sparkytube.R.drawable.ic_more, "More") }
+                    }
+                    // RYD Like / Dislike glowing ratio bar
+                    val v = votes
+                    val totalVotes = if (v != null) v.likes + v.dislikes else 0L
+                    if (v != null && totalVotes > 0L) {
+                        val ratio = (v.likes.toFloat() / totalVotes.toFloat()).coerceIn(0f, 1f)
+                        val pct = (ratio * 100f).toInt()
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            androidx.compose.foundation.layout.Box(
+                                Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(50))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                            ) {
+                                androidx.compose.foundation.layout.Box(
+                                    Modifier.fillMaxWidth(ratio).height(4.dp).clip(RoundedCornerShape(50))
+                                        .background(
+                                            androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                                listOf(Color(0xFF34C759), MaterialTheme.colorScheme.primary)
+                                            )
+                                        ),
+                                )
+                            }
+                            Text(
+                                "$pct% liked",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
 
-            if (nav.watchId != null) item(key = "comments") {
+            if (nav.watchId != null && !uiPrefs.hideComments) item(key = "comments") {
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                         .clip(RoundedCornerShape(16.dp)).clickable { showComments = true },
@@ -545,6 +590,13 @@ fun WatchScreen(
                 Toast.makeText(ctx, if (t.fromUserQueue) "Queue cleared" else "Mix / Playlist closed", Toast.LENGTH_SHORT).show()
             },
             closeListLabel = if (t.fromUserQueue) "Clear queue" else "Close Mix / Playlist",
+        )
+    }
+    if (showTranscript) {
+        TranscriptSheet(
+            currentPosMs = { PlayerBridge.positionMs?.invoke() ?: 0L },
+            onSeek = { ms -> PlayerBridge.seekTo?.invoke(ms) },
+            onDismiss = { showTranscript = false },
         )
     }
 }

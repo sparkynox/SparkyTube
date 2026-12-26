@@ -2,6 +2,9 @@ package dev.sparkynox.sparkytube.settings
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
 /**
  * One place for every v1.7 settings toggle instead of scattering raw
@@ -53,6 +56,25 @@ object SettingsPrefs {
     private const val KEY_WEBVIEW_HISTORY = "webview_history_enabled"
     private const val KEY_FULLSCREEN_RESIZE_MODE = "fullscreen_resize_mode"
     private const val KEY_AUTO_QUALITY_SWITCH = "auto_quality_switch_enabled"
+    private const val KEY_AMOLED_ENABLED = "amoled_enabled"
+    private const val KEY_DEFAULT_SPEED = "default_playback_speed"
+    private const val KEY_REMEMBER_SPEED = "remember_playback_speed"
+    private const val KEY_PREFER_ORIGINAL_AUDIO = "prefer_original_audio"
+    private const val KEY_SWIPE_CONTROLS_ENABLED = "swipe_controls_enabled"
+    private const val KEY_HOLD_2X_ENABLED = "hold_2x_enabled"
+    private const val KEY_GRADIENT_SEEKBAR_ENABLED = "gradient_seekbar_enabled"
+    private const val KEY_AMBIENT_LETTERBOX_ENABLED = "ambient_letterbox_enabled"
+    private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
+    private const val KEY_OVERLAY_LOOP = "overlay_loop_btn"
+    private const val KEY_OVERLAY_MUTE = "overlay_mute_btn"
+    private const val KEY_OVERLAY_LOCK = "overlay_lock_btn"
+    private const val KEY_OVERLAY_TIMESTAMP = "overlay_timestamp_btn"
+    private const val KEY_OVERLAY_SCREENSHOT = "overlay_screenshot_btn"
+    private const val KEY_HIDE_SHORTS = "hide_shorts"
+    private const val KEY_HIDE_MEMBERS_ONLY = "hide_members_only"
+    private const val KEY_HIDE_LIVE = "hide_live"
+    private const val KEY_HIDE_MIXES = "hide_mixes"
+    private const val KEY_HIDE_COMMENTS = "hide_comments"
 
     @Volatile
     private var migrated = false
@@ -483,5 +505,175 @@ object SettingsPrefs {
 
     fun setAutoQualitySwitchEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_AUTO_QUALITY_SWITCH, enabled).apply()
+    }
+
+    /** Pure AMOLED black (#000000) dark theme. */
+    fun isAmoledEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AMOLED_ENABLED, false)
+
+    fun setAmoledEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AMOLED_ENABLED, enabled).apply()
+        UiPrefs.amoled = enabled
+    }
+
+    /** Default playback speed applied when opening a video. */
+    fun getDefaultSpeed(context: Context): Float =
+        prefs(context).getFloat(KEY_DEFAULT_SPEED, 1f).coerceIn(0.25f, 3f)
+
+    fun setDefaultSpeed(context: Context, speed: Float) {
+        prefs(context).edit().putFloat(KEY_DEFAULT_SPEED, speed.coerceIn(0.25f, 3f)).apply()
+    }
+
+    /** Remember the last manually picked playback speed across videos. */
+    fun isRememberSpeedEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_REMEMBER_SPEED, false)
+
+    fun setRememberSpeedEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_REMEMBER_SPEED, enabled).apply()
+    }
+
+    /** Always prefer the video's original audio track instead of auto-dubbed tracks. */
+    fun isPreferOriginalAudioEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_PREFER_ORIGINAL_AUDIO, true)
+
+    fun setPreferOriginalAudioEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_PREFER_ORIGINAL_AUDIO, enabled).apply()
+    }
+
+    /** Fullscreen swipe gestures: left brightness, right volume, horizontal seek preview. */
+    fun isSwipeControlsEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SWIPE_CONTROLS_ENABLED, true)
+
+    fun setSwipeControlsEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SWIPE_CONTROLS_ENABLED, enabled).apply()
+    }
+
+    /** Long-press hold on player for temporary 2x speed. */
+    fun isHold2xEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_HOLD_2X_ENABLED, true)
+
+    fun setHold2xEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_HOLD_2X_ENABLED, enabled).apply()
+    }
+
+    /** Gradient seekbar track in player controls. */
+    fun isGradientSeekbarEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_GRADIENT_SEEKBAR_ENABLED, true)
+
+    fun setGradientSeekbarEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_GRADIENT_SEEKBAR_ENABLED, enabled).apply()
+        UiPrefs.gradientSeekbar = enabled
+    }
+
+    /** Soft video-color glow behind fullscreen letterbox bars. */
+    fun isAmbientLetterboxEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AMBIENT_LETTERBOX_ENABLED, true)
+
+    fun setAmbientLetterboxEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AMBIENT_LETTERBOX_ENABLED, enabled).apply()
+        UiPrefs.ambientLetterbox = enabled
+    }
+
+    /** Subtle micro-haptics on likes, subscribe, skips, and gestures. */
+    fun isHapticsEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_HAPTICS_ENABLED, true)
+
+    fun setHapticsEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_HAPTICS_ENABLED, enabled).apply()
+        UiPrefs.haptics = enabled
+    }
+
+    // Customizable quick-action overlay pills on the player
+    fun isOverlayLoopEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_OVERLAY_LOOP, true)
+    fun setOverlayLoopEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_OVERLAY_LOOP, enabled).apply(); UiPrefs.overlayLoop = enabled
+    }
+
+    fun isOverlayMuteEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_OVERLAY_MUTE, false)
+    fun setOverlayMuteEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_OVERLAY_MUTE, enabled).apply(); UiPrefs.overlayMute = enabled
+    }
+
+    fun isOverlayLockEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_OVERLAY_LOCK, true)
+    fun setOverlayLockEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_OVERLAY_LOCK, enabled).apply(); UiPrefs.overlayLock = enabled
+    }
+
+    fun isOverlayTimestampEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_OVERLAY_TIMESTAMP, true)
+    fun setOverlayTimestampEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_OVERLAY_TIMESTAMP, enabled).apply(); UiPrefs.overlayTimestamp = enabled
+    }
+
+    fun isOverlayScreenshotEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_OVERLAY_SCREENSHOT, true)
+    fun setOverlayScreenshotEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_OVERLAY_SCREENSHOT, enabled).apply(); UiPrefs.overlayScreenshot = enabled
+    }
+
+    // Interface Cleanup ("Hide" toggles)
+    fun isHideShortsEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_HIDE_SHORTS, false)
+    fun setHideShortsEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_HIDE_SHORTS, enabled).apply(); UiPrefs.hideShorts = enabled
+    }
+
+    fun isHideMembersOnlyEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_HIDE_MEMBERS_ONLY, false)
+    fun setHideMembersOnlyEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_HIDE_MEMBERS_ONLY, enabled).apply(); UiPrefs.hideMembersOnly = enabled
+    }
+
+    fun isHideLiveEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_HIDE_LIVE, false)
+    fun setHideLiveEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_HIDE_LIVE, enabled).apply(); UiPrefs.hideLive = enabled
+    }
+
+    fun isHideMixesEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_HIDE_MIXES, false)
+    fun setHideMixesEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_HIDE_MIXES, enabled).apply(); UiPrefs.hideMixes = enabled
+    }
+
+    fun isHideCommentsEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_HIDE_COMMENTS, false)
+    fun setHideCommentsEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_HIDE_COMMENTS, enabled).apply(); UiPrefs.hideComments = enabled
+    }
+}
+
+/** Compose-observable mirror of visual/filter settings so toggles apply live without restarting. */
+object UiPrefs {
+    @Volatile private var loaded = false
+    var amoled by mutableStateOf(false)
+    var gradientSeekbar by mutableStateOf(true)
+    var ambientLetterbox by mutableStateOf(true)
+    var haptics by mutableStateOf(true)
+    var overlayLoop by mutableStateOf(true)
+    var overlayMute by mutableStateOf(false)
+    var overlayLock by mutableStateOf(true)
+    var overlayTimestamp by mutableStateOf(true)
+    var overlayScreenshot by mutableStateOf(true)
+    var hideShorts by mutableStateOf(false)
+    var hideMembersOnly by mutableStateOf(false)
+    var hideLive by mutableStateOf(false)
+    var hideMixes by mutableStateOf(false)
+    var hideComments by mutableStateOf(false)
+
+    fun ensureLoaded(context: Context) {
+        if (!loaded) load(context)
+    }
+
+    fun load(context: Context) {
+        val p = SettingsPrefs
+        amoled = p.isAmoledEnabled(context)
+        gradientSeekbar = p.isGradientSeekbarEnabled(context)
+        ambientLetterbox = p.isAmbientLetterboxEnabled(context)
+        haptics = p.isHapticsEnabled(context)
+        overlayLoop = p.isOverlayLoopEnabled(context)
+        overlayMute = p.isOverlayMuteEnabled(context)
+        overlayLock = p.isOverlayLockEnabled(context)
+        overlayTimestamp = p.isOverlayTimestampEnabled(context)
+        overlayScreenshot = p.isOverlayScreenshotEnabled(context)
+        hideShorts = p.isHideShortsEnabled(context)
+        hideMembersOnly = p.isHideMembersOnlyEnabled(context)
+        hideLive = p.isHideLiveEnabled(context)
+        hideMixes = p.isHideMixesEnabled(context)
+        hideComments = p.isHideCommentsEnabled(context)
+        loaded = true
     }
 }

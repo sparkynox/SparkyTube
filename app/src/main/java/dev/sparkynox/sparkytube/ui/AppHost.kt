@@ -375,12 +375,17 @@ private fun LibraryRow(title: String, subtitle: String, onClick: () -> Unit) {
 /** The bottom bar: a floating glass pill, the highlight slides to the chosen tab on a spring. */
 @Composable
 fun AppNavBar(selected: NavViewModel.Tab, onSelect: (NavViewModel.Tab) -> Unit) {
-    val tabs = listOf(
+    val hideShorts = dev.sparkynox.sparkytube.settings.UiPrefs.hideShorts
+    val allTabs = listOf(
         Triple(NavViewModel.Tab.HOME, R.drawable.nav_home, "Home"),
         Triple(NavViewModel.Tab.SHORTS, R.drawable.nav_shorts, "Shorts"),
         Triple(NavViewModel.Tab.SUBS, R.drawable.nav_subs, "Subs"),
         Triple(NavViewModel.Tab.LIBRARY, R.drawable.nav_library, "Library"),
     )
+    val tabs = if (hideShorts) allTabs.filterNot { it.first == NavViewModel.Tab.SHORTS } else allTabs
+    LaunchedEffect(hideShorts, selected) {
+        if (hideShorts && selected == NavViewModel.Tab.SHORTS) onSelect(NavViewModel.Tab.HOME)
+    }
     val idx = tabs.indexOfFirst { it.first == selected }.coerceAtLeast(0)
     val cs = MaterialTheme.colorScheme
     Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {

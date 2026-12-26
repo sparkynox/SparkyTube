@@ -56,11 +56,24 @@ private fun fmt(ms: Long): String {
     return if (m >= 60) "${m / 60}h ${m % 60}m" else "${m}m"
 }
 
+private fun fmtExact(ms: Long): String {
+    val totalSec = (ms / 1000).coerceAtLeast(0)
+    val h = totalSec / 3600
+    val m = (totalSec % 3600) / 60
+    val s = totalSec % 60
+    return when {
+        h > 0 -> "${h}h ${m}m"
+        m > 0 -> "${m}m ${s}s"
+        else -> "${s}s"
+    }
+}
+
 @Composable
 private fun StatsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     var tick by remember { mutableStateOf(0) }
     val s = remember(tick) { StatsStore.snapshot(ctx) }
+    val liveAds = remember(tick) { dev.sparkynox.sparkytube.adblock.AdBlockEngine.blockedSoFar() }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -74,6 +87,54 @@ private fun StatsScreen(onBack: () -> Unit) {
                     style = MaterialTheme.typography.headlineSmall
                 )
                 Text("Stats", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            }
+
+            // Shareable Time Saved / Impact card
+            val totalAds = s.adsBlockedCount + liveAds
+            val skippedLabel = fmtExact(s.sponsorSkippedMs)
+            Column(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(
+                        androidx.compose.ui.graphics.Brush.linearGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primaryContainer,
+                                MaterialTheme.colorScheme.secondaryContainer,
+                            )
+                        )
+                    )
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "SparkyTube Impact",
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                    TextButton(onClick = {
+                        val text = "SparkyTube saved me $skippedLabel (${s.sponsorSkippedCount} sponsor segments skipped) and blocked $totalAds ad/tracker requests!"
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                            .setType("text/plain")
+                            .putExtra(android.content.Intent.EXTRA_TEXT, text)
+                        ctx.startActivity(android.content.Intent.createChooser(send, "Share stats"))
+                    }) {
+                        Text("Share", color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Text(
+                    "$skippedLabel skipped",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                Text(
+                    "${s.sponsorSkippedCount} sponsor segments skipped · $totalAds ad & tracker requests blocked",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
+                )
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

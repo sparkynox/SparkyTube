@@ -74,21 +74,45 @@ private val LightScheme = lightColorScheme(
     error = Color(0xFFBA1A1A),
 )
 
+private val AmoledDarkScheme = DarkScheme.copy(
+    background = Color.Black,
+    surface = Color.Black,
+    surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = Color(0xFF070707),
+    surfaceContainer = Color(0xFF0C0C0C),
+    surfaceContainerHigh = Color(0xFF141414),
+    surfaceContainerHighest = Color(0xFF1D1D1D),
+    outlineVariant = Color(0xFF222222),
+)
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 // background = false: no Surface, so what sits underneath (the video) stays visible. Used by the player controls.
 fun SparkyTheme(fill: Boolean = true, background: Boolean = true, content: @Composable () -> Unit) {
     val ctx = LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(Unit) { dev.sparkynox.sparkytube.settings.UiPrefs.ensureLoaded(ctx) }
     // Settings > Appearance sets the app's night mode, which isSystemInDarkTheme() follows
     val dark = isSystemInDarkTheme()
+    val amoled = dark && (dev.sparkynox.sparkytube.settings.UiPrefs.amoled)
     // same rule as the rest of the app: dynamic color only when the user opted in (Android 12+)
     val dynamic = SettingsPrefs.isDynamicColorEnabled(ctx) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val scheme = when {
+    val baseScheme = when {
         dynamic && dark -> dynamicDarkColorScheme(ctx)
         dynamic -> dynamicLightColorScheme(ctx)
-        dark -> DarkScheme
+        dark -> if (amoled) AmoledDarkScheme else DarkScheme
         else -> LightScheme
     }
+    val scheme = if (amoled && dynamic) {
+        baseScheme.copy(
+            background = Color.Black,
+            surface = Color.Black,
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF070707),
+            surfaceContainer = Color(0xFF0C0C0C),
+            surfaceContainerHigh = Color(0xFF141414),
+            surfaceContainerHighest = Color(0xFF1D1D1D),
+        )
+    } else baseScheme
 
     MaterialExpressiveTheme(
         colorScheme = scheme,

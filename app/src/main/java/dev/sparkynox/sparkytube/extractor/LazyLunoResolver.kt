@@ -272,9 +272,16 @@ object LazyLunoResolver {
         val allAudios = all.filter { it.kind == "audio" }
         // more than one dub: the original language plays by default (the best bitrate one is often an english dub)
         val tracks = allAudios.filter { trackKey(it).isNotEmpty() }.groupBy { trackKey(it) }
-        val defaultTrack = tracks.entries.firstOrNull { isOriginal(it.value) }
-            ?: tracks.entries.firstOrNull { e -> e.value.any { it.atDef } }
-            ?: tracks.entries.firstOrNull()
+        val preferOrig = SettingsPrefs.isPreferOriginalAudioEnabled(ctx)
+        val defaultTrack = if (preferOrig) {
+            tracks.entries.firstOrNull { isOriginal(it.value) }
+                ?: tracks.entries.firstOrNull { e -> e.value.any { it.atDef } }
+                ?: tracks.entries.firstOrNull()
+        } else {
+            tracks.entries.firstOrNull { e -> e.value.any { it.atDef } }
+                ?: tracks.entries.firstOrNull { isOriginal(it.value) }
+                ?: tracks.entries.firstOrNull()
+        }
         val multiDub = tracks.size > 1 && defaultTrack != null
         val audios = if (multiDub) defaultTrack!!.value else allAudios
         // m4a muxes cleanly into the download mp4, so it wins over opus when both are there
