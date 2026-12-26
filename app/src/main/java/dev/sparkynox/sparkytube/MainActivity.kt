@@ -2494,27 +2494,44 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     /**
      * Handles being launched from the Android share sheet — someone
      * shared a YouTube link from another app (official YouTube app,
-     * browser, WhatsApp, etc.) and picked SparkyTube. Extracts the video
-     * ID and downloads it directly using the exact same
-     * progressive-360p-guaranteed-audio logic the in-app download button
-     * uses (see showDownloadQualityPicker) — no UI navigation, no need to
-     * actually open/play the video first.
+     * browser, WhatsApp, etc.) and picked SparkyTube. Opens and plays
+     * the video directly inside SparkyTube (including youtu.be and /shorts/ links).
      */
     private fun handleSendIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND) return
         val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
-        // Shared text is often more than just the bare URL (e.g. "Check
-        // this out: https://youtu.be/xyz via YouTube") -- pull out the
-        // first http(s) URL rather than trying to Uri.parse the whole
-        // string, which would mis-extract on anything but a lone link.
         val urlMatch = Regex("""https?://\S+""").find(sharedText)
         val extractedUrl = urlMatch?.value ?: sharedText
         val videoId = extractVideoId(extractedUrl)
+            ?: Regex("""/shorts/([a-zA-Z0-9_-]{11})""").find(extractedUrl)?.groupValues?.get(1)
         if (videoId == null) {
             android.widget.Toast.makeText(this, "That doesn't look like a YouTube video link", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
-        downloadVideoById(videoId)
+        playSharedVideoById(videoId)
+    }
+
+    private fun playSharedVideoById(videoId: String) {
+        val item = dev.sparkynox.sparkytube.homefeed.HomeFeedItem(
+            videoId = videoId,
+            playlistId = null,
+            title = "",
+            channelName = "",
+            thumbnailUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+            channelAvatarUrl = null,
+            durationText = "",
+            viewCountText = "",
+        )
+        binding.root.post {
+            if (composeNav()) {
+                openFeedItem(item)
+            } else {
+                browseMode = BrowseMode.YOUTUBE
+                webView.loadUrl("https://m.youtube.com/watch?v=$videoId")
+                lastResolvedVideoId = null
+                resolveAndPlayNative(videoId, fallbackTitle = "")
+            }
+        }
     }
 
     /**
@@ -2830,12 +2847,15 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     }
 
     private fun showAudioDownloadPicker(title: String, videoId: String?, audios: List<StreamExtractor.DownloadAudioOption>) {
-        val labels = audios.map { it.label }.toTypedArray()
+        if (audios.isEmpty()) return
+        val best = audios.maxByOrNull { it.kbps } ?: audios.first()
+        val choices = listOf(Triple("${best.kbps} kbps · MP3 (universal)", best, "mp3")) +
+            audios.map { Triple(it.label, it, if (it.ext == "webm") "webm" else "m4a") }
+        val labels = choices.map { it.first }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("Audio quality")
             .setItems(labels) { _, which ->
-                val a = audios[which]
-                val ext = if (a.ext == "webm") "webm" else "m4a"
+                val (_, a, ext) = choices[which]
                 dev.sparkynox.sparkytube.download.VideoDownloader.downloadVideo(
                     this, a.url, null, title, "${a.kbps}kbps", videoId, ext
                 )
@@ -2989,9 +3009,10 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             android.widget.Toast.makeText(this, "Switching to $displayLabel…", android.widget.Toast.LENGTH_SHORT).show()
         }
 
+        val audioToWarm = chosen.audioUrl?.takeIf { it != curAudio }
         lifecycleScope.launch {
             val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                dev.sparkynox.sparkytube.net.NetCache.warmForSwitch(chosen.url, chosen.audioUrl)
+                dev.sparkynox.sparkytube.net.NetCache.warmForSwitch(chosen.url, audioToWarm)
             }
             if (seq != qualitySwitchSeq || lastResolvedVideoId != targetVideoId || !isNativePlaybackActive) return@launch
             if (!ok) {

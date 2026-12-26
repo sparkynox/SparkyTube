@@ -23,12 +23,30 @@ object SegmentedDownloader {
 
     fun isGoogleVideo(url: String) = android.net.Uri.parse(url).host?.endsWith("googlevideo.com") == true
 
-    // googlevideo wants the range in the url and the UA of the client that got the link, else it throttles or 403s
-    fun rangeRequest(url: String, from: Long, to: Long): Request {
+    // googlevideo wants either ?range= or a standard Range header plus the UA of the client that got the link
+    fun rangeRequest(url: String, from: Long, to: Long, useHeaderRange: Boolean = false): Request {
         if (!isGoogleVideo(url)) return Request.Builder().url(url).header("User-Agent", UA).header("Range", "bytes=$from-$to").build()
         val spec = withClientUa(androidx.media3.datasource.DataSpec(android.net.Uri.parse(url)))
-        val uri = spec.uri.buildUpon().appendQueryParameter("range", "$from-$to").build()
-        val b = Request.Builder().url(uri.toString()).header("User-Agent", UA)
+        val b = if (useHeaderRange) {
+            Request.Builder().url(spec.uri.toString()).header("User-Agent", UA).header("Range", "bytes=$from-$to")
+        } else {
+            val uri = spec.uri.buildUpon().appendQueryParameter("range", "$from-$to").build()
+            Request.Builder().url(uri.toString()).header("User-Agent", UA)
+        }
+        spec.httpRequestHeaders.forEach { (k, v) -> b.header(k, v) }
+        return b.build()
+    }
+
+    // Builds a single GET (or probe Range GET) using the exact YouTube client User-Agent matching c=/lzua=.
+    fun singleRequest(url: String, rangeHeader: String? = null, cookie: String? = null): Request {
+        val spec = if (isGoogleVideo(url)) {
+            withClientUa(androidx.media3.datasource.DataSpec(android.net.Uri.parse(url)))
+        } else {
+            androidx.media3.datasource.DataSpec(android.net.Uri.parse(url))
+        }
+        val b = Request.Builder().url(spec.uri.toString()).header("User-Agent", UA)
+        if (!rangeHeader.isNullOrBlank()) b.header("Range", rangeHeader)
+        if (!cookie.isNullOrBlank()) b.header("Cookie", cookie)
         spec.httpRequestHeaders.forEach { (k, v) -> b.header(k, v) }
         return b.build()
     }
@@ -61,6 +79,7 @@ object SegmentedDownloader {
         val next = AtomicInteger(0)
         val failure = AtomicReference<Exception?>(null)
         val stop = AtomicBoolean(false)
+        val preferHeaderRange = AtomicBoolean(false)
         val lastReport = AtomicLong(0)
         val lastSave = AtomicLong(0)
 
@@ -84,13 +103,22 @@ object SegmentedDownloader {
             val end = start + segLen(i, segSize, total) - 1
             var pos = start
             var error: Exception? = null
+            var triedHeaderFallback = false
             for (attempt in 0..3) {
                 if (stop.get() || isCancelled()) return
                 try {
-                    val req = rangeRequest(url, pos, end)
+                    val useHdr = preferHeaderRange.get()
+                    val req = rangeRequest(url, pos, end, useHeaderRange = useHdr)
                     client.newCall(req).execute().use { resp ->
-                        val ok = if (isGoogleVideo(url)) resp.isSuccessful else resp.code == 206
-                        if (!ok) throw IOException("Range request failed (HTTP ${resp.code})")
+                        val ok = if (isGoogleVideo(url)) (resp.isSuccessful) else resp.code == 206
+                        if (!ok) {
+                            if (resp.code == 403 && isGoogleVideo(url) && !useHdr && !triedHeaderFallback) {
+                                triedHeaderFallback = true
+                                preferHeaderRange.set(true)
+                                throw IOException("Range query rejected (HTTP 403), retrying with header")
+                            }
+                            throw IOException("Range request failed (HTTP ${resp.code})")
+                        }
                         val body = resp.body ?: throw IOException("Empty response")
                         val buf = ByteArray(64 * 1024)
                         body.byteStream().use { input ->
@@ -111,6 +139,10 @@ object SegmentedDownloader {
                     return
                 } catch (e: Exception) {
                     error = e
+                    // Fail fast when both ?range= and Range header get 403 so caller falls back to single GET.
+                    if (e.message?.contains("HTTP 403") == true && (triedHeaderFallback || !isGoogleVideo(url)) && attempt >= 1) {
+                        break
+                    }
                     Thread.sleep(400L * (attempt + 1))   // next try carries on from pos
                 }
             }

@@ -223,15 +223,20 @@ object NetCache {
         val urls = listOfNotNull(stream.url, stream.defaultAudioUrl)
         val len = prefetchBytes()
         for (u in urls) {
+            if (!u.startsWith("http") || u.contains(".m3u8")) continue
             warm(u)
             worker.execute {
+                val ds = (cachedFactory(ctx) as? CacheDataSource.Factory)?.createDataSource() ?: return@execute
                 try {
-                    val ds = (cachedFactory(ctx) as? CacheDataSource.Factory)?.createDataSource() ?: return@execute
                     val spec = DataSpec.Builder().setUri(u).setPosition(0).setLength(len).build()
-                    CacheWriter(ds, spec, null, null).cache()
+                    CacheWriter(ds, spec, ByteArray(32 * 1024), null).cache()
                 } catch (t: Throwable) {
                     // partial data stays in the cache, nothing to do
-                    LogRecorder.d(TAG, "prefetch stopped: ${t.javaClass.simpleName}")
+                    val detail = t.message?.take(120)?.let { ": $it" } ?: ""
+                    LogRecorder.d(TAG, "prefetch stopped: ${t.javaClass.simpleName}$detail")
+                } finally {
+                    // Media3 CacheWriter (1.4.1) can leave cache areas locked on non-IOException (#9760).
+                    runCatching { ds.close() }
                 }
             }
         }
@@ -245,15 +250,17 @@ object NetCache {
      */
     fun warmForSwitch(videoUrl: String, audioUrl: String?): Boolean {
         val ctx = appContext ?: return true
-        val urls = listOfNotNull(videoUrl, audioUrl)
+        val urls = listOfNotNull(videoUrl, audioUrl).distinct()
         val bps = NativeNet.bytesPerSecond()
         val len = if (bps in 1..200_000L) 160L * 1024L else 256L * 1024L
         for (u in urls) {
+            if (Thread.currentThread().isInterrupted) return true
+            if (!u.startsWith("http") || u.contains(".m3u8")) continue
             warm(u)
+            val ds = (cachedFactory(ctx) as? CacheDataSource.Factory)?.createDataSource() ?: continue
             try {
-                val ds = (cachedFactory(ctx) as? CacheDataSource.Factory)?.createDataSource() ?: continue
                 val spec = DataSpec.Builder().setUri(u).setPosition(0).setLength(len).build()
-                CacheWriter(ds, spec, null, null).cache()
+                CacheWriter(ds, spec, ByteArray(32 * 1024), null).cache()
             } catch (t: Throwable) {
                 val httpErr = generateSequence(t) { it.cause }
                     .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
@@ -262,7 +269,18 @@ object NetCache {
                     LogRecorder.w(TAG, "quality switch prewarm refused (HTTP ${httpErr.responseCode})")
                     return false
                 }
-                LogRecorder.d(TAG, "quality switch prewarm stopped: ${t.javaClass.simpleName}")
+                val topFrame = t.stackTrace.firstOrNull {
+                    it.className.startsWith("dev.sparkynox") || it.className.contains("media3") || it.className.contains("cronet")
+                } ?: t.stackTrace.firstOrNull()
+                val detail = t.message?.take(120)?.let { ": $it" } ?: ""
+                if (t is IllegalStateException) {
+                    LogRecorder.w(TAG, "quality switch prewarm stopped: ${t.javaClass.simpleName}$detail ($topFrame)", t)
+                } else {
+                    LogRecorder.d(TAG, "quality switch prewarm stopped: ${t.javaClass.simpleName}$detail ($topFrame)")
+                }
+            } finally {
+                // Ensure SimpleCache hole span lock is always released even on non-IOException (Media3 #9760).
+                runCatching { ds.close() }
             }
         }
         return true

@@ -97,11 +97,42 @@ object VideoDownloader {
                 if (task.cancelled) { cleanupCancelled(videoTemp, audioTemp, task); return@Thread }
 
                 if (audioUrl == null) {
-                    val ext = singleExt ?: "mp4"
-                    val name = "${safeName}_$qualityLabel.$ext"
-                    val savedPath = saveToDownloads(appContext, videoTemp, name, mimeTypeForExt(ext))
+                    val wantMp3 = singleExt.equals("mp3", ignoreCase = true)
+                    var outFile = videoTemp
+                    var outExt = singleExt ?: "mp4"
+                    var mp3File: java.io.File? = null
+                    if (wantMp3) {
+                        task.stage = MuxTaskTracker.Stage.MUXING
+                        MuxTaskTracker.update(task)
+                        val candidate = java.io.File(cacheDir, "audio_out_${task.id}.mp3")
+                        val ok = try {
+                            val session = com.arthenica.ffmpegkit.FFmpegKit.executeWithArguments(
+                                arrayOf(
+                                    "-y", "-i", videoTemp.absolutePath,
+                                    "-vn", "-c:a", "libmp3lame", "-q:a", "2",
+                                    candidate.absolutePath,
+                                )
+                            )
+                            com.arthenica.ffmpegkit.ReturnCode.isSuccess(session.returnCode) && candidate.length() > 0L
+                        } catch (t: Throwable) {
+                            dev.sparkynox.sparkytube.logs.LogRecorder.w("Download", "MP3 convert failed: ${t.message}")
+                            false
+                        }
+                        if (ok) {
+                            mp3File = candidate
+                            outFile = candidate
+                            outExt = "mp3"
+                        } else {
+                            candidate.delete()
+                            outExt = if (videoUrl.contains("webm", ignoreCase = true)) "webm" else "m4a"
+                            dev.sparkynox.sparkytube.logs.LogRecorder.w("Download", "libmp3lame unavailable/failed, saving as .$outExt")
+                        }
+                    }
+                    val name = "${safeName}_$qualityLabel.$outExt"
+                    val savedPath = saveToDownloads(appContext, outFile, name, mimeTypeForExt(outExt))
                         ?: throw java.io.IOException("Couldn't save $name to Downloads")
                     videoTemp.delete()
+                    mp3File?.delete()
                     task.stage = MuxTaskTracker.Stage.DONE
                     task.outputPath = savedPath
                     MuxTaskTracker.update(task)
@@ -136,8 +167,9 @@ object VideoDownloader {
                 val webmFile = java.io.File(cacheDir, "mux_out_${task.id}.webm")
 
                 // 1) Try lossless MP4 remux with faststart.
-                // 2) If MP4 rejects VP9/AV1/Opus streams, retry lossless MKV remux.
-                // 3) If FFmpeg fails (or native lib cannot load), fall back to Android's MediaMuxer.
+                // 2) If MP4 rejects Opus/Vorbis audio, keep video lossless and convert only audio to AAC inside MP4.
+                // 3) If VP9/AV1 video still can't go into MP4, try lossless MKV remux.
+                // 4) Last resort: Android's MediaMuxer (MP4 or WebM).
                 var finalTemp: java.io.File? = null
                 var finalName: String = mp4Name
                 var finalMime: String = "video/mp4"
@@ -161,28 +193,51 @@ object VideoDownloader {
                         finalName = mp4Name
                         finalMime = "video/mp4"
                     } else {
-                        lastErr = "mp4 rc=${mp4Session.returnCode}: ${mp4Session.allLogsAsString.orEmpty().takeLast(350)}"
-                        dev.sparkynox.sparkytube.logs.LogRecorder.w("Download", "FFmpeg mp4 mux failed, trying mkv ($lastErr)")
+                        lastErr = "mp4 rc=${mp4Session.returnCode}: ${mp4Session.allLogsAsString.orEmpty().takeLast(300)}"
+                        dev.sparkynox.sparkytube.logs.LogRecorder.w("Download", "FFmpeg mp4 copy failed, trying mp4+aac ($lastErr)")
                         mp4File.delete()
-                        val mkvArgs = arrayOf(
+                        val mp4AacArgs = arrayOf(
                             "-y",
                             "-fflags", "+genpts",
                             "-i", videoTemp.absolutePath,
                             "-i", audioTemp.absolutePath,
-                            "-c", "copy",
+                            "-c:v", "copy",
+                            "-c:a", "aac",
+                            "-b:a", "192k",
                             "-map", "0:v:0",
                             "-map", "1:a:0",
-                            mkvFile.absolutePath,
+                            "-movflags", "+faststart",
+                            mp4File.absolutePath,
                         )
-                        val mkvSession = com.arthenica.ffmpegkit.FFmpegKit.executeWithArguments(mkvArgs)
-                        if (com.arthenica.ffmpegkit.ReturnCode.isSuccess(mkvSession.returnCode) && mkvFile.length() > 0L) {
-                            finalTemp = mkvFile
-                            finalName = mkvName
-                            finalMime = "video/x-matroska"
+                        val mp4AacSession = com.arthenica.ffmpegkit.FFmpegKit.executeWithArguments(mp4AacArgs)
+                        if (com.arthenica.ffmpegkit.ReturnCode.isSuccess(mp4AacSession.returnCode) && mp4File.length() > 0L) {
+                            finalTemp = mp4File
+                            finalName = mp4Name
+                            finalMime = "video/mp4"
                         } else {
-                            lastErr = "mkv rc=${mkvSession.returnCode}: ${mkvSession.allLogsAsString.orEmpty().takeLast(350)}"
-                            dev.sparkynox.sparkytube.logs.LogRecorder.w("Download", "FFmpeg mkv mux failed ($lastErr)")
-                            mkvFile.delete()
+                            lastErr = "mp4+aac rc=${mp4AacSession.returnCode}: ${mp4AacSession.allLogsAsString.orEmpty().takeLast(300)}"
+                            dev.sparkynox.sparkytube.logs.LogRecorder.w("Download", "FFmpeg mp4+aac failed, trying mkv ($lastErr)")
+                            mp4File.delete()
+                            val mkvArgs = arrayOf(
+                                "-y",
+                                "-fflags", "+genpts",
+                                "-i", videoTemp.absolutePath,
+                                "-i", audioTemp.absolutePath,
+                                "-c", "copy",
+                                "-map", "0:v:0",
+                                "-map", "1:a:0",
+                                mkvFile.absolutePath,
+                            )
+                            val mkvSession = com.arthenica.ffmpegkit.FFmpegKit.executeWithArguments(mkvArgs)
+                            if (com.arthenica.ffmpegkit.ReturnCode.isSuccess(mkvSession.returnCode) && mkvFile.length() > 0L) {
+                                finalTemp = mkvFile
+                                finalName = mkvName
+                                finalMime = "video/x-matroska"
+                            } else {
+                                lastErr = "mkv rc=${mkvSession.returnCode}: ${mkvSession.allLogsAsString.orEmpty().takeLast(300)}"
+                                dev.sparkynox.sparkytube.logs.LogRecorder.w("Download", "FFmpeg mkv mux failed ($lastErr)")
+                                mkvFile.delete()
+                            }
                         }
                     }
                 } catch (t: Throwable) {
@@ -426,19 +481,26 @@ object VideoDownloader {
         onProgress: (downloaded: Long, total: Long) -> Unit
     ) {
         val clen = android.net.Uri.parse(url).getQueryParameter("clen")?.toLongOrNull()
+        val partsFile = java.io.File(destination.path + ".parts")
         if (clen != null && clen > 0 && dev.sparkynox.sparkytube.net.SegmentedDownloader.isGoogleVideo(url)) {
-            dev.sparkynox.sparkytube.net.SegmentedDownloader.download(httpClient, url, destination, clen, { task.cancelled }, onProgress)
-            return
+            try {
+                dev.sparkynox.sparkytube.net.SegmentedDownloader.download(httpClient, url, destination, clen, { task.cancelled }, onProgress)
+                return
+            } catch (e: java.io.InterruptedIOException) {
+                throw e
+            } catch (e: Exception) {
+                if (task.cancelled) throw java.io.InterruptedIOException("cancelled")
+                dev.sparkynox.sparkytube.logs.LogRecorder.w("Download", "Segmented download failed (${e.message}), falling back to single GET")
+                downloadSingleConnection(url, destination, clen, task, onProgress)
+                partsFile.delete()
+                return
+            }
         }
 
         // HEAD-equivalent: a tiny ranged GET (first byte only) just to
         // read Content-Length and confirm the server actually honors
         // Range requests, without committing to a full download yet.
-        val probeRequest = okhttp3.Request.Builder()
-            .url(url)
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) SparkyTube")
-            .header("Range", "bytes=0-0")
-            .build()
+        val probeRequest = dev.sparkynox.sparkytube.net.SegmentedDownloader.singleRequest(url, rangeHeader = "bytes=0-0")
 
         val (totalSize, supportsRange) = httpClient.newCall(probeRequest).execute().use { resp ->
             val contentRange = resp.header("Content-Range") // format: "bytes 0-0/12345678"
@@ -458,17 +520,23 @@ object VideoDownloader {
         }
 
         // small segments pulled by a few workers, finished ones are remembered so a retry resumes
-        dev.sparkynox.sparkytube.net.SegmentedDownloader.download(
-            httpClient, url, destination, totalSize, { task.cancelled }, onProgress
-        )
+        try {
+            dev.sparkynox.sparkytube.net.SegmentedDownloader.download(
+                httpClient, url, destination, totalSize, { task.cancelled }, onProgress
+            )
+        } catch (e: java.io.InterruptedIOException) {
+            throw e
+        } catch (e: Exception) {
+            if (task.cancelled) throw java.io.InterruptedIOException("cancelled")
+            dev.sparkynox.sparkytube.logs.LogRecorder.w("Download", "Segmented download failed (${e.message}), falling back to single GET")
+            downloadSingleConnection(url, destination, totalSize, task, onProgress)
+            partsFile.delete()
+        }
     }
 
     /**
-     * Fallback path for servers that don't support Range requests, or
-     * files too small for chunking to matter -- same single-stream
-     * approach as before, just on OkHttp instead of HttpURLConnection
-     * for consistency (and OkHttp's connection pooling still helps here
-     * across retries/other downloads).
+     * Fallback path for servers that don't support Range requests, reject
+     * parallel range requests with 403, or files too small for chunking to matter.
      */
     private fun downloadSingleConnection(
         url: String,
@@ -477,38 +545,48 @@ object VideoDownloader {
         task: MuxTaskTracker.MuxTask,
         onProgress: (downloaded: Long, total: Long) -> Unit
     ) {
-        val request = okhttp3.Request.Builder()
-            .url(url)
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) SparkyTube")
-            .build()
+        fun executeOnce(cookie: String?) {
+            val request = dev.sparkynox.sparkytube.net.SegmentedDownloader.singleRequest(url, cookie = cookie)
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw java.io.IOException("Download failed: HTTP ${response.code}")
+                }
+                val body = response.body ?: throw java.io.IOException("Empty response")
+                val total = if (knownTotal > 0) knownTotal else body.contentLength()
 
-        httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw java.io.IOException("Download failed: HTTP ${response.code}")
-            }
-            val body = response.body ?: throw java.io.IOException("Empty response")
-            val total = if (knownTotal > 0) knownTotal else body.contentLength()
-
-            body.byteStream().use { input ->
-                java.io.FileOutputStream(destination).use { output ->
-                    val buffer = ByteArray(65536)
-                    var downloaded = 0L
-                    var lastReportTime = 0L
-                    while (true) {
-                        if (task.cancelled) throw java.io.InterruptedIOException("cancelled")
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        output.write(buffer, 0, read)
-                        downloaded += read
-                        val now = System.currentTimeMillis()
-                        if (now - lastReportTime > 250) {
-                            onProgress(downloaded, total)
-                            lastReportTime = now
+                body.byteStream().use { input ->
+                    java.io.FileOutputStream(destination).use { output ->
+                        val buffer = ByteArray(65536)
+                        var downloaded = 0L
+                        var lastReportTime = 0L
+                        while (true) {
+                            if (task.cancelled) throw java.io.InterruptedIOException("cancelled")
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            downloaded += read
+                            val now = System.currentTimeMillis()
+                            if (now - lastReportTime > 250) {
+                                onProgress(downloaded, total)
+                                lastReportTime = now
+                            }
                         }
+                        onProgress(downloaded, total)
                     }
-                    onProgress(downloaded, total)
                 }
             }
+        }
+
+        try {
+            executeOnce(cookie = null)
+        } catch (e: java.io.IOException) {
+            if (task.cancelled || e.message?.contains("HTTP 403") != true) throw e
+            val cookie = runCatching {
+                android.webkit.CookieManager.getInstance().getCookie("https://www.youtube.com")
+            }.getOrNull()
+            if (cookie.isNullOrBlank()) throw e
+            dev.sparkynox.sparkytube.logs.LogRecorder.w("Download", "Single GET got 403, retrying with session cookie")
+            executeOnce(cookie = cookie)
         }
     }
 
@@ -519,11 +597,13 @@ object VideoDownloader {
             
             // File name tagged with the user's selected resolution label
             val fileName = "${safeName}_$qualityLabel.$extension"
+            val matchedReq = dev.sparkynox.sparkytube.net.SegmentedDownloader.singleRequest(videoUrl)
+            val ua = matchedReq.header("User-Agent") ?: "Mozilla/5.0 (Linux; Android 13) SparkyTube"
 
-            val request = DownloadManager.Request(Uri.parse(videoUrl)).apply {
+            val request = DownloadManager.Request(Uri.parse(matchedReq.url.toString())).apply {
                 setTitle("$safeName ($qualityLabel)")
                 setDescription("Downloading via SparkyTube...")
-                addRequestHeader("User-Agent", "Mozilla/5.0 (Linux; Android 13) SparkyTube")
+                addRequestHeader("User-Agent", ua)
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
                 setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
                 setAllowedOverMetered(true)
