@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -197,23 +198,36 @@ private fun ResultsList(
     Box(Modifier.fillMaxSize()) {
                     LazyColumn(
                         state = list,
-                        contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         items(s.hits.toList()) { hit ->
                             when (hit) {
                                 is SearchHit.Video -> VideoCard(hit.item, onOpen = { onOpen(hit.item) }, onMore = { openMenu(hit.item) })
                                 is SearchHit.Playlist -> VideoCard(hit.item, onOpen = { onOpen(hit.item) }, onMore = { openMenu(hit.item) })
-                                is SearchHit.Channel -> Row(
-                                    Modifier.fillMaxWidth().clickable { openChannel(hit.id) }.padding(horizontal = 16.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                is SearchHit.Channel -> Surface(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+                                        .clip(RoundedCornerShape(18.dp)).clickable { openChannel(hit.id) },
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    border = sparkyCardBorder(),
                                 ) {
-                                    Avatar(hit.avatar, hit.name, 56)
-                                    Column(Modifier.padding(start = 16.dp)) {
-                                        Text(hit.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        if (hit.info.isNotBlank()) Text(
-                                            hit.info, style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Avatar(hit.avatar, hit.name, 52)
+                                        Column(Modifier.padding(start = 14.dp).weight(1f)) {
+                                            Text(hit.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            if (hit.info.isNotBlank()) Text(
+                                                hit.info, style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Icon(
+                                            androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                 }

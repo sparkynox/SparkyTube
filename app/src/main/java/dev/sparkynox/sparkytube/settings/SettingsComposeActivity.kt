@@ -113,6 +113,7 @@ class SettingsComposeActivity : AppCompatActivity() {
     private var lockDialog by mutableStateOf<String?>(null)
     private var iconPickerOpen by mutableStateOf(false)
     private var customIconOpen by mutableStateOf(false)
+    private var uiStudioOpen by mutableStateOf(false)
 
     private val exportBackupLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
@@ -410,7 +411,24 @@ class SettingsComposeActivity : AppCompatActivity() {
                         open(dev.sparkynox.sparkytube.download.OfflineLibraryActivity::class.java)
                     }
             )),
-            Section("appearance", "Appearance", "moon", "Theme, app icon, AMOLED black, colors and custom CSS", listOf(
+            Section("appearance", "Appearance", "moon", "UI Studio, themes, cards, nav bar, app icon & AMOLED", listOf(
+                link("ui_studio", "UI Studio (Themes, Cards & Nav)", "spark", {
+                    val t = dev.sparkynox.sparkytube.ui.UiStyleIds.themeOptions.firstOrNull { it.first == p.getUiThemeStyle(this) }?.second ?: "Obsidian M3"
+                    val c = dev.sparkynox.sparkytube.ui.UiStyleIds.cardOptions.firstOrNull { it.first == p.getHomeCardStyle(this) }?.second ?: "Rounded cards"
+                    "$t · $c"
+                }) { uiStudioOpen = true },
+                choice("ui_theme_style", "UI Theme Style", "spark",
+                        dev.sparkynox.sparkytube.ui.UiStyleIds.themeOptions,
+                        { p.getUiThemeStyle(this) }, { p.setUiThemeStyle(this, it) },
+                        sub = { "Obsidian M3, Glass Pro, Minimal YT, or Pastel Anime" }),
+                choice("home_card_style", "Home Card Layout", "layout",
+                        dev.sparkynox.sparkytube.ui.UiStyleIds.cardOptions,
+                        { p.getHomeCardStyle(this) }, { p.setHomeCardStyle(this, it) },
+                        sub = { "Rounded cards, Compact list, or Edge-to-edge thumbnails" }),
+                choice("nav_bar_style", "Navigation Bar Style", "layout",
+                        dev.sparkynox.sparkytube.ui.UiStyleIds.navOptions,
+                        { p.getNavBarStyle(this) }, { p.setNavBarStyle(this, it) },
+                        sub = { "Floating pill or Classic docked bottom bar" }),
                 link("app_icon", "App icon", "image", {
                     "${AppIconManager.currentIconLabel(this)} · ${AppIconManager.options.size} icons"
                 }) { iconPickerOpen = true },
@@ -467,7 +485,10 @@ class SettingsComposeActivity : AppCompatActivity() {
                 toggle("updatenotif", "Update notifications", "bell", "A notification when a version or a message arrives",
                         { p.isUpdateNotificationsEnabled(this) }, { p.setUpdateNotificationsEnabled(this, it) })
             )),
-            Section("app", "App", "file", "Stats, backup, plugins, popups and logs", listOf(
+            Section("app", "App", "file", "UI Studio, stats, backup, plugins, popups and logs", listOf(
+                link("ui_studio_app", "UI Studio (Customize UI/UX)", "spark", {
+                    "Switch between Obsidian M3, Glass Pro, Minimal YT, Pastel Anime, card layouts & nav bar"
+                }) { uiStudioOpen = true },
                 link("stats", "Stats & Time Saved", "pulse", { "See sponsor time skipped, ads blocked, and watch history" }) {
                         open(dev.sparkynox.sparkytube.lunokit.stats.StatsActivity::class.java)
                     },
@@ -693,6 +714,12 @@ class SettingsComposeActivity : AppCompatActivity() {
         }
         if (customIconOpen) {
             CustomIconEditorDialog(onDismiss = { customIconOpen = false })
+        }
+        if (uiStudioOpen) {
+            dev.sparkynox.sparkytube.ui.UiStudioDialog(
+                onDismiss = { uiStudioOpen = false },
+                onChanged = { tick++ },
+            )
         }
     }
 

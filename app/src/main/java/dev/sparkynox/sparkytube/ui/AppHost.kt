@@ -34,6 +34,14 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -167,7 +175,8 @@ fun AppHost(
             visible = nav.searchVisible,
             enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
                 androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(240)) { it / 12 },
-            exit = androidx.compose.animation.ExitTransition.None,
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140)) +
+                androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(180)) { it / 16 },
         ) { SearchScreen(nav, onOpen = onOpen, onClose = { nav.searchVisible = false }) }
         androidx.compose.animation.AnimatedVisibility(
             visible = nav.watchVisible,
@@ -211,6 +220,11 @@ fun FeedScreen(
     val list = rememberLazyListState()
     val nearEnd = rememberNearEnd(list)
     LaunchedEffect(nearEnd, state.items.size) { if (nearEnd && state.items.isNotEmpty()) state.loadMore() }
+    val cardGap = when (dev.sparkynox.sparkytube.settings.UiPrefs.homeCardStyle) {
+        UiStyleIds.CARD_COMPACT -> 10.dp
+        UiStyleIds.CARD_EDGE -> 12.dp
+        else -> 14.dp
+    }
 
     val pullState = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
     PullToRefreshBox(
@@ -224,22 +238,24 @@ fun FeedScreen(
         LazyColumn(
             state = list,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            contentPadding = PaddingValues(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(cardGap),
         ) {
             item(key = "title") {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    Modifier.fillMaxWidth().padding(start = if (onBack != null) 4.dp else 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (onBack != null) {
-                        Text(
-                            "\u2190", style = MaterialTheme.typography.headlineSmall,
-                            modifier = Modifier.clickable(onClick = onBack).padding(end = 16.dp),
-                        )
+                        androidx.compose.material3.IconButton(onClick = onBack) {
+                            Icon(
+                                androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                            )
+                        }
                     }
                     Text(
-                        title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
+                        title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -255,10 +271,17 @@ fun FeedScreen(
                     if (state.items.isEmpty()) item(key = "error") { ErrorCard(msg) { state.refresh() } }
                 }
                 if (!state.loading && state.error == null && state.items.isEmpty()) item(key = "empty") {
-                    Text(
-                        emptyHint, Modifier.padding(horizontal = 16.dp),
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = sparkyCardBorder(),
+                    ) {
+                        Text(
+                            emptyHint, Modifier.padding(20.dp),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 items(HiddenVideos.visible(state.items), key = { it.videoId ?: it.playlistId ?: it.title }) { item ->
                     VideoCard(item, onOpen = { onOpen(item) }, onMore = { onMore(item) })
@@ -279,14 +302,14 @@ fun ShortsScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 28.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
-                    "Shorts", Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
-                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
+                    "Shorts", Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
                 )
             }
             if (nav.shortsLoading && nav.shorts.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
@@ -294,31 +317,49 @@ fun ShortsScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit) {
             }
             val visibleShorts = HiddenVideos.visible(nav.shorts)
             if (!nav.shortsLoading && visibleShorts.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                Text(
-                    nav.shortsError ?: "No Shorts found in your feed right now. Pull down to try again.",
-                    Modifier.padding(horizontal = 4.dp),
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = sparkyCardBorder(),
+                ) {
+                    Text(
+                        nav.shortsError ?: "No Shorts found in your feed right now. Pull down to try again.",
+                        Modifier.padding(20.dp),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             items(visibleShorts, key = { it.videoId ?: it.title }) { s ->
-                Box(
-                    Modifier.fillMaxWidth().aspectRatio(9f / 16f)
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = sparkyCardBorder(),
+                    modifier = Modifier.fillMaxWidth().aspectRatio(9f / 16f)
                         .clip(RoundedCornerShape(18.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         .clickable { openShorts(visibleShorts, visibleShorts.indexOf(s)) },
                 ) {
-                    AsyncImage(s.thumbnailUrl, s.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    Column(
-                        Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                            .background(Color.Black.copy(alpha = 0.55f)).padding(10.dp),
-                    ) {
-                        Text(
-                            s.title, color = Color.White, style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    Box(Modifier.fillMaxSize()) {
+                        AsyncImage(s.thumbnailUrl, s.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        Box(
+                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(110.dp)
+                                .background(
+                                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)),
+                                    ),
+                                ),
                         )
-                        if (s.viewCountText.isNotBlank()) Text(
-                            s.viewCountText, color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.labelSmall,
-                        )
+                        Column(
+                            Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                s.title, color = Color.White, style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            )
+                            if (s.viewCountText.isNotBlank()) Text(
+                                s.viewCountText, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
                     }
                 }
             }
@@ -333,49 +374,100 @@ fun LibraryScreen(
     onOpenPage: (title: String, browseId: String) -> Unit,
     onDownloads: () -> Unit,
 ) {
+    val cs = MaterialTheme.colorScheme
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp),
+        contentPadding = PaddingValues(bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
             Text(
-                "Library", Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
+                "Library", Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
             )
         }
         if (!loggedIn) item { LoginCard(onLogin) }
         if (loggedIn) {
-            item { LibraryRow("History", "Videos you've watched") { onOpenPage("History", "FEhistory") } }
-            item { LibraryRow("Playlists", "Your saved and created playlists") { onOpenPage("Playlists", "FEplaylist_aggregation") } }
-            item { LibraryRow("Liked videos", "Everything you've liked") { onOpenPage("Liked videos", "VLLL") } }
-            item { LibraryRow("Watch later", "Your queue") { onOpenPage("Watch later", "VLWL") } }
+            item {
+                LibraryRow(
+                    "History", "Videos you've watched",
+                    androidx.compose.material.icons.Icons.Filled.Refresh,
+                    cs.primaryContainer, cs.onPrimaryContainer,
+                ) { onOpenPage("History", "FEhistory") }
+            }
+            item {
+                LibraryRow(
+                    "Playlists", "Your saved and created playlists",
+                    androidx.compose.material.icons.Icons.Filled.Menu,
+                    cs.secondaryContainer, cs.onSecondaryContainer,
+                ) { onOpenPage("Playlists", "FEplaylist_aggregation") }
+            }
+            item {
+                LibraryRow(
+                    "Liked videos", "Everything you've liked",
+                    androidx.compose.material.icons.Icons.Filled.Favorite,
+                    cs.tertiaryContainer, cs.onTertiaryContainer,
+                ) { onOpenPage("Liked videos", "VLLL") }
+            }
+            item {
+                LibraryRow(
+                    "Watch later", "Your saved queue",
+                    androidx.compose.material.icons.Icons.Filled.PlayArrow,
+                    cs.primaryContainer, cs.onPrimaryContainer,
+                ) { onOpenPage("Watch later", "VLWL") }
+            }
         }
-        item { LibraryRow("Downloads", "Videos saved on this device", onDownloads) }
+        item {
+            LibraryRow(
+                "Downloads", "Videos saved on this device",
+                androidx.compose.material.icons.Icons.Filled.KeyboardArrowDown,
+                cs.secondaryContainer, cs.onSecondaryContainer,
+                onDownloads,
+            )
+        }
     }
 }
 
 @Composable
-private fun LibraryRow(title: String, subtitle: String, onClick: () -> Unit) {
+private fun LibraryRow(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    badgeBg: Color,
+    badgeFg: Color,
+    onClick: () -> Unit,
+) {
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick),
-        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(22.dp)).clickable(onClick = onClick),
+        shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
+        border = sparkyCardBorder(),
     ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(painterResource(R.drawable.nav_library), null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
-            Column(Modifier.padding(start = 16.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(badgeBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, null, Modifier.size(22.dp), tint = badgeFg)
+            }
+            Column(Modifier.padding(horizontal = 14.dp).weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            Icon(
+                androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
 
-/** The bottom bar: a floating glass pill, the highlight slides to the chosen tab on a spring. */
+/** Dual-style bottom navigation bar: live switch between Floating Pill and Classic Docked Bar. */
 @Composable
 fun AppNavBar(selected: NavViewModel.Tab, onSelect: (NavViewModel.Tab) -> Unit) {
     val hideShorts = dev.sparkynox.sparkytube.settings.UiPrefs.hideShorts
+    val navStyle = dev.sparkynox.sparkytube.settings.UiPrefs.navBarStyle
     val allTabs = listOf(
         Triple(NavViewModel.Tab.HOME, R.drawable.nav_home, "Home"),
         Triple(NavViewModel.Tab.SHORTS, R.drawable.nav_shorts, "Shorts"),
@@ -388,10 +480,52 @@ fun AppNavBar(selected: NavViewModel.Tab, onSelect: (NavViewModel.Tab) -> Unit) 
     }
     val idx = tabs.indexOfFirst { it.first == selected }.coerceAtLeast(0)
     val cs = MaterialTheme.colorScheme
+
+    if (navStyle == UiStyleIds.NAV_CLASSIC) {
+        Column(Modifier.fillMaxWidth().background(cs.surfaceContainer)) {
+            Box(Modifier.fillMaxWidth().height(0.75.dp).background(cs.outlineVariant.copy(alpha = 0.45f)))
+            Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
+                tabs.forEachIndexed { i, (tab, icon, label) ->
+                    val active = i == idx
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight()
+                            .clickable(
+                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                indication = null,
+                            ) { onSelect(tab) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Box(
+                            Modifier.width(56.dp).height(30.dp).clip(RoundedCornerShape(50))
+                                .background(if (active) cs.primaryContainer else Color.Transparent),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painterResource(icon), label, Modifier.size(22.dp),
+                                tint = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                            )
+                        }
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (active) cs.onSurface else cs.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // Floating glass pill (default)
     Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
         Surface(
             shape = RoundedCornerShape(30.dp),
-            color = dev.sparkynox.sparkytube.lunokit.glass.glassColor(cs.surfaceContainerHigh, 0.86f),
+            color = dev.sparkynox.sparkytube.lunokit.glass.glassColor(cs.surfaceContainerHigh, 0.88f),
+            border = sparkyCardBorder(),
             tonalElevation = 2.dp,
             shadowElevation = 10.dp,
             modifier = Modifier.fillMaxWidth(),
@@ -403,7 +537,6 @@ fun AppNavBar(selected: NavViewModel.Tab, onSelect: (NavViewModel.Tab) -> Unit) 
                     androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 320f),
                     label = "navX",
                 )
-                // the highlight that travels between the tabs
                 Box(
                     Modifier.offset(x = x).width(itemW).fillMaxHeight()
                         .clip(RoundedCornerShape(26.dp)).background(cs.primaryContainer),
@@ -429,7 +562,6 @@ fun AppNavBar(selected: NavViewModel.Tab, onSelect: (NavViewModel.Tab) -> Unit) 
                                 Modifier.size(24.dp).graphicsLayer {
                                     val sc = 1f + 0.14f * sel
                                     scaleX = sc; scaleY = sc
-                                    // the unselected icon sits in the middle, the label only appears with the highlight
                                     translationY = 7.dp.toPx() * (1f - sel)
                                 },
                                 tint = androidx.compose.ui.graphics.lerp(cs.onSurfaceVariant, cs.onPrimaryContainer, sel.coerceIn(0f, 1f)),
@@ -452,16 +584,26 @@ fun AppNavBar(selected: NavViewModel.Tab, onSelect: (NavViewModel.Tab) -> Unit) 
 
 @Composable
 internal fun ChannelStrip(channels: List<InnerTubeClient.ChannelItem>, onChannel: (String) -> Unit) {
+    val cs = MaterialTheme.colorScheme
     LazyRow(
         contentPadding = PaddingValues(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         items(channels, key = { it.id }) { c ->
             Column(
-                Modifier.width(68.dp).clip(RoundedCornerShape(12.dp)).clickable { onChannel(c.id) },
+                Modifier.width(70.dp).clip(RoundedCornerShape(14.dp)).clickable { onChannel(c.id) }.padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Avatar(c.avatar, c.name, 56)
+                Box(
+                    Modifier
+                        .size(60.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(cs.primary.copy(alpha = 0.18f))
+                        .padding(2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Avatar(c.avatar, c.name, 56)
+                }
                 Text(
                     c.name, Modifier.padding(top = 4.dp),
                     style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,

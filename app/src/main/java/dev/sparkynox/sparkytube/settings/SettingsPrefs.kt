@@ -78,6 +78,9 @@ object SettingsPrefs {
     private const val KEY_HIDE_MUSIC = "hide_music"
     private const val KEY_HIDE_MOVIES = "hide_movies"
     private const val KEY_ONLY_SUBSCRIBED_HOME = "only_subscribed_home"
+    private const val KEY_UI_THEME_STYLE = "ui_theme_style"
+    private const val KEY_HOME_CARD_STYLE = "home_card_style"
+    private const val KEY_NAV_BAR_STYLE = "nav_bar_style"
 
     @Volatile
     private var migrated = false
@@ -652,6 +655,24 @@ object SettingsPrefs {
     fun setOnlySubscribedHomeEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_ONLY_SUBSCRIBED_HOME, enabled).apply(); UiPrefs.onlySubscribedHome = enabled
     }
+
+    fun getUiThemeStyle(context: Context): String =
+        prefs(context).getString(KEY_UI_THEME_STYLE, "OBSIDIAN") ?: "OBSIDIAN"
+    fun setUiThemeStyle(context: Context, style: String) {
+        prefs(context).edit().putString(KEY_UI_THEME_STYLE, style).apply(); UiPrefs.uiThemeStyle = style
+    }
+
+    fun getHomeCardStyle(context: Context): String =
+        prefs(context).getString(KEY_HOME_CARD_STYLE, "ROUNDED_CARD") ?: "ROUNDED_CARD"
+    fun setHomeCardStyle(context: Context, style: String) {
+        prefs(context).edit().putString(KEY_HOME_CARD_STYLE, style).apply(); UiPrefs.homeCardStyle = style
+    }
+
+    fun getNavBarStyle(context: Context): String =
+        prefs(context).getString(KEY_NAV_BAR_STYLE, "FLOATING_PILL") ?: "FLOATING_PILL"
+    fun setNavBarStyle(context: Context, style: String) {
+        prefs(context).edit().putString(KEY_NAV_BAR_STYLE, style).apply(); UiPrefs.navBarStyle = style
+    }
 }
 
 /** Compose-observable mirror of visual/filter settings so toggles apply live without restarting. */
@@ -674,6 +695,9 @@ object UiPrefs {
     var hideMusic by mutableStateOf(false)
     var hideMovies by mutableStateOf(false)
     var onlySubscribedHome by mutableStateOf(false)
+    var uiThemeStyle by mutableStateOf("OBSIDIAN")
+    var homeCardStyle by mutableStateOf("ROUNDED_CARD")
+    var navBarStyle by mutableStateOf("FLOATING_PILL")
 
     fun ensureLoaded(context: Context) {
         if (!loaded) load(context)
@@ -698,6 +722,9 @@ object UiPrefs {
         hideMusic = p.isHideMusicEnabled(context)
         hideMovies = p.isHideMoviesEnabled(context)
         onlySubscribedHome = p.isOnlySubscribedHomeEnabled(context)
+        uiThemeStyle = p.getUiThemeStyle(context)
+        homeCardStyle = p.getHomeCardStyle(context)
+        navBarStyle = p.getNavBarStyle(context)
         loaded = true
     }
 }

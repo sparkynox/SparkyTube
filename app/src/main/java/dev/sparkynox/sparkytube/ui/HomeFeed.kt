@@ -93,11 +93,16 @@ fun HomeFeedScreen(
             )
         },
     ) {
+        val cardGap = when (dev.sparkynox.sparkytube.settings.UiPrefs.homeCardStyle) {
+            UiStyleIds.CARD_COMPACT -> 10.dp
+            UiStyleIds.CARD_EDGE -> 12.dp
+            else -> 14.dp
+        }
         LazyColumn(
             state = state,
             modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            contentPadding = PaddingValues(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(cardGap),
         ) {
             // signed in: no header at all, the avatar lives in the top bar (opens the accounts sheet)
             if (!vm.loggedIn) {
@@ -215,14 +220,15 @@ internal fun LoginCard(onLogin: () -> Unit) {
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        border = sparkyCardBorder(),
     ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Your own feed", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Your own feed", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(
-                "Sign in with your Google account to get recommendations based on what you actually watch.",
+                "Sign in with your Google account to get recommendations based on what you actually watch, or switch to Subscribed only.",
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Button(onClick = onLogin) { Text("Sign in") }
+            Button(onClick = onLogin, shape = RoundedCornerShape(14.dp)) { Text("Sign in") }
         }
     }
 }
@@ -233,11 +239,12 @@ internal fun ErrorCard(msg: String, onRetry: () -> Unit) {
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = sparkyCardBorder(),
     ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Couldn't load the feed", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Couldn't load the feed", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(msg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(onClick = onRetry) { Text("Retry") }
+            Button(onClick = onRetry, shape = RoundedCornerShape(14.dp)) { Text("Retry") }
         }
     }
 }
@@ -245,26 +252,27 @@ internal fun ErrorCard(msg: String, onRetry: () -> Unit) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun VideoCard(item: HomeFeedItem, onOpen: () -> Unit, onMore: () -> Unit, modifier: Modifier = Modifier) {
-    // a Shorts row sitting between the videos
+    // a Shorts row or titled shelf sitting between the videos
     item.shortsShelf?.let { ShortsShelf(it, modifier); return }
     item.shelf?.let { VideoShelf(it, modifier); return }
     item.post?.let { PostCard(it, onOpen, modifier); return }
+
     val openChannel = LocalOpenChannel.current
+    val openMenu = LocalOpenMenu.current
+    val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
     val chId = item.channelId
     val chTap = if (chId != null) Modifier.clickable { openChannel(chId) } else Modifier
-    val openMenu = LocalOpenMenu.current
-    // every card rises, grows and fades in on a spring the first time it shows up
-    val enter = remember { androidx.compose.animation.core.Animatable(0f) }
-    LaunchedEffect(Unit) { enter.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 170f)) }
-    // and shrinks a little under the finger
+    val cardStyle = dev.sparkynox.sparkytube.settings.UiPrefs.homeCardStyle
+
     val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val pressed by press.collectIsPressedAsState()
     val pressScale by androidx.compose.animation.core.animateFloatAsState(
-        if (pressed) 0.965f else 1f,
-        androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 500f),
+        if (pressed) 0.975f else 1f,
+        androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 520f),
         label = "cardPress",
     )
-    val ctx = LocalContext.current
+
     val deArrow by androidx.compose.runtime.produceState(
         initialValue = dev.sparkynox.sparkytube.sponsorblock.DeArrow.peek(item.videoId),
         key1 = item.videoId,
@@ -275,114 +283,256 @@ internal fun VideoCard(item: HomeFeedItem, onOpen: () -> Unit, onMore: () -> Uni
     }
     val displayTitle = deArrow?.title ?: item.title
     val displayThumb = deArrow?.thumbnailUrl ?: item.thumbnailUrl
-    Column(
-        modifier.fillMaxWidth()
-            .graphicsLayer {
-                alpha = enter.value.coerceIn(0f, 1f)
-                translationY = (1f - enter.value) * 56f
-                val sc = pressScale * (0.94f + 0.06f * enter.value)
-                scaleX = sc; scaleY = sc
-            }
-            .combinedClickable(
-                interactionSource = press, indication = androidx.compose.foundation.LocalIndication.current,
-                onClick = onOpen, onLongClick = onMore,
-            ).padding(horizontal = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Box(
-            Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(20.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-        ) {
-            // fade the thumbnail in instead of popping, the grey box behind it acts as the placeholder
-            AsyncImage(
-                model = ImageRequest.Builder(ctx).data(displayThumb).crossfade(250).build(),
-                contentDescription = displayTitle,
-                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                    // the picture settles in from a slight zoom while the card lands
-                    .graphicsLayer { val z = 1.08f - 0.08f * enter.value.coerceIn(0f, 1f); scaleX = z; scaleY = z },
-                contentScale = ContentScale.Crop,
-            )
-            // the red line YouTube draws along the bottom of a thumbnail: how much of it was watched
-            val progress = remember(item.videoId, item.watchedPercent) {
-                maxOf(item.watchedPercent, dev.sparkynox.sparkytube.history.WatchHistoryStore.getProgressPercent(ctx, item.videoId))
-            }
-            if (progress > 0 && item.videoId != null) Box(
-                Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color(0x66FFFFFF)),
+    val progress = remember(item.videoId, item.watchedPercent) {
+        maxOf(item.watchedPercent, dev.sparkynox.sparkytube.history.WatchHistoryStore.getProgressPercent(ctx, item.videoId))
+    }
+    val is18 = remember(item.videoId, item.ageRestricted) {
+        item.ageRestricted || dev.sparkynox.sparkytube.history.AgeRestrictedStore.has(ctx, item.videoId)
+    }
+    val seen = remember(item.videoId, item.watchedPercent, progress) {
+        progress >= 5 || dev.sparkynox.sparkytube.history.WatchHistoryStore.isWatched(ctx, item.videoId)
+    }
+    val badge = item.durationText.ifBlank { item.itemCountText.orEmpty() }
+    val meta = listOf(item.channelName, item.viewCountText).filter { it.isNotBlank() }.joinToString(" • ")
+
+    when (cardStyle) {
+        UiStyleIds.CARD_COMPACT -> {
+            Surface(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+                    .clip(RoundedCornerShape(16.dp))
+                    .combinedClickable(
+                        interactionSource = press,
+                        indication = androidx.compose.foundation.LocalIndication.current,
+                        onClick = onOpen,
+                        onLongClick = onMore,
+                    ),
+                shape = RoundedCornerShape(16.dp),
+                color = cs.surfaceContainer,
+                border = sparkyCardBorder(),
             ) {
-                Box(Modifier.fillMaxWidth(progress.coerceAtMost(100) / 100f).height(3.dp).background(Color(0xFFFF0000)))
-            }
-            // 18+ (yellow) and Members only (green) badges top left, Watched top right
-            val is18 = remember(item.videoId, item.ageRestricted) { item.ageRestricted || dev.sparkynox.sparkytube.history.AgeRestrictedStore.has(ctx, item.videoId) }
-            val seen = remember(item.videoId, item.watchedPercent, progress) {
-                progress >= 5 || dev.sparkynox.sparkytube.history.WatchHistoryStore.isWatched(ctx, item.videoId)
-            }
-            if (is18 || item.membersOnly) Row(
-                Modifier.align(Alignment.TopStart).padding(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (is18) Text(
-                    "18+",
-                    Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFFFFC107))
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                    color = Color.Black, fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-                if (item.membersOnly) Text(
-                    "Members only",
-                    Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF2BA640))
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                    color = Color.White, fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-            }
-            if (seen) Text(
-                "Watched",
-                Modifier.align(Alignment.TopEnd).padding(8.dp)
-                    .clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.78f))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                color = Color.White,
-                style = MaterialTheme.typography.labelSmall,
-            )
-            val badge = item.durationText.ifBlank { item.itemCountText.orEmpty() }
-            if (badge.isNotBlank()) {
-                Text(
-                    badge,
-                    Modifier.align(Alignment.BottomEnd).padding(8.dp)
-                        .clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.78f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelSmall,
-                )
+                Row(
+                    Modifier.fillMaxWidth().padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(width = 148.dp, height = 84.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(cs.surfaceContainerHigh),
+                    ) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(ctx).data(displayThumb).crossfade(200).build(),
+                            contentDescription = displayTitle,
+                            modifier = Modifier.fillMaxWidth().height(84.dp),
+                            contentScale = ContentScale.Crop,
+                        )
+                        if (progress > 0 && item.videoId != null) Box(
+                            Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.5.dp).background(Color(0x66FFFFFF)),
+                        ) {
+                            Box(Modifier.fillMaxWidth(progress.coerceAtMost(100) / 100f).height(2.5.dp).background(cs.primary))
+                        }
+                        if (is18 || item.membersOnly) Row(
+                            Modifier.align(Alignment.TopStart).padding(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (is18) Text(
+                                "18+",
+                                Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFFFFC107)).padding(horizontal = 5.dp, vertical = 1.dp),
+                                color = Color.Black, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall,
+                            )
+                            if (item.membersOnly) Text(
+                                "Members",
+                                Modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xFF2BA640)).padding(horizontal = 5.dp, vertical = 1.dp),
+                                color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
+                        if (badge.isNotBlank()) Text(
+                            badge,
+                            Modifier.align(Alignment.BottomEnd).padding(5.dp)
+                                .clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.8f))
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                            color = Color.White, style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            displayTitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (meta.isNotBlank()) Text(
+                            meta,
+                            modifier = chTap,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (seen) Text(
+                            "Watched",
+                            color = cs.primary,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    androidx.compose.material3.IconButton(onClick = { openMenu(item) }, Modifier.size(28.dp)) {
+                        androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.MoreVert, "More", Modifier.size(18.dp))
+                    }
+                }
             }
         }
-        Row(Modifier.padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            // playlists and mixes come without a channel picture: fetch it once per channel
-            val avatarUrl by androidx.compose.runtime.produceState<String?>(item.channelAvatarUrl, item.channelId) {
-                val id = item.channelId
-                if (value == null && id != null) value = dev.sparkynox.sparkytube.homefeed.ChannelAvatars.get(id)
+        UiStyleIds.CARD_EDGE -> {
+            Column(
+                modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+                    .combinedClickable(
+                        interactionSource = press,
+                        indication = androidx.compose.foundation.LocalIndication.current,
+                        onClick = onOpen,
+                        onLongClick = onMore,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                VideoThumbBox(displayThumb, displayTitle, item.videoId, progress, is18, item.membersOnly, seen, badge, cornerDp = 0, ctx = ctx)
+                VideoMetaRow(item, displayTitle, meta, chTap, openMenu, horizontalPad = 14)
+                Box(Modifier.fillMaxWidth().height(0.5.dp).background(cs.outlineVariant.copy(alpha = 0.35f)))
             }
-            Avatar(avatarUrl, item.channelName.ifBlank { "?" }, 36, chTap)
-            Column(Modifier.weight(1f)) {
-                Text(
-                    displayTitle,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
+        }
+        else -> {
+            Surface(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
+                    .clip(RoundedCornerShape(22.dp))
+                    .combinedClickable(
+                        interactionSource = press,
+                        indication = androidx.compose.foundation.LocalIndication.current,
+                        onClick = onOpen,
+                        onLongClick = onMore,
+                    ),
+                shape = RoundedCornerShape(22.dp),
+                color = cs.surfaceContainer,
+                border = sparkyCardBorder(),
+            ) {
+                Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    VideoThumbBox(displayThumb, displayTitle, item.videoId, progress, is18, item.membersOnly, seen, badge, cornerDp = 18, ctx = ctx)
+                    VideoMetaRow(item, displayTitle, meta, chTap, openMenu, horizontalPad = 12)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoThumbBox(
+    displayThumb: String,
+    displayTitle: String,
+    videoId: String?,
+    progress: Int,
+    is18: Boolean,
+    membersOnly: Boolean,
+    seen: Boolean,
+    badge: String,
+    cornerDp: Int,
+    ctx: android.content.Context,
+) {
+    val cs = MaterialTheme.colorScheme
+    Box(
+        Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+            .clip(RoundedCornerShape(cornerDp.dp))
+            .background(cs.surfaceContainerHigh),
+    ) {
+        AsyncImage(
+            model = ImageRequest.Builder(ctx).data(displayThumb).crossfade(220).build(),
+            contentDescription = displayTitle,
+            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+            contentScale = ContentScale.Crop,
+        )
+        if (progress > 0 && videoId != null) Box(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color(0x66FFFFFF)),
+        ) {
+            Box(Modifier.fillMaxWidth(progress.coerceAtMost(100) / 100f).height(3.dp).background(cs.primary))
+        }
+        if (is18 || membersOnly) Row(
+            Modifier.align(Alignment.TopStart).padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (is18) Text(
+                "18+",
+                Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFFFFC107)).padding(horizontal = 7.dp, vertical = 2.dp),
+                color = Color.Black, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall,
+            )
+            if (membersOnly) Text(
+                "Members only",
+                Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF2BA640)).padding(horizontal = 7.dp, vertical = 2.dp),
+                color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall,
+            )
+        }
+        if (seen) Text(
+            "Watched",
+            Modifier.align(Alignment.TopEnd).padding(10.dp)
+                .clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.78f))
+                .padding(horizontal = 7.dp, vertical = 2.dp),
+            color = Color.White, style = MaterialTheme.typography.labelSmall,
+        )
+        if (badge.isNotBlank()) Text(
+            badge,
+            Modifier.align(Alignment.BottomEnd).padding(10.dp)
+                .clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.80f))
+                .padding(horizontal = 7.dp, vertical = 2.dp),
+            color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
+private fun VideoMetaRow(
+    item: HomeFeedItem,
+    displayTitle: String,
+    meta: String,
+    chTap: Modifier,
+    openMenu: (HomeFeedItem) -> Unit,
+    horizontalPad: Int,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = horizontalPad.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        val avatarUrl by androidx.compose.runtime.produceState<String?>(item.channelAvatarUrl, item.channelId) {
+            val id = item.channelId
+            if (value == null && id != null) value = dev.sparkynox.sparkytube.homefeed.ChannelAvatars.get(id)
+        }
+        Avatar(avatarUrl, item.channelName.ifBlank { "?" }, 38, chTap)
+        Column(Modifier.weight(1f)) {
+            Text(
+                displayTitle,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (meta.isNotBlank()) {
                 Spacer(Modifier.height(2.dp))
-                val meta = listOf(item.channelName, item.viewCountText).filter { it.isNotBlank() }.joinToString(" • ")
-                if (meta.isNotBlank()) Text(
+                Text(
                     meta,
                     modifier = chTap,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            androidx.compose.material3.IconButton(onClick = { openMenu(item) }, Modifier.size(32.dp)) {
-                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.MoreVert, "More")
-            }
+        }
+        androidx.compose.material3.IconButton(onClick = { openMenu(item) }, Modifier.size(32.dp)) {
+            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.MoreVert, "More")
         }
     }
 }
