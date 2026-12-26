@@ -111,6 +111,8 @@ class SettingsComposeActivity : AppCompatActivity() {
     private var choiceFor by mutableStateOf<Item?>(null)
     private var cssOpen by mutableStateOf(false)
     private var lockDialog by mutableStateOf<String?>(null)
+    private var iconPickerOpen by mutableStateOf(false)
+    private var customIconOpen by mutableStateOf(false)
 
     private val exportBackupLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
@@ -170,6 +172,10 @@ class SettingsComposeActivity : AppCompatActivity() {
                 sub = { cur -> backupOpts.firstOrNull { it.first == cur }?.second ?: "Auto (random)" },
                 enabled = { prefs.getBoolean(dev.sparkynox.sparkytube.extractor.LazyAria.PREF_BACKUP_ON, false) },
             ),
+            link("custom_icon_importer", "Custom App Icon Importer", "image",
+                { "Crop, rotate, add YT badge, save PNG or pin a Home Screen shortcut" }) {
+                customIconOpen = true
+            },
         ))
     }
 
@@ -398,7 +404,10 @@ class SettingsComposeActivity : AppCompatActivity() {
                         open(dev.sparkynox.sparkytube.download.OfflineLibraryActivity::class.java)
                     }
             )),
-            Section("appearance", "Appearance", "moon", "Theme, AMOLED black, colors and custom CSS", listOf(
+            Section("appearance", "Appearance", "moon", "Theme, app icon, AMOLED black, colors and custom CSS", listOf(
+                link("app_icon", "App icon", "image", {
+                    "${AppIconManager.currentIconLabel(this)} · ${AppIconManager.options.size} icons"
+                }) { iconPickerOpen = true },
                 choice("theme", "Theme", "moon",
                         listOf("DARK" to "Dark", "LIGHT" to "Light", "SYSTEM" to "Follow system"),
                         { p.getThemeMode(this).name }, {
@@ -661,6 +670,23 @@ class SettingsComposeActivity : AppCompatActivity() {
         lockDialog?.let { k ->
             if (k == "look") dev.sparkynox.sparkytube.ui.LockLookDialog(onDismiss = { lockDialog = null; tick++ })
             else dev.sparkynox.sparkytube.ui.LockSettingsDialog(panic = k == "panic", onDismiss = { lockDialog = null; tick++ })
+        }
+        if (iconPickerOpen) {
+            AppIconPickerDialog(
+                onDismiss = { iconPickerOpen = false },
+                onApplied = { opt ->
+                    iconPickerOpen = false
+                    tick++
+                    android.widget.Toast.makeText(
+                        this,
+                        "Icon changed to ${opt.label}. Launcher may take a moment to update.",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                },
+            )
+        }
+        if (customIconOpen) {
+            CustomIconEditorDialog(onDismiss = { customIconOpen = false })
         }
     }
 

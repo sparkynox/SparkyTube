@@ -58,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -336,16 +337,65 @@ fun LockSettingsDialog(panic: Boolean, onDismiss: () -> Unit) {
 // ---------- lock screen background: image, or a video that loops
 
 @Composable
-fun LockBackground(look: Privacy.Look, modifier: Modifier = Modifier) {
+fun LockBackground(
+    look: Privacy.Look,
+    modifier: Modifier = Modifier,
+    isPreview: Boolean = false,
+    scrimBaseColor: Color = MaterialTheme.colorScheme.background,
+) {
     val path = look.path ?: return
-    // blur needs Android 12+, below that the picture stays sharp
-    val blurMod = if (look.blur > 0.5f && android.os.Build.VERSION.SDK_INT >= 31) Modifier.blur(look.blur.dp) else Modifier
+    // Blur needs Android 12+; below that the background stays sharp.
+    val useBlur = look.blur > 0.5f && android.os.Build.VERSION.SDK_INT >= 31
+    val blurRadius = if (isPreview) minOf(look.blur, 12f) else look.blur
+    val blurMod = if (useBlur) Modifier.blur(blurRadius.dp) else Modifier
+    // Use hardware SurfaceView on the real lock screen whenever blur is off for smooth low-end playback.
+    // Previews stay on TextureView so AlertDialog rounded clipping works cleanly without hole-punching.
+    val useSurfaceView = !isPreview && !useBlur
+    val maxEdge = if (isPreview) 360 else 720
+    var firstFrame by remember(path, look.videoOn, useSurfaceView) { mutableStateOf(false) }
+
     Box(modifier.clip(androidx.compose.ui.graphics.RectangleShape)) {
         if (look.video) {
-            LoopingVideo(path, play = look.videoOn, modifier = Modifier.fillMaxSize().then(blurMod).alpha(look.opacity))
+            if (look.videoOn) {
+                LoopingVideo(
+                    path = path,
+                    useSurfaceView = useSurfaceView,
+                    isPreview = isPreview,
+                    onFirstFrame = { firstFrame = true },
+                    modifier = if (useSurfaceView) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        Modifier.fillMaxSize().then(blurMod).alpha(look.opacity)
+                    },
+                )
+                // Show lightweight poster frame until ExoPlayer draws the first video frame.
+                if (!firstFrame) {
+                    VideoPoster(
+                        path = path,
+                        maxEdge = maxEdge,
+                        modifier = Modifier.fillMaxSize().then(blurMod).alpha(look.opacity),
+                    )
+                }
+                // Match opacity via a Compose scrim over SurfaceView (SurfaceView ignores Compose alpha).
+                if (useSurfaceView && look.opacity < 0.99f) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(scrimBaseColor.copy(alpha = (1f - look.opacity).coerceIn(0f, 1f))),
+                    )
+                }
+            } else {
+                // Static poster only when loop playback is off — zero ExoPlayer overhead.
+                VideoPoster(
+                    path = path,
+                    maxEdge = maxEdge,
+                    modifier = Modifier.fillMaxSize().then(blurMod).alpha(look.opacity),
+                )
+            }
         } else {
             coil.compose.AsyncImage(
-                model = java.io.File(path), contentDescription = null,
+                model = java.io.File(path),
+                contentDescription = null,
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().then(blurMod).alpha(look.opacity),
             )
@@ -354,66 +404,196 @@ fun LockBackground(look: Privacy.Look, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun LoopingVideo(path: String, play: Boolean, modifier: Modifier) {
+private fun VideoPoster(path: String, maxEdge: Int, modifier: Modifier) {
     val ctx = LocalContext.current
-    val player = remember(path) {
-        // local file, no reason to buffer seconds of it before the first frame
-        val quickStart = androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(1_000, 5_000, 100, 200).build()
-        // stay quiet if music is already playing
-        val busy = (ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager).isMusicActive
-        androidx.media3.exoplayer.ExoPlayer.Builder(ctx).setLoadControl(quickStart).build().apply {
-            setMediaItem(androidx.media3.common.MediaItem.fromUri(android.net.Uri.fromFile(java.io.File(path))))
-            repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
-            volume = if (busy) 0f else 1f
-            prepare()
-        }
+    var bitmap by remember(path, maxEdge) { mutableStateOf<android.graphics.Bitmap?>(null) }
+
+    LaunchedEffect(path, maxEdge) {
+        bitmap = withContext(Dispatchers.IO) { loadOrCreateVideoPoster(ctx, path, maxEdge) }
     }
-    val playWanted = androidx.compose.runtime.rememberUpdatedState(play)
-    // no sound once the app leaves the screen
+
+    val bmp = bitmap
+    if (bmp != null) {
+        androidx.compose.foundation.Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = null,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            modifier = modifier,
+        )
+    } else {
+        Box(modifier.background(Color.Black))
+    }
+}
+
+private fun loadOrCreateVideoPoster(
+    ctx: android.content.Context,
+    path: String,
+    maxEdge: Int,
+): android.graphics.Bitmap? = try {
+    val file = java.io.File(path)
+    if (!file.exists()) return null
+    val cacheFile = java.io.File(
+        ctx.cacheDir,
+        "lock_poster_${file.name}_${file.length()}_${file.lastModified()}_${maxEdge}.jpg",
+    )
+    if (cacheFile.exists() && cacheFile.length() > 0L) {
+        android.graphics.BitmapFactory.decodeFile(cacheFile.absolutePath)?.let { return it }
+    }
+
+    val retriever = android.media.MediaMetadataRetriever()
+    val raw = try {
+        retriever.setDataSource(path)
+        retriever.getFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            ?: retriever.frameAtTime
+    } finally {
+        try { retriever.release() } catch (_: Exception) {}
+    } ?: return null
+
+    val scaled = if (maxOf(raw.width, raw.height) > maxEdge) {
+        val ratio = maxEdge.toFloat() / maxOf(raw.width, raw.height).toFloat()
+        val w = (raw.width * ratio).toInt().coerceAtLeast(1)
+        val h = (raw.height * ratio).toInt().coerceAtLeast(1)
+        android.graphics.Bitmap.createScaledBitmap(raw, w, h, true).also {
+            if (it !== raw) raw.recycle()
+        }
+    } else {
+        raw
+    }
+
+    try {
+        ctx.cacheDir.listFiles()?.forEach { f ->
+            if (f.name.startsWith("lock_poster_") && f != cacheFile) f.delete()
+        }
+        java.io.FileOutputStream(cacheFile).use { out ->
+            scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, out)
+        }
+    } catch (_: Exception) {}
+    scaled
+} catch (_: Exception) {
+    null
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+private fun LoopingVideo(
+    path: String,
+    useSurfaceView: Boolean,
+    isPreview: Boolean,
+    onFirstFrame: () -> Unit,
+    modifier: Modifier,
+) {
+    val ctx = LocalContext.current
+    val firstFrameCb = rememberUpdatedState(onFirstFrame)
+    val player = remember(path, isPreview) {
+        // Local file: tiny buffers keep RAM low and start quickly on low-end devices.
+        val quickStart = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(500, 2_000, 100, 150)
+            .build()
+        val busy = (ctx.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager).isMusicActive
+        val maxDim = if (isPreview) 640 else 1280
+        val selector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(ctx).apply {
+            parameters = buildUponParameters()
+                .setMaxVideoSize(maxDim, maxDim)
+                .setMaxVideoFrameRate(30)
+                .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_TEXT, true)
+                .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_METADATA, true)
+                .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO, busy || isPreview)
+                .build()
+        }
+        val renderers = androidx.media3.exoplayer.DefaultRenderersFactory(ctx)
+            .setEnableDecoderFallback(true)
+        androidx.media3.exoplayer.ExoPlayer.Builder(ctx, renderers)
+            .setTrackSelector(selector)
+            .setLoadControl(quickStart)
+            .build()
+            .apply {
+                videoScalingMode = androidx.media3.common.C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+                setMediaItem(androidx.media3.common.MediaItem.fromUri(android.net.Uri.fromFile(java.io.File(path))))
+                repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE
+                volume = if (busy || isPreview) 0f else 1f
+                playWhenReady = true
+                prepare()
+            }
+    }
+
+    // Release decoder and clear surface promptly when leaving the screen.
     DisposableEffect(player) {
+        val frameListener = object : androidx.media3.common.Player.Listener {
+            override fun onRenderedFirstFrame() {
+                firstFrameCb.value()
+            }
+        }
+        player.addListener(frameListener)
         val life = (ctx as? androidx.activity.ComponentActivity)?.lifecycle
         val watcher = androidx.lifecycle.LifecycleEventObserver { _, e ->
-            if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) player.pause()
-            if (e == androidx.lifecycle.Lifecycle.Event.ON_START) player.playWhenReady = playWanted.value
+            when (e) {
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE,
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> player.pause()
+                androidx.lifecycle.Lifecycle.Event.ON_START,
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> player.playWhenReady = true
+                else -> Unit
+            }
         }
         life?.addObserver(watcher)
         onDispose {
             life?.removeObserver(watcher)
+            player.removeListener(frameListener)
+            player.clearVideoSurface()
+            player.stop()
             player.release()
         }
     }
-    androidx.compose.runtime.LaunchedEffect(play, player) { player.playWhenReady = play }
-    AndroidView(
-        modifier = modifier,
-        factory = { c ->
-            android.view.TextureView(c).also { tv ->
-                player.setVideoTextureView(tv)
-                // the texture stretches the video to the view, this scales it back to a centre crop
-                fun fit(vw: Int, vh: Int) {
-                    if (vw <= 0 || vh <= 0 || tv.width == 0 || tv.height == 0) return
-                    val w = tv.width.toFloat(); val h = tv.height.toFloat()
-                    val scale = maxOf(w / vw, h / vh)
-                    tv.setTransform(android.graphics.Matrix().apply { setScale(scale * vw / w, scale * vh / h, w / 2f, h / 2f) })
+
+    if (useSurfaceView) {
+        AndroidView(
+            modifier = modifier,
+            factory = { c ->
+                android.view.SurfaceView(c).also { sv ->
+                    player.setVideoSurfaceView(sv)
                 }
-                player.addListener(object : androidx.media3.common.Player.Listener {
-                    override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) { fit(v.width, v.height) }
-                })
-                tv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fit(player.videoSize.width, player.videoSize.height) }
-            }
-        },
-    )
+            },
+            onRelease = { sv ->
+                player.clearVideoSurfaceView(sv)
+            },
+        )
+    } else {
+        AndroidView(
+            modifier = modifier,
+            factory = { c ->
+                android.view.TextureView(c).also { tv ->
+                    player.setVideoTextureView(tv)
+                    // TextureView stretches the frame to the view; center-crop it cleanly.
+                    fun fit(vw: Int, vh: Int) {
+                        if (vw <= 0 || vh <= 0 || tv.width == 0 || tv.height == 0) return
+                        val w = tv.width.toFloat()
+                        val h = tv.height.toFloat()
+                        val scale = maxOf(w / vw, h / vh)
+                        tv.setTransform(android.graphics.Matrix().apply { setScale(scale * vw / w, scale * vh / h, w / 2f, h / 2f) })
+                    }
+                    player.addListener(object : androidx.media3.common.Player.Listener {
+                        override fun onVideoSizeChanged(v: androidx.media3.common.VideoSize) { fit(v.width, v.height) }
+                    })
+                    tv.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fit(player.videoSize.width, player.videoSize.height) }
+                }
+            },
+            onRelease = { tv ->
+                player.clearVideoTextureView(tv)
+            },
+        )
+    }
 }
 
 // a small phone-shaped copy of the lock screen, used in Settings
 @Composable
 fun LockPreview(look: Privacy.Look, modifier: Modifier = Modifier) {
+    val bg = MaterialTheme.colorScheme.surfaceVariant
     Box(
         modifier.height(200.dp).aspectRatio(9f / 16f, matchHeightConstraintsFirst = true).clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant),
+            .background(bg),
         contentAlignment = Alignment.Center,
     ) {
         if (look.path != null) {
-            LockBackground(look, Modifier.fillMaxSize())
+            LockBackground(look, Modifier.fillMaxSize(), isPreview = true, scrimBaseColor = bg)
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -470,6 +650,14 @@ fun LockLookDialog(onDismiss: () -> Unit) {
                         Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelMedium,
                     )
                     Slider(value = blur, onValueChange = { blur = it }, valueRange = 0f..25f, enabled = android.os.Build.VERSION.SDK_INT >= 31)
+                    if (base.video && android.os.Build.VERSION.SDK_INT >= 31) {
+                        Text(
+                            "Tip: Blur 0 uses hardware SurfaceView (smoothest on low-end phones).",
+                            Modifier.fillMaxWidth().padding(top = 2.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         },
