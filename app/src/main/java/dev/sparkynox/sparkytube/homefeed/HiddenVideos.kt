@@ -177,12 +177,69 @@ object HiddenVideos {
 
     private fun matchesText(title: String, channel: String): Boolean {
         val hay = (title + " " + channel).lowercase()
+        val chLow = channel.trim().lowercase()
+        val ui = dev.sparkynox.sparkytube.settings.UiPrefs
         if (brainrotFilterEnabled) {
             if (brainrotPhrases.any { hay.contains(it) }) return true
+        }
+        if (ui.hideMusic) {
+            if (chLow.endsWith(" - topic") || chLow.contains("vevo")) return true
+            if (musicMarkers.any { hay.contains(it) }) return true
+        }
+        if (ui.hideMovies) {
+            if (movieMarkers.any { hay.contains(it) }) return true
         }
         if (mutedWords.isNotEmpty() && mutedWords.any { hay.contains(it) }) return true
         return false
     }
+
+    private val musicMarkers = listOf(
+        "official music video",
+        "official video",
+        "official audio",
+        "official lyric",
+        "lyric video",
+        "lyrics video",
+        "audio only",
+        "full song",
+        "full audio",
+        "audio jukebox",
+        "jukebox",
+        "music video",
+        "slowed + reverb",
+        "slowed and reverb",
+        "dj mix",
+        "mashup",
+        "phonk",
+        "lofi hip hop",
+        "lo-fi beats",
+        "#musicvideo",
+        "#officialvideo",
+        "#song",
+    )
+
+    private val movieMarkers = listOf(
+        "full movie",
+        "full film",
+        "full hindi movie",
+        "south movie",
+        "dubbed movie",
+        "hindi dubbed",
+        "hollywood movie",
+        "bollywood movie",
+        "official trailer",
+        "teaser trailer",
+        "movie trailer",
+        "film trailer",
+        "movie clip",
+        "movie scene",
+        "movie explained",
+        "ending explained",
+        "web series full",
+        "full episode",
+        "#fullmovie",
+        "#trailer",
+    )
 
     fun reload(context: Context) {
         loaded = false
@@ -216,7 +273,7 @@ object HiddenVideos {
 
     fun visible(items: List<HomeFeedItem>, applyPlugins: Boolean = true): List<HomeFeedItem> {
         val ui = dev.sparkynox.sparkytube.settings.UiPrefs
-        val hideActive = ui.hideShorts || ui.hideMembersOnly || ui.hideLive || ui.hideMixes
+        val hideActive = ui.hideShorts || ui.hideMembersOnly || ui.hideLive || ui.hideMixes || ui.hideMusic || ui.hideMovies
         val aiActive = brainrotFilterEnabled && AiSlopBlocklist.enabled && AiSlopBlocklist.blockedCount > 0
         val localActive = hideActive || brainrotFilterEnabled || aiActive ||
             ids.isNotEmpty() || channelIds.isNotEmpty() || channelNames.isNotEmpty() || mutedWords.isNotEmpty()

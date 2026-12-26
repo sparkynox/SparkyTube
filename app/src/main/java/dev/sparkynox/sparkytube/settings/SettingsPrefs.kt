@@ -75,6 +75,9 @@ object SettingsPrefs {
     private const val KEY_HIDE_LIVE = "hide_live"
     private const val KEY_HIDE_MIXES = "hide_mixes"
     private const val KEY_HIDE_COMMENTS = "hide_comments"
+    private const val KEY_HIDE_MUSIC = "hide_music"
+    private const val KEY_HIDE_MOVIES = "hide_movies"
+    private const val KEY_ONLY_SUBSCRIBED_HOME = "only_subscribed_home"
 
     @Volatile
     private var migrated = false
@@ -634,6 +637,21 @@ object SettingsPrefs {
     fun setHideCommentsEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_HIDE_COMMENTS, enabled).apply(); UiPrefs.hideComments = enabled
     }
+
+    fun isHideMusicEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_HIDE_MUSIC, false)
+    fun setHideMusicEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_HIDE_MUSIC, enabled).apply(); UiPrefs.hideMusic = enabled
+    }
+
+    fun isHideMoviesEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_HIDE_MOVIES, false)
+    fun setHideMoviesEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_HIDE_MOVIES, enabled).apply(); UiPrefs.hideMovies = enabled
+    }
+
+    fun isOnlySubscribedHomeEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_ONLY_SUBSCRIBED_HOME, false)
+    fun setOnlySubscribedHomeEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_ONLY_SUBSCRIBED_HOME, enabled).apply(); UiPrefs.onlySubscribedHome = enabled
+    }
 }
 
 /** Compose-observable mirror of visual/filter settings so toggles apply live without restarting. */
@@ -653,6 +671,9 @@ object UiPrefs {
     var hideLive by mutableStateOf(false)
     var hideMixes by mutableStateOf(false)
     var hideComments by mutableStateOf(false)
+    var hideMusic by mutableStateOf(false)
+    var hideMovies by mutableStateOf(false)
+    var onlySubscribedHome by mutableStateOf(false)
 
     fun ensureLoaded(context: Context) {
         if (!loaded) load(context)
@@ -674,6 +695,9 @@ object UiPrefs {
         hideLive = p.isHideLiveEnabled(context)
         hideMixes = p.isHideMixesEnabled(context)
         hideComments = p.isHideCommentsEnabled(context)
+        hideMusic = p.isHideMusicEnabled(context)
+        hideMovies = p.isHideMoviesEnabled(context)
+        onlySubscribedHome = p.isOnlySubscribedHomeEnabled(context)
         loaded = true
     }
 }

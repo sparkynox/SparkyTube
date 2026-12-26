@@ -35,11 +35,13 @@ object LazyLunoResolver {
         refused[videoId] = until
         fastStreams.remove(videoId)
         val hasPot = failingUrl?.contains("pot=") == true
+        val client = failingUrl?.let { Regex("[?&]c=([^&]+)").find(it)?.groupValues?.get(1) } ?: "unknown"
         if (hasPot || isSignedInTried(videoId)) {
             signedInRefused[videoId] = until
-            LogRecorder.i(TAG, "googlevideo refused signed-in/PO-token stream of $videoId, skipping LazyLuno for 10 min")
+            val reason = if (hasPot) "with PO token" else "without PO token (pot=0)"
+            LogRecorder.i(TAG, "googlevideo refused $client stream $reason of $videoId, skipping LazyLuno for 10 min")
         } else {
-            LogRecorder.i(TAG, "googlevideo refused the streams of $videoId, direct clients skipped for 10 min")
+            LogRecorder.i(TAG, "googlevideo refused $client stream of $videoId, direct clients skipped for 10 min")
         }
     }
 

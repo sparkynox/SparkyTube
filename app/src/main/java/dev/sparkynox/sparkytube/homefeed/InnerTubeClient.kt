@@ -71,6 +71,7 @@ object InnerTubeClient {
         load { inc -> post("browse", JSONObject().put("continuation", token), includeOnBehalfOfUser = inc) }
 
     const val TRENDING_CHIP_TOKEN = "__sparky_trending__"
+    const val SUBSCRIBED_CHIP_TOKEN = "__sparky_subscribed__"
 
     /** Separate Trending feed. FEtrending and FEexplore return HTTP 400 INVALID_ARGUMENT on WEB now,
      *  so go straight to trending search to avoid two wasted 400 round-trips. */
@@ -112,7 +113,8 @@ object InnerTubeClient {
                 continuationToken = findContinuationToken(root),
                 chips = parseChips(root),
             )
-            LogRecorder.d(TAG, "feed: ${result.items.size} items, ${result.chips.size} chips, more=${result.continuationToken != null}, auth=$effectiveAuth (local=$loggedIn)")
+            val noCh = result.items.count { it.videoId != null && it.channelId.isNullOrBlank() }
+            LogRecorder.d(TAG, "feed: ${result.items.size} items (${noCh} no-channelId), ${result.chips.size} chips, more=${result.continuationToken != null}, auth=$effectiveAuth (local=$loggedIn)")
             if (result.items.isEmpty()) LogRecorder.w(TAG, "feed came back with 0 items (response shape may have changed)")
             result
         } catch (e: IOException) {
@@ -996,11 +998,16 @@ object InnerTubeClient {
         return null
     }
 
-    // first browseEndpoint under the node that points at a channel (UC...)
+    // first browseEndpoint / channelId under the node that points at a channel (UC...)
     private fun findChannelId(node: Any?): String? {
         when (node) {
             is JSONObject -> {
-                node.optJSONObject("browseEndpoint")?.optString("browseId")?.takeIf { it.startsWith("UC") }?.let { return it }
+                node.optJSONObject("browseEndpoint")?.optString("browseId")
+                    ?.takeIf { it.startsWith("UC") && it.length >= 20 }?.let { return it }
+                node.optString("channelId")
+                    .takeIf { it.startsWith("UC") && it.length >= 20 }?.let { return it }
+                node.optString("externalChannelId")
+                    .takeIf { it.startsWith("UC") && it.length >= 20 }?.let { return it }
                 node.keys().forEach { k -> findChannelId(node.opt(k))?.let { return it } }
             }
             is JSONArray -> for (i in 0 until node.length()) findChannelId(node.opt(i))?.let { return it }

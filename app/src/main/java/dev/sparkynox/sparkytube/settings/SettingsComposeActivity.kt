@@ -375,7 +375,13 @@ class SettingsComposeActivity : AppCompatActivity() {
                 toggle("ov_lock", "Touch lock pill", "shield", "Lock screen touches while watching",
                         { p.isOverlayLockEnabled(this) }, { p.setOverlayLockEnabled(this, it) }),
             )),
-            Section("cleanup", "Interface Cleanup", "eyeoff", "Hide Shorts, Members-only, Live, Mixes, Comments", listOf(
+            Section("cleanup", "Interface Cleanup", "eyeoff", "Hide Shorts, Music, Movies, Members-only, Live, Mixes, Comments", listOf(
+                toggle("only_subscribed_home", "Subscribed channels only on Home", "eyeoff", "Replaces Home recommendations with your Subscriptions feed when signed in",
+                        { p.isOnlySubscribedHomeEnabled(this) }, { p.setOnlySubscribedHomeEnabled(this, it) }),
+                toggle("hide_music", "Hide Music & Songs", "eyeoff", "Hides official music videos, lyric videos, VEVO, and Topic tracks",
+                        { p.isHideMusicEnabled(this) }, { p.setHideMusicEnabled(this, it) }),
+                toggle("hide_movies", "Hide Movies & Trailers", "eyeoff", "Hides full movies, dubbed films, trailers, and movie clips",
+                        { p.isHideMoviesEnabled(this) }, { p.setHideMoviesEnabled(this, it) }),
                 toggle("hide_shorts", "Hide Shorts", "eyeoff", "Removes the Shorts tab and Shorts shelves across feeds",
                         { p.isHideShortsEnabled(this) }, { p.setHideShortsEnabled(this, it) }),
                 toggle("hide_members", "Hide Members-only videos", "eyeoff", "Filters out channel-membership locked videos",

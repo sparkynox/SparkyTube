@@ -26,25 +26,34 @@ class HomeFeedViewModel : ViewModel() {
     var accountPhoto by mutableStateOf(Session.accountPhoto); private set
 
     private val trendingChip = FeedChip("Trending", InnerTubeClient.TRENDING_CHIP_TOKEN, false)
+    private val subscribedChip = FeedChip("Subscribed", InnerTubeClient.SUBSCRIBED_CHIP_TOKEN, false)
     val isTrendingSelected: Boolean get() = selectedChip?.token == InnerTubeClient.TRENDING_CHIP_TOKEN
+    var allOverride by mutableStateOf(false); private set
+    val isSubscribedSelected: Boolean
+        get() = selectedChip?.token == InnerTubeClient.SUBSCRIBED_CHIP_TOKEN ||
+            (selectedChip == null && !allOverride && dev.sparkynox.sparkytube.settings.UiPrefs.onlySubscribedHome && Session.loggedIn)
 
     private var continuation: String? = null
     private var continuationFromSearch = false
     private var loadJob: Job? = null
 
-    private fun withTrendingChip(raw: List<FeedChip>): List<FeedChip> {
-        if (raw.any { it.title.equals("Trending", ignoreCase = true) }) return raw
-        if (raw.isEmpty()) return listOf(FeedChip("All", null, true), trendingChip)
-        val out = raw.toMutableList()
-        val insertAt = if (out.first().token == null) 1 else 0
-        out.add(insertAt, trendingChip)
+    private fun withCustomChips(raw: List<FeedChip>): List<FeedChip> {
+        val out = if (raw.isEmpty()) mutableListOf(FeedChip("All", null, true)) else raw.toMutableList()
+        var insertAt = if (out.first().token == null) 1 else 0
+        if (Session.loggedIn && out.none { it.token == InnerTubeClient.SUBSCRIBED_CHIP_TOKEN || it.title.equals("Subscribed", ignoreCase = true) }) {
+            out.add(insertAt, subscribedChip)
+            insertAt++
+        }
+        if (out.none { it.token == InnerTubeClient.TRENDING_CHIP_TOKEN || it.title.equals("Trending", ignoreCase = true) }) {
+            out.add(insertAt, trendingChip)
+        }
         return out
     }
 
     /** Called whenever the feed becomes visible; only loads when there is nothing yet. */
     fun onShown() {
         syncLoginState()
-        if (chips.isEmpty()) chips = withTrendingChip(emptyList())
+        if (chips.isEmpty()) chips = withCustomChips(emptyList())
         if (items.isEmpty() && !loading) refresh()
     }
 
@@ -58,7 +67,12 @@ class HomeFeedViewModel : ViewModel() {
             try {
                 val r = when (val token = selectedChip?.token) {
                     InnerTubeClient.TRENDING_CHIP_TOKEN -> InnerTubeClient.fetchTrending()
-                    null -> InnerTubeClient.fetchHomeFeed()
+                    InnerTubeClient.SUBSCRIBED_CHIP_TOKEN -> InnerTubeClient.fetchBrowse("FEsubscriptions")
+                    null -> if (!allOverride && dev.sparkynox.sparkytube.settings.UiPrefs.onlySubscribedHome && Session.loggedIn) {
+                        InnerTubeClient.fetchBrowse("FEsubscriptions")
+                    } else {
+                        InnerTubeClient.fetchHomeFeed()
+                    }
                     else -> InnerTubeClient.fetchHomeFeedContinuation(token)
                 }
                 loggedIn = r.isLoggedIn
@@ -69,8 +83,8 @@ class HomeFeedViewModel : ViewModel() {
                     continuation = r.continuationToken
                     continuationFromSearch = r.fromSearch
                     // the chip bar only comes with the plain home response; keep it when a chip is active
-                    if (r.chips.isNotEmpty() && selectedChip == null) chips = withTrendingChip(r.chips)
-                    else if (chips.isEmpty()) chips = withTrendingChip(emptyList())
+                    if (r.chips.isNotEmpty() && selectedChip == null && !isSubscribedSelected) chips = withCustomChips(r.chips)
+                    else if (chips.isEmpty()) chips = withCustomChips(emptyList())
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -83,7 +97,9 @@ class HomeFeedViewModel : ViewModel() {
 
     fun selectChip(c: FeedChip) {
         // tapping the active chip, or "All", goes back to the plain feed
-        val back = c.token == null || selectedChip == c
+        val alreadySub = selectedChip == null && isSubscribedSelected && c.token == InnerTubeClient.SUBSCRIBED_CHIP_TOKEN
+        val back = c.token == null || selectedChip == c || alreadySub
+        allOverride = c.token == null || (back && c.token == InnerTubeClient.SUBSCRIBED_CHIP_TOKEN)
         selectedChip = if (back) null else c
         items = emptyList()
         continuation = null
@@ -114,7 +130,7 @@ class HomeFeedViewModel : ViewModel() {
                     val deduped = r.items.filter { (it.videoId ?: it.playlistId) !in seen }
                     val kept = HiddenVideos.visible(deduped, applyPlugins = false)
                     val dropped = deduped.size - kept.size
-                    if (dropped > 0) LogRecorder.i("AiSlopList", "filtered $dropped hidden/brainrot item(s) on scroll page")
+                    if (dropped > 0) LogRecorder.i("AiSlopList", "filtered $dropped hidden/filtered item(s) on scroll page")
                     if (deduped.isNotEmpty()) items = items + deduped
                     continuation = r.continuationToken
                     nextToken = r.continuationToken ?: break
@@ -134,7 +150,7 @@ class HomeFeedViewModel : ViewModel() {
         LogRecorder.i("Home", "logged in, reloading feed")
         syncLoginState()
         accountName = Session.accountName; accountPhoto = Session.accountPhoto
-        selectedChip = null; chips = withTrendingChip(emptyList()); items = emptyList(); continuation = null; continuationFromSearch = false
+        allOverride = false; selectedChip = null; chips = withCustomChips(emptyList()); items = emptyList(); continuation = null; continuationFromSearch = false
         refresh()
         loadAccount()
     }
@@ -144,7 +160,7 @@ class HomeFeedViewModel : ViewModel() {
         LogRecorder.i("Home", "account changed, reloading feed")
         loggedIn = Session.loggedIn
         accountName = Session.accountName; accountPhoto = Session.accountPhoto
-        selectedChip = null; chips = withTrendingChip(emptyList()); items = emptyList(); continuation = null; continuationFromSearch = false
+        allOverride = false; selectedChip = null; chips = withCustomChips(emptyList()); items = emptyList(); continuation = null; continuationFromSearch = false
         refresh()
         if (loggedIn && accountName.isEmpty()) loadAccount()
     }

@@ -113,7 +113,11 @@ fun HomeFeedScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(vm.chips, key = { it.title }) { c ->
-                        val on = vm.selectedChip?.title?.let { it == c.title } ?: (c.token == null)
+                        val on = when {
+                            vm.selectedChip != null -> vm.selectedChip?.title == c.title
+                            vm.isSubscribedSelected -> c.token == dev.sparkynox.sparkytube.homefeed.InnerTubeClient.SUBSCRIBED_CHIP_TOKEN
+                            else -> c.token == null
+                        }
                         FilterChip(selected = on, onClick = { vm.selectChip(c) }, label = { Text(c.title) })
                     }
                 }
