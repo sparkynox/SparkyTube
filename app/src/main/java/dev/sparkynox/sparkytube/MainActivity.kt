@@ -5047,8 +5047,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             // so extra HTTP calls don't steal slow-network bandwidth during initial buffering.
             if (resolved.partial) {
                 val minRes = resolved.availableQualities.minOfOrNull { it.resolutionValue } ?: 0
+                val maxRes = resolved.availableQualities.maxOfOrNull { it.resolutionValue } ?: 0
                 val bps = dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond()
-                if (bps <= 0 || bps > 350_000 || minRes > 360) {
+                if (resolved.availableQualities.size <= 1 || maxRes < 360 || bps <= 0 || bps > 350_000 || minRes > 360) {
                     val upgradePair = videoId to resolved
                     pendingUpgrade = upgradePair
                     pollHandler.postDelayed({

@@ -156,24 +156,25 @@ object InnerTubeXResolver {
         val options = LinkedHashMap<Int, StreamExtractor.QualityOption>()
         options[firstHeight] = option(first, firstHeight)
 
-        if (!dataSaver) {
-            val others = first.availableVideoHeights
-                .map { h -> LADDER.lastOrNull { it <= h } ?: h }
-                .distinct()
-                .filter { it != firstHeight && it in LADDER }
-            if (others.isNotEmpty()) {
-                val extra = withTimeoutOrNull(9_000) {
-                    coroutineScope { others.map { h -> async { extract(ex, videoId, h, quiet = true) } }.awaitAll() }
-                }.orEmpty()
-                for (s in extra) {
-                    val h = s?.videoHeight ?: continue
-                    if (s.videoUrl != null && !s.audioUrl.startsWith("sabr")) options.putIfAbsent(h, option(s, h))
-                }
+        val others = first.availableVideoHeights
+            .map { h -> LADDER.lastOrNull { it <= h } ?: h }
+            .distinct()
+            .filter { it != firstHeight && (if (dataSaver) it in 144..480 else it in LADDER) }
+        if (others.isNotEmpty()) {
+            val timeoutMs = if (dataSaver) 4_000L else 9_000L
+            val extra = withTimeoutOrNull(timeoutMs) {
+                coroutineScope { others.map { h -> async { extract(ex, videoId, h, quiet = true) } }.awaitAll() }
+            }.orEmpty()
+            for (s in extra) {
+                val h = s?.videoHeight ?: continue
+                if (s.videoUrl != null && !s.audioUrl.startsWith("sabr")) options.putIfAbsent(h, option(s, h))
             }
         }
 
         val list = options.values.sortedByDescending { it.resolutionValue }
-        val default = list.minByOrNull { kotlin.math.abs(it.resolutionValue - wanted) } ?: list.first()
+        val default = StreamExtractor.pickSmartQuality(list, dataSaver)
+            ?: list.minByOrNull { kotlin.math.abs(it.resolutionValue - wanted) }
+            ?: list.first()
         LogRecorder.i(
             TAG, "ok in ${System.currentTimeMillis() - t0} ms, client=${first.clientName}, " +
                 "dataSaver=$dataSaver, qualities: ${list.joinToString { it.label }}"

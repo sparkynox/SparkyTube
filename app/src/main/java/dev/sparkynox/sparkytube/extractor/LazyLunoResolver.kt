@@ -167,6 +167,7 @@ object LazyLunoResolver {
         lastErrorMessage = null
         LogRecorder.i(
             TAG, "ok in ${System.currentTimeMillis() - t0} ms, client=$clientName, " +
+                "dataSaver=${SettingsPrefs.isDataSaverEnabled(ctx)}, " +
                 "qualities: ${result.availableQualities.joinToString { it.label }}" +
                 o.optString("note").let { if (it.isBlank()) "" else ", note: $it" }
         )
@@ -304,7 +305,9 @@ object LazyLunoResolver {
         val measuredBps = dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond()
         val isSlowNet = measuredBps in 1..350_000L
         val wanted = StreamExtractor.preferredQualityTarget()
-        val cap = if (dataSaver) minOf(wanted, 360) else Int.MAX_VALUE
+        // Always keep all extracted resolutions in the picker so users can manually pick 360p+ even with Data Saver on;
+        // pickSmartQuality() still starts playback at the lowest quality when Data Saver is enabled.
+        val cap = Int.MAX_VALUE
 
         // pick a lighter audio stream when slow so the first frame isn't starved by 160-256 kbps audio
         val chosenAudio = if (isSlowNet) {
@@ -314,7 +317,7 @@ object LazyLunoResolver {
         }
 
         val byHeight = LinkedHashMap<Int, StreamExtractor.QualityOption>()
-        val preferMuxedFirst = !live && duration < LONG_VIDEO_SECONDS && (isSlowNet || wanted <= 360)
+        val preferMuxedFirst = !live && duration < LONG_VIDEO_SECONDS && (isSlowNet || dataSaver || wanted <= 360)
         if (preferMuxedFirst) {
             all.filter { it.kind == "muxed" && it.h > 0 && it.h <= minOf(cap, 360) }
                 .forEach { m -> byHeight.putIfAbsent(m.h, StreamExtractor.QualityOption("${m.h}p", m.url, m.h, null)) }
@@ -333,10 +336,6 @@ object LazyLunoResolver {
         // muxed ones fill any heights the adaptive list doesn't have
         all.filter { it.kind == "muxed" && it.h > 0 && it.h <= cap }
             .forEach { m -> byHeight.putIfAbsent(m.h, StreamExtractor.QualityOption("${m.h}p", m.url, m.h, null)) }
-        if (dataSaver && byHeight.size > 1) {
-            val keep = byHeight.values.minByOrNull { it.resolutionValue }!!
-            byHeight.clear(); byHeight[keep.resolutionValue] = keep
-        }
         if (byHeight.isEmpty()) return null
 
         val list = byHeight.values.sortedByDescending { it.resolutionValue }
@@ -377,7 +376,8 @@ object LazyLunoResolver {
             PoTokenService.warm(ctx) // no wait, the token is for the upgrade of this or the next video
             val dataSaver = SettingsPrefs.isDataSaverEnabled(ctx)
             val best = fast.availableQualities.maxOfOrNull { it.resolutionValue } ?: 0
-            val needMore = !dataSaver && fastStreams.containsKey(videoId) && (fast.availableQualities.size <= 1 || best < MAX_WANTED)
+            val needMore = fastStreams.containsKey(videoId) &&
+                (fast.availableQualities.size <= 1 || best < 360 || (!dataSaver && best < MAX_WANTED))
             return if (needMore) fast.copy(partial = true) else fast
         }
         // Direct clients failed (common when YouTube demands login + PO token on a bot-flagged IP).
