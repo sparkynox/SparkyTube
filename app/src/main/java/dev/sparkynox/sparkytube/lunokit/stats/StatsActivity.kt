@@ -73,7 +73,7 @@ private fun StatsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     var tick by remember { mutableStateOf(0) }
     val s = remember(tick) { StatsStore.snapshot(ctx) }
-    val liveAds = remember(tick) { dev.sparkynox.sparkytube.adblock.AdBlockEngine.blockedSoFar() }
+    val liveAds = remember(tick) { dev.sparkynox.sparkytube.adblock.AdBlockEngine.getInstance(ctx).blockedSoFar() }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(

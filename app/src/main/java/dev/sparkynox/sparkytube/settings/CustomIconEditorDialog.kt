@@ -332,7 +332,7 @@ fun CustomIconEditorDialog(onDismiss: () -> Unit) {
                             enabled = !busy,
                             modifier = Modifier.weight(1f),
                             onClick = {
-                                val src = sourceBitmap ?: return@Button
+                                val src = sourceBitmap ?: return@OutlinedButton
                                 busy = true
                                 scope.launch {
                                     val ok = withContext(Dispatchers.IO) {

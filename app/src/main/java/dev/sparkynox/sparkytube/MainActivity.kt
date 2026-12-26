@@ -5546,7 +5546,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     override fun onPause() {
         endHoldSpeed()
-        val curAds = dev.sparkynox.sparkytube.adblock.AdBlockEngine.blockedSoFar()
+        val curAds = if (::adBlockEngine.isInitialized) adBlockEngine.blockedSoFar() else 0
         if (curAds > lastPersistedAdBlocks) {
             dev.sparkynox.sparkytube.lunokit.stats.StatsStore.addAdsBlocked(this, (curAds - lastPersistedAdBlocks).toLong())
             lastPersistedAdBlocks = curAds
