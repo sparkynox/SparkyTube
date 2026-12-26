@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -216,7 +217,11 @@ private fun SettingRow(icon: @Composable () -> Unit, label: String, trailing: @C
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ShapedIconBox(44.dp, MaterialTheme.colorScheme.secondaryContainer) { icon() }
+        val border = sparkyCardBorder()
+        val ring = if (border != null) Modifier.border(border, androidx.compose.foundation.shape.RoundedCornerShape(14.dp)) else Modifier
+        androidx.compose.foundation.layout.Box(ring) {
+            ShapedIconBox(44.dp, MaterialTheme.colorScheme.secondaryContainer) { icon() }
+        }
         Spacer(Modifier.width(16.dp))
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
         trailing()

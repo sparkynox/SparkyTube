@@ -37,12 +37,24 @@ object StatsStore {
             .apply()
     }
 
+    @Volatile private var lastSyncedAdBlocks = 0
+
     fun addAdsBlocked(ctx: Context, delta: Long) {
         if (delta <= 0L) return
         val sp = p(ctx)
         sp.edit()
             .putLong("ads_blocked_count", sp.getLong("ads_blocked_count", 0L) + delta)
             .apply()
+    }
+
+    /** Atomically persists only newly blocked requests since the last sync (prevents double-counting). */
+    @Synchronized
+    fun syncAdsBlocked(ctx: Context, currentSessionTotal: Int) {
+        val delta = currentSessionTotal - lastSyncedAdBlocks
+        if (delta > 0) {
+            addAdsBlocked(ctx, delta.toLong())
+            lastSyncedAdBlocks = currentSessionTotal
+        }
     }
 
     fun add(ctx: Context, videoId: String, title: String, channel: String, ms: Long, music: Boolean) {
@@ -97,5 +109,9 @@ object StatsStore {
         )
     }
 
-    fun reset(ctx: Context) = p(ctx).edit().clear().apply()
+    @Synchronized
+    fun reset(ctx: Context, currentSessionAdBlocks: Int = 0) {
+        lastSyncedAdBlocks = currentSessionAdBlocks.coerceAtLeast(0)
+        p(ctx).edit().clear().apply()
+    }
 }

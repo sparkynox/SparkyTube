@@ -40,6 +40,7 @@ object Session {
     val visitorData: String? get() = stored("visitor")
     val dataSyncId: String? get() = stored("sync")
     val clientVersion: String? get() = stored("client_version")
+    val authUser: String get() = stored("auth_user")?.takeIf { it.all { ch -> ch.isDigit() } } ?: "0"
 
     var accountName: String
         get() = sp.getString("account_name", "") ?: ""
@@ -55,20 +56,22 @@ object Session {
 
     fun sapisid(): String? = cookie?.let { sapisidOf(it) }
 
-    fun save(cookie: String, visitor: String, sync: String, clientVersion: String) {
+    fun save(cookie: String, visitor: String, sync: String, clientVersion: String, authUser: String = "0") {
         restoringUntil = 0L
+        val cleanIndex = authUser.trim().takeIf { it.isNotEmpty() && it.all { ch -> ch.isDigit() } } ?: "0"
         sp.edit()
             .putString("cookie", cookie)
             .putString("visitor", visitor)
             .putString("sync", sync)
             .putString("client_version", clientVersion)
+            .putString("auth_user", cleanIndex)
             .apply()
     }
 
     /** Everything about the signed-in account as it is right now (null when signed out). */
     class Snapshot(
         val cookie: String, val visitor: String, val sync: String, val clientVersion: String,
-        val name: String, val handle: String, val photo: String,
+        val name: String, val handle: String, val photo: String, val authUser: String = "0",
     )
 
     fun snapshot(): Snapshot? {
@@ -76,18 +79,20 @@ object Session {
         if (sapisidOf(c) == null) return null
         return Snapshot(
             c, visitorData.orEmpty(), dataSyncId.orEmpty(), clientVersion.orEmpty(),
-            accountName, accountHandle, accountPhoto,
+            accountName, accountHandle, accountPhoto, authUser,
         )
     }
 
     /** Makes [a] the signed-in account: stored fields plus the WebView cookie jar. */
     fun restore(a: Snapshot) {
         restoringUntil = android.os.SystemClock.elapsedRealtime() + 5_000L
+        val cleanIndex = a.authUser.trim().takeIf { it.isNotEmpty() && it.all { ch -> ch.isDigit() } } ?: "0"
         sp.edit().clear()
             .putString("cookie", a.cookie)
             .putString("visitor", a.visitor)
             .putString("sync", a.sync)
             .putString("client_version", a.clientVersion)
+            .putString("auth_user", cleanIndex)
             .putString("account_name", a.name)
             .putString("account_handle", a.handle)
             .putString("account_photo", a.photo)

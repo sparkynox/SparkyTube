@@ -57,7 +57,7 @@ class ConsentActivity : ComponentActivity() {
                         "If you'd like to help the project, I may add optional support ads inside the app, or a support link " +
                         "if ads don't work out. Don't worry, it will never be forced.\n\n" +
                         "Every bug report and bit of feedback helps too. You'll find Feedback / Report at the bottom of Settings.\n\n" +
-                        "Enjoy v2.8!\n— SparkyNox",
+                        "Enjoy v2.9!\n— SparkyNox",
                     Modifier.verticalScroll(rememberScrollState()),
                 )
             },

@@ -75,8 +75,11 @@ private fun fmtExact(ms: Long): String {
 private fun StatsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     var tick by remember { mutableStateOf(0) }
-    val s = remember(tick) { StatsStore.snapshot(ctx) }
-    val liveAds = remember(tick) { dev.sparkynox.sparkytube.adblock.AdBlockEngine.getInstance(ctx).blockedSoFar() }
+    val s = remember(tick) {
+        val liveAds = dev.sparkynox.sparkytube.adblock.AdBlockEngine.getInstance(ctx).blockedSoFar()
+        StatsStore.syncAdsBlocked(ctx, liveAds)
+        StatsStore.snapshot(ctx)
+    }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
@@ -94,7 +97,7 @@ private fun StatsScreen(onBack: () -> Unit) {
             }
 
             // Shareable Time Saved / Impact card
-            val totalAds = s.adsBlockedCount + liveAds
+            val totalAds = s.adsBlockedCount
             val skippedLabel = fmtExact(s.sponsorSkippedMs)
             Column(
                 Modifier.fillMaxWidth()
@@ -175,7 +178,11 @@ private fun StatsScreen(onBack: () -> Unit) {
             }
 
             Spacer(Modifier.height(4.dp))
-            TextButton(onClick = { StatsStore.reset(ctx); tick++ }) { Text("Reset stats") }
+            TextButton(onClick = {
+                val cur = dev.sparkynox.sparkytube.adblock.AdBlockEngine.getInstance(ctx).blockedSoFar()
+                StatsStore.reset(ctx, cur)
+                tick++
+            }) { Text("Reset stats") }
         }
     }
 }

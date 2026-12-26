@@ -1,5 +1,31 @@
 # SparkyTube Changelog
 
+# v2.9 (build 22)
+
+## UI/UX & Personalization
+
+- **UI Studio & Compose UI/UX Rewrite** (`Settings → App → UI Studio` & `Appearance`): live-switch between **Obsidian M3**, **Glass Pro**, **Minimal YT**, and **Pastel Anime** themes with no restart required
+- **3 Home Card Layouts**: Rounded cards, Compact list (fits ~2x more videos), and Edge-to-edge thumbnails
+- **2 Navigation Bar Styles**: Floating pill (spring indicator + theme border) and Classic docked bottom bar
+- **Lite Motion Mode (low-end phones)**: disables extra blur, shadows, crossfades, and spring animations for smoother scrolling on 2–3 GB RAM devices (like Redmi 6A)
+- **8 Switchable Anime App Icons** (`Settings → Appearance → App icon`): Default, Pink Peace, Cherry Blossom, Purple Pout, Red Girl, Sleepy Pink, Shy Purple, and Lavender Violet
+- **Custom App Icon Importer** (`Developer Options`): pick any photo, crop/pan/zoom, rotate 90°, mask shape, optional YT badge, Save PNG to `Pictures/SparkyTube`, or Pin to Home Screen as a launchable shortcut
+- Pure AMOLED `#000000` dark mode, two-tone `SparkyTube` TopBar with avatar accent ring, upgraded Library icon tiles, gradient Shorts scrim, elevated Search channel cards, polished Stats & Impact screen, and unified themed bottom sheets & drag handles
+
+## Player, UX & Feed Upgrades
+
+- **Morphe/ReVanced-inspired UX pack**: live Settings search, RYD Like/Dislike ratio bar, searchable Transcript sheet, fullscreen overlay pills (Loop, Mute, Copy `@time`, Frame screenshot, Touch lock), micro-haptics, default/remember playback speed (incl. `0.9x` / `1.1x`), original audio preference, JSON Settings Backup/Restore, and share-to-play
+- **Feed & AI Slop Controls**: Home **Subscribed** chip + `Subscribed channels only on Home`, `Hide Music & Songs`, `Hide Movies & Trailers`, community **AiSList** blocklist sync, **DeArrow** anti-clickbait titles/thumbnails, `Report AI slop`, muted words, and improved `channelId` extraction + `no-channelId` diagnostics
+- **Smart Auto & Quality Labels**: `2K`/`4K` labels, Smart Auto capped at 480p with toggle, seamless pre-warmed quality switching, and Mix/Playlist hold menu
+
+## Fixes & Performance
+
+- **Lightweight App Lock Screen video background**: cached `VideoPoster` frame, zero `ExoPlayer` when loop is off, hardware `SurfaceView` path at blur `0`, capped `DefaultTrackSelector` (`30fps`, `TEXT`/`METADATA` off, muted/preview audio decoder off), decoder fallback, and low-RAM buffers
+- **Data Saver quality picker fix**: `360p+` resolutions stay selectable in the Quality menu on LazyLuno & InnerTubeX while playback still starts at the lowest quality; slow-network background upgrade runs when only `144p` / `≤1` option returned
+- **Download & Playback fixes**: `MediaStore.Downloads` + sanitized filenames (fixed `EPERM`/broken Unicode), HTTP 403 range header fallback, MP4/AAC & MP3 muxing, bottom-sheet bounce fix (`skipPartial = true`), `NetCache` `DataSource.close()` leak fix, `Source Error` retry-storm & 30s auto-skip fix, and accurate `onRefused()` client/`pot=0` logging
+- **Stats double-count fix**: centralized `StatsStore.syncAdsBlocked()` delta tracking across `MainActivity.onPause()` and `StatsActivity`
+- **Multi-account `X-Goog-AuthUser` support**: captures YouTube `SESSION_INDEX` per account in `Session` / `AccountStore` and sends it on InnerTube requests instead of hardcoded `0`
+
 # v2.8
 
 ## New

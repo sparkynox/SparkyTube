@@ -124,14 +124,16 @@ class LoginActivity : AppCompatActivity() {
             }
             if (done) return@evaluateJavascript
             done = true
+            val authIdx = cfg.optString("i").ifBlank { "0" }
             Session.save(
                 cookie = cookie,
                 visitor = cfg.optString("v"),
                 sync = cfg.optString("d").substringBefore("||"),
                 clientVersion = cfg.optString("c"),
+                authUser = authIdx,
             )
             CookieManager.getInstance().flush()
-            LogRecorder.i("Login", "login finished, session saved (client ${cfg.optString("c")})")
+            LogRecorder.i("Login", "login finished, session saved (client ${cfg.optString("c")}, authUser=$authIdx)")
             setResult(Activity.RESULT_OK)
             finish()
         }
@@ -140,7 +142,7 @@ class LoginActivity : AppCompatActivity() {
     private companion object {
         const val GET_CONFIG =
             "(function(){try{var g=function(k){try{return window.ytcfg.get(k)}catch(e){return null}};" +
-                "return JSON.stringify({v:g('VISITOR_DATA')||'',d:g('DATASYNC_ID')||'',c:g('INNERTUBE_CLIENT_VERSION')||''});}" +
+                "return JSON.stringify({v:g('VISITOR_DATA')||'',d:g('DATASYNC_ID')||'',c:g('INNERTUBE_CLIENT_VERSION')||'',i:String(g('SESSION_INDEX')||'0')});}" +
                 "catch(e){return '';}})()"
     }
 }

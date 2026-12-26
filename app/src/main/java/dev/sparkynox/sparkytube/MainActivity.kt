@@ -1004,7 +1004,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private val PLAYBACK_SPEEDS = floatArrayOf(0.25f, 0.5f, 0.75f, 0.9f, 1f, 1.1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
     private var currentPlaybackSpeed = 1f
     private var isPlayerLocked by androidx.compose.runtime.mutableStateOf(false)
-    private var lastPersistedAdBlocks = 0
+    // ad-block deltas are tracked inside StatsStore.syncAdsBlocked()
 
     private fun formatSpeedLabel(speed: Float): String {
         // "1x" not "1.0x" for the common case -- 0.5x/1.5x still show
@@ -4516,7 +4516,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             "if(a){location.href=a.href;return 'go';}return '';}catch(e){return '';}})()"
     private val loginConfigJs =
         "(function(){try{var g=function(k){try{return window.ytcfg.get(k)}catch(e){return null}};" +
-            "return JSON.stringify({v:g('VISITOR_DATA')||'',d:g('DATASYNC_ID')||'',c:g('INNERTUBE_CLIENT_VERSION')||''});}" +
+            "return JSON.stringify({v:g('VISITOR_DATA')||'',d:g('DATASYNC_ID')||'',c:g('INNERTUBE_CLIENT_VERSION')||'',i:String(g('SESSION_INDEX')||'0')});}" +
             "catch(e){return '';}})()"
 
     private val loginWatcher = object : Runnable {
@@ -4608,11 +4608,13 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             }
 
             cancelWebViewLogin()
+            val authIdx = cfg?.optString("i").orEmpty().ifBlank { "0" }
             dev.sparkynox.sparkytube.auth.Session.save(
                 cookie = cm.getCookie(dev.sparkynox.sparkytube.auth.Session.ORIGIN) ?: cookie,
                 visitor = visitor,
                 sync = cfg?.optString("d").orEmpty().substringBefore("||"),
                 clientVersion = cfg?.optString("c").orEmpty(),
+                authUser = authIdx,
             )
             cm.flush()
             dev.sparkynox.sparkytube.auth.AccountStore.finishAdd()
@@ -5548,10 +5550,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     override fun onPause() {
         endHoldSpeed()
         val curAds = if (::adBlockEngine.isInitialized) adBlockEngine.blockedSoFar() else 0
-        if (curAds > lastPersistedAdBlocks) {
-            dev.sparkynox.sparkytube.lunokit.stats.StatsStore.addAdsBlocked(this, (curAds - lastPersistedAdBlocks).toLong())
-            lastPersistedAdBlocks = curAds
-        }
+        dev.sparkynox.sparkytube.lunokit.stats.StatsStore.syncAdsBlocked(this, curAds)
         if (isNativePlaybackActive && !isLiveStream) {
             val id = controllerVideoId ?: lastResolvedVideoId
             val dur = mediaController?.duration?.takeIf { it > 0L } ?: currentDurationMs

@@ -81,6 +81,7 @@ object SettingsPrefs {
     private const val KEY_UI_THEME_STYLE = "ui_theme_style"
     private const val KEY_HOME_CARD_STYLE = "home_card_style"
     private const val KEY_NAV_BAR_STYLE = "nav_bar_style"
+    private const val KEY_LITE_MOTION = "lite_motion"
 
     @Volatile
     private var migrated = false
@@ -673,6 +674,11 @@ object SettingsPrefs {
     fun setNavBarStyle(context: Context, style: String) {
         prefs(context).edit().putString(KEY_NAV_BAR_STYLE, style).apply(); UiPrefs.navBarStyle = style
     }
+
+    fun isLiteMotionEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_LITE_MOTION, false)
+    fun setLiteMotionEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_LITE_MOTION, enabled).apply(); UiPrefs.liteMotion = enabled
+    }
 }
 
 /** Compose-observable mirror of visual/filter settings so toggles apply live without restarting. */
@@ -698,6 +704,7 @@ object UiPrefs {
     var uiThemeStyle by mutableStateOf("OBSIDIAN")
     var homeCardStyle by mutableStateOf("ROUNDED_CARD")
     var navBarStyle by mutableStateOf("FLOATING_PILL")
+    var liteMotion by mutableStateOf(false)
 
     fun ensureLoaded(context: Context) {
         if (!loaded) load(context)
@@ -725,6 +732,7 @@ object UiPrefs {
         uiThemeStyle = p.getUiThemeStyle(context)
         homeCardStyle = p.getHomeCardStyle(context)
         navBarStyle = p.getNavBarStyle(context)
+        liteMotion = p.isLiteMotionEnabled(context)
         loaded = true
     }
 }

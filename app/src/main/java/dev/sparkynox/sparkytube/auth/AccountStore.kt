@@ -25,11 +25,13 @@ object AccountStore {
         val visitor: String,
         val sync: String,
         val clientVersion: String,
+        val authUser: String = "0",
     ) {
-        fun toSnapshot() = Session.Snapshot(cookie, visitor, sync, clientVersion, name, handle, photo)
+        fun toSnapshot() = Session.Snapshot(cookie, visitor, sync, clientVersion, name, handle, photo, authUser)
         fun toJson() = JSONObject()
             .put("id", id).put("name", name).put("handle", handle).put("photo", photo)
             .put("cookie", cookie).put("visitor", visitor).put("sync", sync).put("cv", clientVersion)
+            .put("au", authUser)
     }
 
     private lateinit var sp: SharedPreferences
@@ -48,6 +50,7 @@ object AccountStore {
             Account(
                 o.optString("id"), o.optString("name"), o.optString("handle"), o.optString("photo"),
                 o.optString("cookie"), o.optString("visitor"), o.optString("sync"), o.optString("cv"),
+                o.optString("au", "0").ifBlank { "0" },
             ).takeIf { it.id.isNotEmpty() && it.cookie.isNotEmpty() }
         }
         activeId = sp.getString("active", null)
@@ -83,6 +86,7 @@ object AccountStore {
             s.cookie, s.visitor.ifBlank { old?.visitor.orEmpty() },
             s.sync.ifBlank { old?.sync.orEmpty() },
             s.clientVersion.ifBlank { old?.clientVersion.orEmpty() },
+            s.authUser.ifBlank { old?.authUser ?: "0" },
         )
         accounts = if (old != null) accounts.map { if (it.id == id) merged else it } else accounts + merged
         activeId = id
@@ -93,7 +97,7 @@ object AccountStore {
     fun updateProfile(name: String, handle: String, photo: String) {
         val id = activeId ?: return
         val me = accounts.firstOrNull { it.id == id } ?: return
-        val updated = Account(id, name, handle, photo, me.cookie, me.visitor, me.sync, me.clientVersion)
+        val updated = Account(id, name, handle, photo, me.cookie, me.visitor, me.sync, me.clientVersion, me.authUser)
         // same channel handle under a different id means the same person logged in twice
         val h = handle.trim().lowercase()
         accounts = accounts

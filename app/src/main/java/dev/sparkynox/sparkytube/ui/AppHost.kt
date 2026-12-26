@@ -121,17 +121,21 @@ fun AppHost(
             targetState = nav.tab,
             modifier = Modifier.fillMaxSize(),
             transitionSpec = {
-                // slide in from the side the tab sits on, a little scale and fade on top
-                val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
-                (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(260, delayMillis = 60)) +
-                    androidx.compose.animation.slideInHorizontally(
-                        androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 380f),
-                    ) { it / 6 * dir } +
-                    androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(260), initialScale = 0.96f))
-                    .togetherWith(
-                        androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140)) +
-                            androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(200)) { -it / 8 * dir },
-                    )
+                if (dev.sparkynox.sparkytube.settings.UiPrefs.liteMotion) {
+                    androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                } else {
+                    // slide in from the side the tab sits on, a little scale and fade on top
+                    val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                    (androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(260, delayMillis = 60)) +
+                        androidx.compose.animation.slideInHorizontally(
+                            androidx.compose.animation.core.spring(dampingRatio = 0.8f, stiffness = 380f),
+                        ) { it / 6 * dir } +
+                        androidx.compose.animation.scaleIn(androidx.compose.animation.core.tween(260), initialScale = 0.96f))
+                        .togetherWith(
+                            androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140)) +
+                                androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(200)) { -it / 8 * dir },
+                        )
+                }
             },
             label = "tabs",
         ) { tab -> when (tab) {
@@ -171,12 +175,17 @@ fun AppHost(
                 onBack = { nav.popChannel() }, onOpen = onOpen, onMore = onMore, onLogin = onLogin,
             )
         }
+        val lite = dev.sparkynox.sparkytube.settings.UiPrefs.liteMotion
         androidx.compose.animation.AnimatedVisibility(
             visible = nav.searchVisible,
-            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
-                androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(240)) { it / 12 },
-            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140)) +
-                androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(180)) { it / 16 },
+            enter = if (lite) androidx.compose.animation.EnterTransition.None else {
+                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)) +
+                    androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(240)) { it / 12 }
+            },
+            exit = if (lite) androidx.compose.animation.ExitTransition.None else {
+                androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(140)) +
+                    androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(180)) { it / 16 }
+            },
         ) { SearchScreen(nav, onOpen = onOpen, onClose = { nav.searchVisible = false }) }
         androidx.compose.animation.AnimatedVisibility(
             visible = nav.watchVisible,
@@ -521,20 +530,21 @@ fun AppNavBar(selected: NavViewModel.Tab, onSelect: (NavViewModel.Tab) -> Unit) 
     }
 
     // Floating glass pill (default)
+    val lite = dev.sparkynox.sparkytube.settings.UiPrefs.liteMotion
     Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
         Surface(
             shape = RoundedCornerShape(30.dp),
             color = dev.sparkynox.sparkytube.lunokit.glass.glassColor(cs.surfaceContainerHigh, 0.88f),
             border = sparkyCardBorder(),
-            tonalElevation = 2.dp,
-            shadowElevation = 10.dp,
+            tonalElevation = if (lite) 0.dp else 2.dp,
+            shadowElevation = if (lite) 0.dp else 10.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
             BoxWithConstraints(Modifier.fillMaxWidth().height(62.dp).padding(5.dp)) {
                 val itemW = maxWidth / tabs.size
                 val x by androidx.compose.animation.core.animateDpAsState(
                     itemW * idx,
-                    androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 320f),
+                    if (lite) androidx.compose.animation.core.snap() else androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 320f),
                     label = "navX",
                 )
                 Box(
@@ -545,7 +555,7 @@ fun AppNavBar(selected: NavViewModel.Tab, onSelect: (NavViewModel.Tab) -> Unit) 
                     tabs.forEachIndexed { i, (tab, icon, label) ->
                         val sel by androidx.compose.animation.core.animateFloatAsState(
                             if (i == idx) 1f else 0f,
-                            androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 400f),
+                            if (lite) androidx.compose.animation.core.snap() else androidx.compose.animation.core.spring(dampingRatio = 0.55f, stiffness = 400f),
                             label = "navSel",
                         )
                         Column(

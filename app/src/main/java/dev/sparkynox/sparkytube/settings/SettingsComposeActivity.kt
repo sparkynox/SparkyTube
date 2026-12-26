@@ -429,6 +429,9 @@ class SettingsComposeActivity : AppCompatActivity() {
                         dev.sparkynox.sparkytube.ui.UiStyleIds.navOptions,
                         { p.getNavBarStyle(this) }, { p.setNavBarStyle(this, it) },
                         sub = { "Floating pill or Classic docked bottom bar" }),
+                toggle("lite_motion", "Lite motion (low-end phones)", "zap",
+                        "Disables extra blur, shadows & spring animations for smoother scrolling",
+                        { p.isLiteMotionEnabled(this) }, { p.setLiteMotionEnabled(this, it) }),
                 link("app_icon", "App icon", "image", {
                     "${AppIconManager.currentIconLabel(this)} · ${AppIconManager.options.size} icons"
                 }) { iconPickerOpen = true },
@@ -571,6 +574,10 @@ class SettingsComposeActivity : AppCompatActivity() {
     // rises and fades in on a spring, one after the other
     @Composable
     private fun Stagger(index: Int, content: @Composable () -> Unit) {
+        if (dev.sparkynox.sparkytube.settings.UiPrefs.liteMotion) {
+            content()
+            return
+        }
         val a = remember { androidx.compose.animation.core.Animatable(0f) }
         LaunchedEffect(Unit) {
             kotlinx.coroutines.delay((index * 40L).coerceAtMost(400L))

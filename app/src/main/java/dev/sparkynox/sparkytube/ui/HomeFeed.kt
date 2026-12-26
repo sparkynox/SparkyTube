@@ -265,10 +265,11 @@ internal fun VideoCard(item: HomeFeedItem, onOpen: () -> Unit, onMore: () -> Uni
     val chTap = if (chId != null) Modifier.clickable { openChannel(chId) } else Modifier
     val cardStyle = dev.sparkynox.sparkytube.settings.UiPrefs.homeCardStyle
 
+    val lite = dev.sparkynox.sparkytube.settings.UiPrefs.liteMotion
     val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val pressed by press.collectIsPressedAsState()
     val pressScale by androidx.compose.animation.core.animateFloatAsState(
-        if (pressed) 0.975f else 1f,
+        if (!lite && pressed) 0.975f else 1f,
         androidx.compose.animation.core.spring(dampingRatio = 0.6f, stiffness = 520f),
         label = "cardPress",
     )
@@ -325,7 +326,7 @@ internal fun VideoCard(item: HomeFeedItem, onOpen: () -> Unit, onMore: () -> Uni
                             .background(cs.surfaceContainerHigh),
                     ) {
                         AsyncImage(
-                            model = ImageRequest.Builder(ctx).data(displayThumb).crossfade(200).build(),
+                            model = ImageRequest.Builder(ctx).data(displayThumb).crossfade(if (lite) 0 else 200).build(),
                             contentDescription = displayTitle,
                             modifier = Modifier.fillMaxWidth().height(84.dp),
                             contentScale = ContentScale.Crop,
@@ -451,7 +452,7 @@ private fun VideoThumbBox(
             .background(cs.surfaceContainerHigh),
     ) {
         AsyncImage(
-            model = ImageRequest.Builder(ctx).data(displayThumb).crossfade(220).build(),
+            model = ImageRequest.Builder(ctx).data(displayThumb).crossfade(if (dev.sparkynox.sparkytube.settings.UiPrefs.liteMotion) 0 else 220).build(),
             contentDescription = displayTitle,
             modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
             contentScale = ContentScale.Crop,

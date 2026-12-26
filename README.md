@@ -14,12 +14,13 @@ Background play, downloads, a C++ audio engine and plugins you can write yoursel
 
 </div>
 
-## 🆕 New in v2.8
+## 🆕 New in v2.9
 
-- Feedback / Report inside Settings
-- Optional usage and crash analytics (Accept or Decline, the app works either way)
-- Mini player, autoplay and freeze fixes, better downloads
-- Developer Options and experimental fallback servers
+- 🎨 **UI Studio & Compose UI/UX Rewrite** (`Settings → App → UI Studio`): 4 live themes (**Obsidian M3**, **Glass Pro**, **Minimal YT**, **Pastel Anime**), 3 Home card layouts (**Rounded cards**, **Compact list**, **Edge-to-edge**), 2 nav bar styles (**Floating pill**, **Classic bar**), Pure AMOLED `#000000`, and **Lite motion** mode for low-end phones
+- 🌸 **8 Switchable Anime App Icons** (`Settings → Appearance → App icon`) + **Custom App Icon Importer** in Developer Options (crop, zoom, pan, rotate 90°, mask shapes, optional YT badge, Save PNG, Pin to Home shortcut)
+- 📺 **Cleaner Home Feed**: **Subscribed** chip + `Subscribed channels only on Home`, `Hide Music & Songs`, `Hide Movies & Trailers`, community **AiSList** AI-slop channel blocking, **DeArrow**, and muted words
+- ⚡ **Player, Quality & UX Upgrades**: seamless quality switching (`2K`/`4K` labels), Data Saver keeps `360p+` selectable in picker, Transcript search sheet, RYD Like/Dislike ratio bar, fullscreen overlay pills & touch lock, Impact Stats card, JSON Settings Backup/Restore, share-to-play, and multi-account `X-Goog-AuthUser` support
+- 🔒 **Lightweight App Lock Screen**: cached video poster frame, zero-ExoPlayer paused mode, hardware `SurfaceView` path, and low-RAM capped buffers
 
 Details: [`RELEASE_NOTES.md`](RELEASE_NOTES.md) · [`CHANGELOG.md`](CHANGELOG.md)
 
@@ -28,16 +29,18 @@ Details: [`RELEASE_NOTES.md`](RELEASE_NOTES.md) · [`CHANGELOG.md`](CHANGELOG.md
 ## ✨ Features
 
 ### Watching
-- 🚫 **No ads.** About 53,000 ad, tracker and anti-adblock domains (EasyList, EasyPrivacy, Anti-Adblock Warning Removal List), plus a C++ filter engine for the path and wildcard rules, plus YouTube-specific rules
-- 🎬 **Native ExoPlayer (Media3)** inside a clean Jetpack Compose UI: Home, Watch, Search, Library
-- 🎵 **Background audio, audio mode and Picture-in-Picture**
-- 🚷 **SponsorBlock** skips sponsor segments
-- ⏭️ **Autoplay and queue**: plays your queue first, then the playlist, then the next related video
-- 🕘 **Watch history keeps working** even when the app is in the background
-- ⬇️ **Downloads** with parallel segments, reserved disk space and resume after a retry
+- 🚫 **No ads.** 60,000+ ad, tracker and anti-adblock domains (EasyList, EasyPrivacy, Anti-Adblock Warning Removal List), plus a C++ filter engine for path and wildcard rules, plus YouTube-specific rules
+- 🎬 **Native ExoPlayer (Media3)** inside a customizable Jetpack Compose UI: Home, Shorts, Subscriptions, Search, Library
+- 🎨 **UI Studio** with live theme presets, card layouts, nav bar styles, Pure AMOLED dark mode, and Lite motion mode
+- 🎵 **Background audio, audio mode, sleep timer and Picture-in-Picture**
+- 🚷 **SponsorBlock** & **DeArrow** (skips sponsor segments and replaces clickbait titles/thumbnails)
+- 📊 **Return YouTube Dislike** ratio bar, searchable **Transcript** sheet, **Stats & Impact** card
+- ⏭️ **Autoplay and queue**: restores your last session, queue, playlist, and resume position
+- 🕘 **Watch history** synced via InnerTube (supports multi-account `X-Goog-AuthUser`)
+- ⬇️ **Downloads** via MediaStore & FFmpeg/MediaMuxer (MP4/AAC & MP3), parallel segments, and offline library
 
 ### Speed
-- ⚡ **Long videos start fast**: big files are requested in small pieces, so YouTube's throttling doesn't apply
+- ⚡ **Fast start & seamless switching**: small ranged chunks avoid throttling, pre-warmed quality switches keep video playing
 - 🌐 **HTTP/3 (QUIC)** through Cronet when Google Play services has it, OkHttp (HTTP/2) otherwise
 - 💾 **256 MB media cache** and **next-video prefetch** sized to your connection speed
 

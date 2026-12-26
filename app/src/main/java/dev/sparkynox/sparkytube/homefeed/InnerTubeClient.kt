@@ -662,7 +662,7 @@ object InnerTubeClient {
         val sapisid = Session.sapisid()
         if (cookie != null && sapisid != null) {
             rb.header("Cookie", cookie)
-            rb.header("X-Goog-AuthUser", "0")
+            rb.header("X-Goog-AuthUser", Session.authUser)
             rb.header("Authorization", sapisidHash(sapisid))
         }
 
@@ -690,7 +690,7 @@ object InnerTubeClient {
             val sapisid = Session.sapisid()
             if (cookie != null && sapisid != null) {
                 rb.header("Cookie", cookie)
-                rb.header("X-Goog-AuthUser", "0")
+                rb.header("X-Goog-AuthUser", Session.authUser)
                 rb.header("Authorization", sapisidHash(sapisid))
             }
             http.newCall(rb.build()).execute().use { it.code }

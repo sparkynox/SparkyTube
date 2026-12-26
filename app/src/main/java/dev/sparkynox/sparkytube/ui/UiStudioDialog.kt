@@ -155,6 +155,28 @@ fun UiStudioDialog(onDismiss: () -> Unit, onChanged: () -> Unit = {}) {
                         )
                     }
                 }
+
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Lite motion (low-end)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Turns off extra blur, shadows & springs for smoother scrolling on 2–3 GB RAM phones",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                    androidx.compose.material3.Switch(
+                        checked = UiPrefs.liteMotion,
+                        onCheckedChange = {
+                            SettingsPrefs.setLiteMotionEnabled(ctx, it)
+                            onChanged()
+                        },
+                    )
+                }
             }
         },
         confirmButton = {
