@@ -72,3 +72,12 @@ set_source_files_properties(${QJS}/quickjs.c ${QJS}/dtoa.c ${QJS}/libregexp.c ${
 target_compile_options(lunoviewer PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-O2> $<$<COMPILE_LANGUAGE:CXX>:-Wall>)
 target_link_options(lunoviewer PRIVATE -Wl,-z,max-page-size=16384)
 target_link_libraries(lunoviewer ${log-lib})
+
+# LunoPlayer: lightweight C++17 A/V master clock, frame pacer & telemetry core (beta)
+add_library(lunoplayer SHARED
+    lunoplayer/lunoplayer_jni.cpp)
+target_include_directories(lunoplayer PRIVATE lunoplayer)
+target_compile_options(lunoplayer PRIVATE -O3 -Wall -fno-exceptions -fno-rtti)
+target_link_options(lunoplayer PRIVATE -Wl,-z,max-page-size=16384 -Wl,-Bsymbolic)
+target_link_libraries(lunoplayer ${log-lib})
+

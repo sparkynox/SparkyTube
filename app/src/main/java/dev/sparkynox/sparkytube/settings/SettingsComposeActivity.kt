@@ -333,6 +333,9 @@ class SettingsComposeActivity : AppCompatActivity() {
                 toggle("autoquality", "Auto quality switching", "sliders",
                         "Automatically lowers quality on slow networks and upgrades up to 480p when stable",
                         { p.isAutoQualitySwitchEnabled(this) }, { p.setAutoQualitySwitchEnabled(this, it) }),
+                toggle("lunoplayer", "LunoPlayer (C++ Beta)", "zap",
+                        "Lightweight C++ clock/pacer + direct hardware MediaCodec/AudioTrack engine. Auto-falls back to ExoPlayer for HLS live or unsupported formats",
+                        { p.isLunoPlayerBetaEnabled(this) }, { p.setLunoPlayerBetaEnabled(this, it) }),
                 choice("defspeed", "Default playback speed", "play",
                         listOf("0.5", "0.75", "0.9", "1.0", "1.1", "1.25", "1.5", "1.75", "2.0").map { s ->
                             s to (if (s == "1.0") "1x (Normal)" else "${s.removeSuffix(".0")}x")

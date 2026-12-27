@@ -157,24 +157,28 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
     }
 }
 
-// googlevideo ties a url to the client that asked for it (c=ANDROID, c=IOS ...), so the UA has to match
-internal fun withClientUa(s: DataSpec): DataSpec {
-    // lzua=tvd: LazyLuno's signed in TV client, it has its own UA. The marker is not a googlevideo param, drop it
-    if (s.uri.getQueryParameter("lzua") != null) {
-        val marker = s.uri.getQueryParameter("lzua")
-        val b = Uri.Builder().scheme(s.uri.scheme).encodedAuthority(s.uri.encodedAuthority).encodedPath(s.uri.encodedPath)
-        for (name in s.uri.queryParameterNames) {
+/**
+ * Strips the internal lzua marker (if present) and returns the matching YouTube client User-Agent
+ * header for googlevideo.com URLs so ExoPlayer and LunoPlayer avoid HTTP 403 refusals.
+ */
+fun resolveGoogleVideoRequest(url: String): Pair<String, String?> {
+    val uri = Uri.parse(url)
+    var cleanUrl = url
+    val marker = uri.getQueryParameter("lzua")
+    if (marker != null) {
+        val b = Uri.Builder().scheme(uri.scheme).encodedAuthority(uri.encodedAuthority).encodedPath(uri.encodedPath)
+        for (name in uri.queryParameterNames) {
             if (name == "lzua") continue
-            for (v in s.uri.getQueryParameters(name)) b.appendQueryParameter(name, v)
+            for (v in uri.getQueryParameters(name)) b.appendQueryParameter(name, v)
         }
-        var out = s.buildUpon().setUri(b.build())
-        if (marker == "tvd" && s.httpRequestHeaders.keys.none { it.equals("User-Agent", ignoreCase = true) })
-            out = out.setHttpRequestHeaders(s.httpRequestHeaders + ("User-Agent" to "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"))
-        return out.build()
+        cleanUrl = b.build().toString()
+        if (marker == "tvd") {
+            return cleanUrl to "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+        }
     }
-    val c = s.uri.getQueryParameter("c") ?: return s
-    val host = s.uri.host ?: return s
-    if (!host.endsWith("googlevideo.com")) return s
+    val host = uri.host ?: return cleanUrl to null
+    if (!host.endsWith("googlevideo.com")) return cleanUrl to null
+    val c = uri.getQueryParameter("c") ?: return cleanUrl to null
     val ua = when (c) {
         "ANDROID" -> "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip"
         // without these two the direct links went out with the default UA and got 403
@@ -187,8 +191,21 @@ internal fun withClientUa(s: DataSpec): DataSpec {
         "WEB" -> "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36"
         "WEB_EMBEDDED_PLAYER" ->
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)"
-        else -> return s
+        else -> null
     }
-    if (s.httpRequestHeaders.keys.any { it.equals("User-Agent", ignoreCase = true) }) return s
-    return s.buildUpon().setHttpRequestHeaders(s.httpRequestHeaders + ("User-Agent" to ua)).build()
+    return cleanUrl to ua
+}
+
+// googlevideo ties a url to the client that asked for it (c=ANDROID, c=IOS ...), so the UA has to match
+internal fun withClientUa(s: DataSpec): DataSpec {
+    val (cleanUrl, ua) = resolveGoogleVideoRequest(s.uri.toString())
+    val hasCustomUa = s.httpRequestHeaders.keys.any { it.equals("User-Agent", ignoreCase = true) }
+    val urlChanged = cleanUrl != s.uri.toString()
+    if (!urlChanged && (ua == null || hasCustomUa)) return s
+    val b = s.buildUpon()
+    if (urlChanged) b.setUri(Uri.parse(cleanUrl))
+    if (ua != null && !hasCustomUa) {
+        b.setHttpRequestHeaders(s.httpRequestHeaders + ("User-Agent" to ua))
+    }
+    return b.build()
 }

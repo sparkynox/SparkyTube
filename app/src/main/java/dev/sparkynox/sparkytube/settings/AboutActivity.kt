@@ -160,8 +160,9 @@ class AboutActivity : AppCompatActivity() {
 
             Group("Built with") {
                 Credit("LazyLuno ${dev.sparkynox.sparkytube.extractor.LazyLuno.VERSION}", "Our own C++ extractor, the fast default")
+                Credit("LunoPlayer ${dev.sparkynox.sparkytube.player.luno.NativeLunoPlayer.version}", "Beta C++ clock/pacer + direct MediaCodec player")
                 Credit("NewPipe Extractor", "Full quality list and fallback")
-                Credit("Media3 / ExoPlayer", "Playback")
+                Credit("Media3 / ExoPlayer", "Default playback & fallback")
                 Credit("SponsorBlock", "Skip sponsor segments")
                 Credit("Return YouTube Dislike", "Dislike counts")
                 Credit("LRCLIB", "Synced lyrics")

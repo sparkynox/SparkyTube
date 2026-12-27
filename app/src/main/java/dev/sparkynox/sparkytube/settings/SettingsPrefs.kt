@@ -82,6 +82,7 @@ object SettingsPrefs {
     private const val KEY_HOME_CARD_STYLE = "home_card_style"
     private const val KEY_NAV_BAR_STYLE = "nav_bar_style"
     private const val KEY_LITE_MOTION = "lite_motion"
+    private const val KEY_LUNO_PLAYER_BETA = "luno_player_beta"
 
     @Volatile
     private var migrated = false
@@ -678,6 +679,13 @@ object SettingsPrefs {
     fun isLiteMotionEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_LITE_MOTION, false)
     fun setLiteMotionEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_LITE_MOTION, enabled).apply(); UiPrefs.liteMotion = enabled
+    }
+
+    // Opt-in beta C++ clock/pacer + direct MediaCodec/AudioTrack player (falls back to ExoPlayer on HLS/errors).
+    fun isLunoPlayerBetaEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_LUNO_PLAYER_BETA, false)
+    fun setLunoPlayerBetaEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_LUNO_PLAYER_BETA, enabled).apply()
     }
 }
 

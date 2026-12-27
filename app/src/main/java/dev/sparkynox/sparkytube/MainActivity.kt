@@ -251,6 +251,13 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private var lastErroredVideoId: String? = null
     private var muxedRescueTriedForId: String? = null
     private var isResolving = false
+    private var isLunoPlaybackActive = false
+    private var lunoPlayer: dev.sparkynox.sparkytube.player.luno.LunoPlayerEngine? = null
+    private var lunoTextureView: android.view.TextureView? = null
+    private var lunoForceFallbackForId: String? = null
+    private var lunoCurrentUrl: String? = null
+    private var lunoCurrentAudioUrl: String? = null
+    private var lunoCurrentTitle: String = ""
     private var userPickedQuality = false
     private var bufferingSinceMs = 0L
     private var lastSmartSwitchAt = 0L
@@ -926,18 +933,22 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
         if (isMusicModeActive) {
             musicVisualWasOn = true
-            // Actually disable the video track rather than just hiding
-            // the surface -- setTrackTypeDisabled(TRACK_TYPE_VIDEO, true)
-            // tells ExoPlayer to stop decoding/rendering video frames
-            // entirely, not merely stop drawing them. This is what
-            // removes the wasted CPU/battery/bandwidth cost of decoding
-            // video the user can't even see; the old approach (just
-            // hiding the surface) left the video decoder running the
-            // whole time.
-            controller?.trackSelectionParameters = controller?.trackSelectionParameters
-                ?.buildUpon()
-                ?.setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, true)
-                ?.build() ?: androidx.media3.common.TrackSelectionParameters.DEFAULT
+            if (isLunoPlaybackActive) {
+                lunoPlayer?.setVideoEnabled(false)
+            } else {
+                // Actually disable the video track rather than just hiding
+                // the surface -- setTrackTypeDisabled(TRACK_TYPE_VIDEO, true)
+                // tells ExoPlayer to stop decoding/rendering video frames
+                // entirely, not merely stop drawing them. This is what
+                // removes the wasted CPU/battery/bandwidth cost of decoding
+                // video the user can't even see; the old approach (just
+                // hiding the surface) left the video decoder running the
+                // whole time.
+                controller?.trackSelectionParameters = controller?.trackSelectionParameters
+                    ?.buildUpon()
+                    ?.setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, true)
+                    ?.build() ?: androidx.media3.common.TrackSelectionParameters.DEFAULT
+            }
 
             // exoPlayerView itself stays VISIBLE (not hidden) -- only its
             // inner video surface (exo_content_frame) goes invisible, so
@@ -962,10 +973,14 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             // black screen.
             dev.sparkynox.sparkytube.ui.ThumbLoader.load(binding.musicModeThumbnail, lastResolvedVideoId, R.drawable.music_mode_bg)
         } else {
-            controller?.trackSelectionParameters = controller?.trackSelectionParameters
-                ?.buildUpon()
-                ?.setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, false)
-                ?.build() ?: androidx.media3.common.TrackSelectionParameters.DEFAULT
+            if (isLunoPlaybackActive) {
+                lunoPlayer?.setVideoEnabled(true)
+            } else {
+                controller?.trackSelectionParameters = controller?.trackSelectionParameters
+                    ?.buildUpon()
+                    ?.setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, false)
+                    ?.build() ?: androidx.media3.common.TrackSelectionParameters.DEFAULT
+            }
 
             val contentFrame = binding.exoPlayerView.findViewById<View>(
                 androidx.media3.ui.R.id.exo_content_frame
@@ -973,7 +988,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             contentFrame?.visibility = View.VISIBLE
             binding.exoPlayerView.visibility = if (isNativePlaybackActive) View.VISIBLE else View.GONE
             binding.musicModeThumbnail.visibility = View.GONE
-            if (musicVisualWasOn && isNativePlaybackActive) {
+            if (musicVisualWasOn && isNativePlaybackActive && !isLunoPlaybackActive) {
                 // The video surface was hidden and the video renderer switched off. Coming back, the surface is a new one the
                 // player may not have picked up and the renderer may wait for a keyframe: put the view back on the player and
                 // seek to where it is, so frames start again instead of a black picture.
@@ -1020,6 +1035,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     private fun applyChosenSpeed(f: Float) {
         currentPlaybackSpeed = f
+        if (isLunoPlaybackActive) lunoPlayer?.setSpeed(f)
         mediaController?.setPlaybackSpeed(f)
         if (dev.sparkynox.sparkytube.settings.SettingsPrefs.isRememberSpeedEnabled(this)) {
             dev.sparkynox.sparkytube.settings.SettingsPrefs.setDefaultSpeed(this, f)
@@ -1163,15 +1179,20 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         playerControlsAttached = true
         val speedLabelHolder = android.widget.TextView(this)
         dev.sparkynox.sparkytube.ui.PlayerBridge.positionMs = { bestPosition() }
-        dev.sparkynox.sparkytube.ui.PlayerBridge.seekTo = { ms -> mediaController?.seekTo(ms) }
+        dev.sparkynox.sparkytube.ui.PlayerBridge.seekTo = { ms ->
+            if (isLunoPlaybackActive) lunoPlayer?.seekTo(ms) else mediaController?.seekTo(ms)
+        }
         dev.sparkynox.sparkytube.captions.Captions.attach(binding.exoPlayerView) { mediaController }
         dev.sparkynox.sparkytube.ui.attachComposePlayerControls(
             binding.exoPlayerView,
             dev.sparkynox.sparkytube.ui.PlayerControlsHost(
                 controller = { mediaController },
                 enabled = { binding.exoPlayerView.useController },
-                loading = { isResolving },
-                title = { mediaController?.mediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() } ?: nav.watchTitle },
+                loading = { isResolving && (!isNativePlaybackActive || lastResolvedVideoId != controllerVideoId) },
+                title = {
+                    if (isLunoPlaybackActive && lunoCurrentTitle.isNotBlank()) lunoCurrentTitle
+                    else mediaController?.mediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() } ?: nav.watchTitle
+                },
                 speedLabel = { formatSpeedLabel(currentPlaybackSpeed) },
                 musicOn = { isMusicModeActive },
                 downloadEnabled = { dev.sparkynox.sparkytube.settings.SettingsPrefs.isDownloadEnabled(this) },
@@ -1193,7 +1214,10 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                     speedLabelHolder.text = formatSpeedLabel(f)
                     applyChosenSpeed(f)
                 },
-                sleepPause = { userInitiatedPause = true; mediaController?.pause() },
+                sleepPause = {
+                    userInitiatedPause = true
+                    if (isLunoPlaybackActive) lunoPlayer?.pause() else mediaController?.pause()
+                },
                 onAudioFx = { startActivity(Intent(this, dev.sparkynox.sparkytube.fx.AudioFxActivity::class.java)) },
                 isLive = { isLiveStream },
                 fullscreenResizeMode = { dev.sparkynox.sparkytube.settings.SettingsPrefs.getFullscreenResizeMode(this) },
@@ -1214,11 +1238,36 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                     if (isPlayerLocked) dev.sparkynox.sparkytube.ui.PlayerControlsVisibility.poke()
                 },
                 onPlayPause = {
-                    mediaController?.let { c ->
-                        userInitiatedPause = c.isPlaying
-                        if (c.isPlaying) c.pause() else c.play()
+                    if (isLunoPlaybackActive) {
+                        lunoPlayer?.let { lp ->
+                            userInitiatedPause = lp.isPlaying
+                            lp.togglePlayPause()
+                        }
+                    } else {
+                        mediaController?.let { c ->
+                            userInitiatedPause = c.isPlaying
+                            if (c.isPlaying) c.pause() else c.play()
+                        }
                     }
                 },
+                onPrevious = { skipPrevious() },
+                onNext = { advanceToNextVideo(force = true) },
+                hasPrevious = { bestPosition() > 5_000L || nav.hasPreviousVideo() },
+                hasNext = { nav.userQueue.isNotEmpty() || nav.queue.isNotEmpty() || nav.related.isNotEmpty() || !lastResolvedVideoId.isNullOrBlank() },
+                isLunoActive = { isLunoPlaybackActive },
+                stateOverride = { lunoPlayer?.playbackState },
+                isPlayingOverride = { lunoPlayer?.isPlaying },
+                positionOverride = { lunoPlayer?.currentPositionMs },
+                durationOverride = { lunoPlayer?.durationMs?.takeIf { it > 0L } ?: currentDurationMs },
+                isMutedOverride = { lunoPlayer?.isMuted() },
+                isLoopingOverride = { lunoPlayer?.isLooping() },
+                onSeek = { ms -> if (isLunoPlaybackActive) lunoPlayer?.seekTo(ms) else mediaController?.seekTo(ms) },
+                onSetMuted = { m -> if (isLunoPlaybackActive) lunoPlayer?.setMuted(m) else mediaController?.volume = if (m) 0f else 1f },
+                onSetLooping = { l ->
+                    if (isLunoPlaybackActive) lunoPlayer?.setLooping(l)
+                    else mediaController?.repeatMode = if (l) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                },
+                engineBadge = { if (isLunoPlaybackActive) lunoPlayer?.badgeText() else null },
             )
         )
     }
@@ -2278,26 +2327,45 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         fun updateProgress() {
             val bg = miniProgressBg ?: return
             val fill = miniProgressFill ?: return
-            val c = mediaController ?: player ?: return
-            val dur = c.duration.takeIf { it > 0L && it != androidx.media3.common.C.TIME_UNSET } ?: currentDurationMs
             val w = bg.width
-            if (dur > 0L && w > 0) {
-                val frac = (c.currentPosition.coerceAtLeast(0L).toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+            if (w <= 0) return
+            val curPos: Long
+            val dur: Long
+            if (isLunoPlaybackActive) {
+                curPos = lunoPlayer?.currentPositionMs ?: 0L
+                dur = lunoPlayer?.durationMs?.takeIf { it > 0L } ?: currentDurationMs
+            } else {
+                val c = mediaController ?: player ?: return
+                curPos = c.currentPosition.coerceAtLeast(0L)
+                dur = c.duration.takeIf { it > 0L && it != androidx.media3.common.C.TIME_UNSET } ?: currentDurationMs
+            }
+            if (dur > 0L) {
+                val frac = (curPos.coerceAtLeast(0L).toFloat() / dur.toFloat()).coerceIn(0f, 1f)
                 val lp = fill.layoutParams
                 lp.width = (w * frac).toInt()
                 fill.layoutParams = lp
             }
         }
         fun title() {
-            val t = player?.mediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() } ?: nav.watchTitle
+            val t = if (isLunoPlaybackActive && lunoCurrentTitle.isNotBlank()) lunoCurrentTitle
+                else player?.mediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() } ?: nav.watchTitle
             binding.miniPlayerTitle.text = t
         }
         fun icon() {
-            binding.miniPlayerPlayPause.setImageResource(if (player?.isPlaying == true) R.drawable.ic_pause else R.drawable.ic_play)
+            val playingNow = if (isLunoPlaybackActive) lunoPlayer?.isPlaying == true else player?.isPlaying == true
+            binding.miniPlayerPlayPause.setImageResource(if (playingNow) R.drawable.ic_pause else R.drawable.ic_play)
         }
         title(); icon(); applyMiniTint(); updateProgress()
         dev.sparkynox.sparkytube.lunokit.blur.GlassBackdrop.load(binding.miniPlayerBackdrop, lastResolvedVideoId)
         binding.miniPlayerPlayPause.setOnClickListener {
+            if (isLunoPlaybackActive) {
+                lunoPlayer?.let { lp ->
+                    userInitiatedPause = lp.isPlaying
+                    lp.togglePlayPause()
+                    icon()
+                }
+                return@setOnClickListener
+            }
             val c = mediaController ?: return@setOnClickListener
             if (c.isPlaying) { userInitiatedPause = true; c.pause() } else { userInitiatedPause = false; c.play() }
         }
@@ -2501,6 +2569,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         val id = next.videoId ?: return
         advancePendingAt = android.os.SystemClock.elapsedRealtime()
         autoStartedAt = advancePendingAt
+        if (isLunoPlaybackActive) {
+            stopLunoPlayback(restoreExoSurface = false)
+        }
         // the finished video stays loaded while the next one resolves, a tap on play in that gap restarted it
         mediaController?.let {
             userInitiatedPause = false
@@ -2520,14 +2591,14 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     // notification / lock screen Previous: restart the video, or go back to the one before it
     private fun skipPrevious() {
-        val c = mediaController
-        if (c != null && c.currentPosition > 5_000) {
-            c.seekTo(0)
+        val curPos = bestPosition()
+        if (curPos > 5_000L) {
+            if (isLunoPlaybackActive) lunoPlayer?.seekTo(0L) else mediaController?.seekTo(0L)
             return
         }
         val prev = nav.previousVideo()
         if (prev == null) {
-            c?.seekTo(0)
+            if (isLunoPlaybackActive) lunoPlayer?.seekTo(0L) else mediaController?.seekTo(0L)
             return
         }
         val wasVisible = nav.watchVisible
@@ -2659,10 +2730,14 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         lifecycleScope.launch {
             repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
                 dev.sparkynox.sparkytube.lunokit.ambient.AmbientSampler.run(
-                    texture = { binding.exoPlayerView.videoSurfaceView as? android.view.TextureView },
+                    texture = {
+                        if (isLunoPlaybackActive) lunoTextureView
+                        else binding.exoPlayerView.videoSurfaceView as? android.view.TextureView
+                    },
                     shouldSample = {
+                        val playingNow = if (isLunoPlaybackActive) lunoPlayer?.isPlaying == true else mediaController?.isPlaying == true
                         isNativePlaybackActive && !isMiniPlayerActive && !isPlayerFullscreen && !isInPictureInPictureMode &&
-                            nav.watchVisible && mediaController?.isPlaying == true
+                            nav.watchVisible && playingNow
                     },
                 )
             }
@@ -3244,6 +3319,10 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     // shared by the old dialog and the player settings sheet
     // where the video really is. While it is still loading (or stalled) the player says 0:00 although it was told to start later
     private fun bestPosition(): Long {
+        if (isLunoPlaybackActive) {
+            val cur = lunoPlayer?.currentPositionMs ?: 0L
+            return if (controllerVideoId != null && lastGoodPosId == controllerVideoId && cur < 2_000L && lastGoodPos > cur) lastGoodPos else cur
+        }
         val cur = mediaController?.currentPosition ?: 0L
         return if (controllerVideoId != null && lastGoodPosId == controllerVideoId && cur < 2_000 && lastGoodPos > cur) lastGoodPos else cur
     }
@@ -3255,8 +3334,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         val targetVideoId = lastResolvedVideoId
         val c = mediaController
         val curItem = c?.currentMediaItem
-        val curUri = curItem?.localConfiguration?.uri?.toString()
-        val curAudio = curItem?.requestMetadata?.extras?.getString(dev.sparkynox.sparkytube.player.PlaybackService.EXTRA_AUDIO_URL)
+        val curUri = if (isLunoPlaybackActive) lunoCurrentUrl else curItem?.localConfiguration?.uri?.toString()
+        val curAudio = if (isLunoPlaybackActive) lunoCurrentAudioUrl
+            else curItem?.requestMetadata?.extras?.getString(dev.sparkynox.sparkytube.player.PlaybackService.EXTRA_AUDIO_URL)
 
         // Already playing this exact stream/audio pair: no reset needed.
         if (curUri == chosen.url && curAudio == chosen.audioUrl) {
@@ -3265,9 +3345,35 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             return
         }
 
-        val currentTitle = c?.mediaMetadata?.title?.toString() ?: ""
+        val currentTitle = if (isLunoPlaybackActive && lunoCurrentTitle.isNotBlank()) lunoCurrentTitle
+            else c?.mediaMetadata?.title?.toString() ?: ""
         val displayLabel = StreamExtractor.formatQualityLabel(chosen.label, chosen.resolutionValue)
         val seq = ++qualitySwitchSeq
+
+        // Clear any stale resolving indicator on a manual quality switch for the active video.
+        if (!fromSmartAuto && targetVideoId != null && targetVideoId == controllerVideoId) {
+            isResolving = false
+            binding.loadingSpinner.visibility = View.GONE
+        }
+
+        if (isLunoPlaybackActive) {
+            if (!fromSmartAuto) {
+                userPickedQuality = true
+                consecutivePlayerErrorCount = 0
+                muxedRescueTriedForId = null
+                android.widget.Toast.makeText(this, "Switching to $displayLabel…", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            currentQualityLabel = chosen.label
+            playOnController(
+                streamUrl = chosen.url,
+                title = currentTitle,
+                isHls = false,
+                startPositionMs = bestPosition(),
+                audioUrl = chosen.audioUrl,
+                videoId = targetVideoId,
+            )
+            return
+        }
 
         // If actively playing a video, keep it playing smoothly while pre-warming the new quality in cache.
         val isActivelyPlaying = c != null &&
@@ -3561,8 +3667,178 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
      * MediaController itself can't carry a MediaSource directly — only a
      * MediaItem — so this extra-bundle is the bridge between the two.
      */
+    private var lunoSurface: android.view.Surface? = null
+
+    private fun ensureLunoTextureView(): android.view.TextureView? {
+        lunoTextureView?.let { return it }
+        val contentFrame = binding.exoPlayerView.findViewById<android.widget.FrameLayout>(
+            androidx.media3.ui.R.id.exo_content_frame
+        ) ?: return null
+        val tv = android.view.TextureView(this).apply {
+            layoutParams = android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.view.Gravity.CENTER,
+            )
+            visibility = View.GONE
+            surfaceTextureListener = object : android.view.TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(st: android.graphics.SurfaceTexture, width: Int, height: Int) {
+                    lunoSurface?.release()
+                    val s = android.view.Surface(st)
+                    lunoSurface = s
+                    lunoPlayer?.setSurface(s)
+                }
+                override fun onSurfaceTextureSizeChanged(st: android.graphics.SurfaceTexture, width: Int, height: Int) {}
+                override fun onSurfaceTextureDestroyed(st: android.graphics.SurfaceTexture): Boolean {
+                    lunoPlayer?.setSurface(null)
+                    lunoSurface?.release()
+                    lunoSurface = null
+                    return true
+                }
+                override fun onSurfaceTextureUpdated(st: android.graphics.SurfaceTexture) {}
+            }
+        }
+        contentFrame.addView(tv)
+        lunoTextureView = tv
+        return tv
+    }
+
+    private fun updateLunoSurfaceVisibility(lunoActive: Boolean) {
+        lunoTextureView?.visibility = if (lunoActive) View.VISIBLE else View.GONE
+        binding.exoPlayerView.videoSurfaceView?.visibility = if (lunoActive) View.INVISIBLE else View.VISIBLE
+    }
+
+    private fun stopLunoPlayback(restoreExoSurface: Boolean = true) {
+        lunoPlayer?.stop()
+        isLunoPlaybackActive = false
+        lunoCurrentUrl = null
+        lunoCurrentAudioUrl = null
+        lunoCurrentTitle = ""
+        if (restoreExoSurface) updateLunoSurfaceVisibility(false)
+    }
+
+    private fun ensureLunoPlayer(): dev.sparkynox.sparkytube.player.luno.LunoPlayerEngine {
+        lunoPlayer?.let { return it }
+        val engine = dev.sparkynox.sparkytube.player.luno.LunoPlayerEngine(
+            object : dev.sparkynox.sparkytube.player.luno.LunoPlayerEngine.Listener {
+                override fun onStateChanged(state: Int, isPlaying: Boolean) {
+                    if (!isLunoPlaybackActive) return
+                    if (state == Player.STATE_BUFFERING) {
+                        if (bufferingSinceMs == 0L) bufferingSinceMs = android.os.SystemClock.elapsedRealtime()
+                    } else {
+                        bufferingSinceMs = 0L
+                    }
+                    if (state == Player.STATE_READY) {
+                        consecutivePlayerErrorCount = 0
+                        advancePendingAt = 0L
+                        nav.playerReady = true
+                        if (isNativePlaybackActive) binding.exoPlayerView.visibility = View.VISIBLE
+                    }
+                }
+                override fun onFirstFrame(ttffMs: Long) {
+                    if (!isLunoPlaybackActive) return
+                    firstFrameSeen = true
+                    pendingUpgrade?.let { (uid, first) ->
+                        pendingUpgrade = null
+                        if (uid == lastResolvedVideoId && isNativePlaybackActive) startQualityUpgrade(uid, first)
+                    }
+                }
+                override fun onVideoSizeChanged(width: Int, height: Int) {
+                    if (!isLunoPlaybackActive || width <= 0 || height <= 0) return
+                    val contentFrame = binding.exoPlayerView.findViewById<androidx.media3.ui.AspectRatioFrameLayout>(
+                        androidx.media3.ui.R.id.exo_content_frame
+                    )
+                    contentFrame?.setAspectRatio(width.toFloat() / height.toFloat())
+                }
+                override fun onEnded() {
+                    if (!isLunoPlaybackActive) return
+                    handleVideoEnd()
+                }
+                override fun onError(reason: String) {
+                    if (!isLunoPlaybackActive) return
+                    val failedId = controllerVideoId ?: lastResolvedVideoId
+                    val savedUrl = lunoCurrentUrl
+                    val savedAudio = lunoCurrentAudioUrl
+                    val savedTitle = lunoCurrentTitle
+                    val resumePos = bestPosition()
+                    lunoForceFallbackForId = failedId
+                    stopLunoPlayback(restoreExoSurface = true)
+                    if (!savedUrl.isNullOrBlank()) {
+                        dev.sparkynox.sparkytube.logs.LogRecorder.w("LunoPlayer", "fallback -> ExoPlayer ($reason) at ${resumePos}ms")
+                        android.widget.Toast.makeText(this@MainActivity, "LunoPlayer fallback → ExoPlayer", android.widget.Toast.LENGTH_SHORT).show()
+                        playOnController(savedUrl, savedTitle, isHls = false, startPositionMs = resumePos, audioUrl = savedAudio, videoId = failedId)
+                    }
+                }
+            }
+        )
+        lunoPlayer = engine
+        return engine
+    }
+
+    private fun playWithLunoPlayer(
+        streamUrl: String,
+        title: String,
+        startPositionMs: Long,
+        audioUrl: String?,
+        videoId: String?,
+    ): Boolean {
+        val tv = ensureLunoTextureView() ?: return false
+        mediaController?.let { c ->
+            runCatching { c.pause(); c.stop(); c.clearMediaItems() }
+        }
+        val engine = ensureLunoPlayer()
+        if (videoId != controllerVideoId) qualitySwitchSeq++
+        controllerVideoId = videoId
+        isLunoPlaybackActive = true
+        lunoCurrentUrl = streamUrl
+        lunoCurrentAudioUrl = audioUrl
+        lunoCurrentTitle = title
+        dev.sparkynox.sparkytube.captions.Captions.onVideo(videoId)
+        lastGoodPos = startPositionMs
+        lastGoodPosId = videoId
+        pendingSeekMs = 0L
+        pendingSeekForId = null
+        prepareAtMs = android.os.SystemClock.elapsedRealtime()
+        bufferingSinceMs = prepareAtMs
+        userInitiatedPause = false
+        firstFrameSeen = false
+        endStuckTicks = 0
+        ticksSinceLastPositionSave = 0
+        updateLunoSurfaceVisibility(true)
+        binding.exoPlayerView.visibility = View.VISIBLE
+        if (tv.isAvailable && tv.surfaceTexture != null) {
+            lunoSurface?.release()
+            val s = android.view.Surface(tv.surfaceTexture)
+            lunoSurface = s
+            engine.setSurface(s)
+        }
+        engine.play(
+            videoUrl = streamUrl,
+            audioUrl = audioUrl,
+            startPositionMs = startPositionMs,
+            initialSpeed = currentPlaybackSpeed,
+            videoOutputEnabled = !isMusicModeActive,
+        )
+        if (!nav.watchSourceLabel.contains("LunoPlayer")) {
+            nav.watchSourceLabel = listOf(nav.watchSourceLabel, "LunoPlayer C++ Beta")
+                .filter { it.isNotBlank() }.joinToString(" • ")
+        }
+        setPlayerTitle(title)
+        return true
+    }
+
     private fun playOnController(streamUrl: String, title: String, isHls: Boolean, startPositionMs: Long = 0L, audioUrl: String? = null, videoId: String? = null) {
         playStartedAt = android.os.SystemClock.elapsedRealtime()
+        if (videoId != null && videoId == controllerVideoId) {
+            isResolving = false
+            binding.loadingSpinner.visibility = View.GONE
+        }
+        val useLuno = dev.sparkynox.sparkytube.settings.SettingsPrefs.isLunoPlayerBetaEnabled(this) &&
+            !isHls && !isLiveStream && (videoId == null || videoId != lunoForceFallbackForId)
+        if (useLuno && playWithLunoPlayer(streamUrl, title, startPositionMs, audioUrl, videoId)) {
+            return
+        }
+        if (isLunoPlaybackActive) stopLunoPlayback(restoreExoSurface = true)
         val controller = mediaController
         if (controller == null) {
             // Not connected yet — queue it. connectMediaController's listener
@@ -4864,6 +5140,15 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         // one extracts (on a slow network that is many seconds of two videos at once)
         if (videoId != controllerVideoId) {
             pendingUpgrade = null
+            lunoForceFallbackForId = null
+            if (isLunoPlaybackActive) {
+                val lp = lunoPlayer
+                val dur = lp?.durationMs?.takeIf { it > 0L } ?: currentDurationMs
+                controllerVideoId?.let { id ->
+                    if (dur > 0L && lp != null) dev.sparkynox.sparkytube.history.WatchHistoryStore.savePosition(this, id, lp.currentPositionMs, dur)
+                }
+                lp?.pause()
+            }
             mediaController?.let { c ->
                 if (c.currentMediaItem != null && c.playWhenReady) {
                     controllerVideoId?.let { id ->
@@ -5227,14 +5512,26 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         // final save before the controller gets torn down, so leaving a
         // video mid-way always keeps the latest position, not just the
         // last 5s-throttled tick
-        mediaController?.let { c ->
+        if (isLunoPlaybackActive) {
             controllerVideoId?.let { id ->
+                val dur = lunoPlayer?.durationMs?.takeIf { it > 0L } ?: currentDurationMs
                 val bestPos = bestPosition()
-                if (c.duration > 0 && bestPos >= 3_000L) {
-                    dev.sparkynox.sparkytube.history.WatchHistoryStore.savePosition(this, id, bestPos, c.duration)
+                if (dur > 0L && bestPos >= 3_000L) {
+                    dev.sparkynox.sparkytube.history.WatchHistoryStore.savePosition(this, id, bestPos, dur)
+                }
+            }
+            stopLunoPlayback(restoreExoSurface = true)
+        } else {
+            mediaController?.let { c ->
+                controllerVideoId?.let { id ->
+                    val bestPos = bestPosition()
+                    if (c.duration > 0 && bestPos >= 3_000L) {
+                        dev.sparkynox.sparkytube.history.WatchHistoryStore.savePosition(this, id, bestPos, c.duration)
+                    }
                 }
             }
         }
+        lunoForceFallbackForId = null
         pendingPlay = null
         prefetchedForVideoId = null
         mediaController?.stop()
@@ -5558,7 +5855,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         dev.sparkynox.sparkytube.lunokit.stats.StatsStore.syncAdsBlocked(this, curAds)
         if (isNativePlaybackActive && !isLiveStream) {
             val id = controllerVideoId ?: lastResolvedVideoId
-            val dur = mediaController?.duration?.takeIf { it > 0L } ?: currentDurationMs
+            val dur = if (isLunoPlaybackActive) lunoPlayer?.durationMs?.takeIf { it > 0L } ?: currentDurationMs
+                else mediaController?.duration?.takeIf { it > 0L } ?: currentDurationMs
             val pos = bestPosition()
             if (id != null && dur > 0L && pos >= 3_000L && pendingSeekMs == 0L) {
                 dev.sparkynox.sparkytube.history.WatchHistoryStore.savePosition(this, id, pos, dur)
@@ -5581,7 +5879,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         if (!isNativePlaybackActive) {
             webView.onPause()
             webView.pauseTimers()
-        } else {
+        } else if (!isLunoPlaybackActive) {
             // Safety net: some OEM audio-focus implementations can end up
             // pausing the VISIBLE ExoPlayer instead of the muted background
             // WebView video when both hold an audio track at once (even
@@ -5683,6 +5981,10 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         dev.sparkynox.sparkytube.ui.BarsScroll.onDirection = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         mediaController = null
+        lunoPlayer?.release()
+        lunoPlayer = null
+        lunoSurface?.release()
+        lunoSurface = null
         binding.webViewContainer.removeView(webView)
         webView.destroy()
         super.onDestroy()

@@ -58,5 +58,8 @@
 -keep class dev.sparkynox.sparkytube.extractor.LazyLunoNet { *; }
 -keep class dev.sparkynox.sparkytube.extractor.LazyLuno { *; }
 
+## LunoPlayer: liblunoplayer.so JNI bridge
+-keep class dev.sparkynox.sparkytube.player.luno.NativeLunoPlayer { *; }
+
 # readable crash logs, the code is on github anyway
 -dontobfuscate

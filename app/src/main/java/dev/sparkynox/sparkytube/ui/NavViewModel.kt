@@ -365,6 +365,7 @@ class NavViewModel : ViewModel() {
     // what was played before, for the Previous button
     class Played(val id: String, val title: String, val playlistId: String?)
     private val played = ArrayList<Played>()
+    fun hasPreviousVideo(): Boolean = played.isNotEmpty()
     fun previousVideo(): Played? = if (played.isEmpty()) null else played.removeAt(played.lastIndex)
     fun playNext(item: HomeFeedItem) { userQueue.removeAll { key(it) == key(item) }; userQueue.add(0, item) }
     fun addToQueue(item: HomeFeedItem) { if (userQueue.none { key(it) == key(item) }) userQueue.add(item) }
