@@ -47,10 +47,34 @@ object InnerTubeClient {
     private const val TAG = "InnerTube"
 
     private val http = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectionPool(okhttp3.ConnectionPool(6, 5, TimeUnit.MINUTES))
+        .dispatcher(okhttp3.Dispatcher().apply {
+            maxRequests = 32
+            maxRequestsPerHost = 12
+        })
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
     private val jsonType = "application/json; charset=utf-8".toMediaType()
+    private val prewarmed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Opens the DNS + TLS + HTTP/2 socket early so the first Home feed request skips handshake latency. */
+    fun prewarm() {
+        if (!prewarmed.compareAndSet(false, true)) return
+        Thread({
+            try {
+                val req = Request.Builder()
+                    .url("$ORIGIN/generate_204")
+                    .head()
+                    .header("User-Agent", UA)
+                    .build()
+                http.newCall(req).execute().close()
+            } catch (_: Exception) {
+                prewarmed.set(false)
+            }
+        }, "innertube-prewarm").start()
+    }
 
     data class HomeFeedResult(
         val items: List<HomeFeedItem>,
@@ -659,7 +683,7 @@ object InnerTubeClient {
         Session.visitorData?.let { rb.header("X-Goog-Visitor-Id", it) }
 
         val cookie = Session.cookie
-        val sapisid = Session.sapisid()
+        val sapisid = Session.sapisidOfCookie(cookie)
         if (cookie != null && sapisid != null) {
             rb.header("Cookie", cookie)
             rb.header("X-Goog-AuthUser", Session.authUser)
@@ -687,7 +711,7 @@ object InnerTubeClient {
                 .header("Origin", ORIGIN)
                 .header("Referer", "$ORIGIN/")
             val cookie = Session.cookie
-            val sapisid = Session.sapisid()
+            val sapisid = Session.sapisidOfCookie(cookie)
             if (cookie != null && sapisid != null) {
                 rb.header("Cookie", cookie)
                 rb.header("X-Goog-AuthUser", Session.authUser)
@@ -890,53 +914,93 @@ object InnerTubeClient {
             watchedPercent = r.optJSONArray("thumbnailOverlays")?.objs()
                 ?.firstNotNullOfOrNull { it.optJSONObject("thumbnailOverlayResumePlaybackRenderer") }
                 ?.optInt("percentDurationWatched", 0)?.coerceIn(0, 100) ?: 0,
-            ageRestricted = r.optJSONArray("badges")?.toString()?.let {
-                it.contains("18+") || it.contains("ge-restricted", ignoreCase = true)
-            } ?: false,
+            ageRestricted = isAgeRestrictedBadges(r.optJSONArray("badges")),
             membersOnly = isMembersOnly(r),
         )
     }
 
+    private fun isAgeRestrictedBadges(badges: JSONArray?): Boolean {
+        if (badges == null) return false
+        for (i in 0 until badges.length()) {
+            val item = badges.optJSONObject(i) ?: continue
+            val m = item.optJSONObject("metadataBadgeRenderer")
+            if (m != null) {
+                val label = m.optString("label")
+                val style = m.optString("style")
+                if (label.contains("18+") || label.contains("age-restricted", ignoreCase = true) ||
+                    style.contains("AGE_RESTRICTED", ignoreCase = true)
+                ) return true
+            }
+            val vm = item.optJSONObject("badgeViewModel")
+            if (vm != null) {
+                val t = vm.optString("badgeText")
+                val s = vm.optString("badgeStyle")
+                if (t.contains("18+") || t.contains("age-restricted", ignoreCase = true) ||
+                    s.contains("AGE_RESTRICTED", ignoreCase = true)
+                ) return true
+            }
+        }
+        return false
+    }
+
+    private val memberSkipKeys = setOf(
+        "title", "description", "ownerBadges", "channelThumbnailSupportedRenderers",
+        "menu", "trackingParams", "loggingDirectives", "inlinePlaybackEndpoint",
+        "navigationEndpoint", "onTap", "richThumbnail", "avatar", "thumbnail",
+    )
+
+    private val menuSkipKeys = setOf(
+        "thumbnail", "contentImage", "trackingParams", "loggingDirectives",
+        "richThumbnail", "channelThumbnail", "channelThumbnailSupportedRenderers",
+        "avatar", "description", "inlinePlaybackEndpoint", "thumbnailOverlays",
+    )
+
+    private val channelSkipKeys = setOf(
+        "thumbnail", "contentImage", "trackingParams", "loggingDirectives",
+        "menu", "richThumbnail", "badges", "accessibility", "thumbnailOverlays",
+        "inlinePlaybackEndpoint", "description",
+    )
+
+    private fun firstImageName(obj: JSONObject?): String {
+        if (obj == null) return ""
+        val sources = obj.optJSONArray("sources") ?: return obj.optString("iconType")
+        val first = sources.optJSONObject(0) ?: return ""
+        return first.optJSONObject("clientResource")?.optString("imageName").orEmpty()
+    }
+
+    private fun isMembersLabel(s: String): Boolean =
+        s.contains("MEMBERS", ignoreCase = true) ||
+            s.contains("members only", ignoreCase = true) ||
+            s.contains("members first", ignoreCase = true)
+
     // Detects YouTube channel membership videos ("Members only" / "Members first")
-    // without scanning video titles (so videos merely mentioning "members" don't falsely match).
+    // without scanning video titles or calling .toString() on JSON subtrees.
     private fun isMembersOnly(node: Any?): Boolean {
         when (node) {
             is JSONObject -> {
                 node.optJSONObject("metadataBadgeRenderer")?.let { b ->
-                    val style = b.optString("style")
-                    val label = b.optString("label")
-                    if (style.contains("MEMBERS", ignoreCase = true) ||
-                        label.contains("members only", ignoreCase = true) ||
-                        label.contains("members first", ignoreCase = true)
-                    ) return true
+                    if (isMembersLabel(b.optString("style")) || isMembersLabel(b.optString("label"))) return true
                 }
                 node.optJSONObject("badgeViewModel")?.let { b ->
-                    val s = b.toString()
-                    if (s.contains("MEMBERS_ONLY", ignoreCase = true) ||
-                        s.contains("members only", ignoreCase = true) ||
-                        s.contains("members first", ignoreCase = true) ||
-                        s.contains("BADGE_COMMERCE_TYPE_MEMBERSHIP", ignoreCase = true)
+                    if (isMembersLabel(b.optString("badgeStyle")) ||
+                        isMembersLabel(b.optString("badgeText")) ||
+                        isMembersLabel(b.optString("accessibilityText")) ||
+                        isMembersLabel(b.optJSONObject("icon")?.optString("name").orEmpty())
                     ) return true
                 }
                 node.optJSONObject("thumbnailBadgeViewModel")?.let { b ->
-                    val s = b.toString()
-                    if (s.contains("MEMBERS_ONLY", ignoreCase = true) ||
-                        s.contains("members only", ignoreCase = true) ||
-                        s.contains("members first", ignoreCase = true)
+                    if (isMembersLabel(b.optString("badgeStyle")) ||
+                        isMembersLabel(b.optString("text")) ||
+                        isMembersLabel(firstImageName(b.optJSONObject("icon")))
                     ) return true
                 }
                 node.optJSONArray("badges")?.let { arr ->
-                    val s = arr.toString()
-                    if (s.contains("BADGE_STYLE_TYPE_MEMBERS", ignoreCase = true) ||
-                        s.contains("members only", ignoreCase = true) ||
-                        s.contains("members first", ignoreCase = true)
-                    ) return true
+                    for (i in 0 until arr.length()) {
+                        if (isMembersOnly(arr.opt(i))) return true
+                    }
                 }
                 node.keys().forEach { k ->
-                    if (k != "title" && k != "description" && k != "ownerBadges" &&
-                        k != "channelThumbnailSupportedRenderers" && k != "menu" &&
-                        isMembersOnly(node.opt(k))
-                    ) return true
+                    if (k !in memberSkipKeys && k != "badges" && isMembersOnly(node.opt(k))) return true
                 }
             }
             is JSONArray -> for (i in 0 until node.length()) if (isMembersOnly(node.opt(i))) return true
@@ -960,13 +1024,17 @@ object InnerTubeClient {
                 }
                 // newer lockup cards keep the menu as view models
                 node.optJSONObject("listItemViewModel")?.let { m ->
-                    val iconJson = m.optJSONObject("leadingImage")?.toString().orEmpty()
+                    val iconName = firstImageName(m.optJSONObject("leadingImage"))
                     val label = m.optJSONObject("title")?.optString("content").orEmpty().lowercase(Locale.ROOT)
-                    if (iconMatch(iconJson) || textMatch(label)) {
+                    if (iconMatch(iconName) || textMatch(label)) {
                         findFeedbackToken(m)?.let { return it }
                     }
                 }
-                node.keys().forEach { k -> findMenuFeedbackToken(node.opt(k), iconMatch, textMatch)?.let { return it } }
+                node.keys().forEach { k ->
+                    if (k !in menuSkipKeys) {
+                        findMenuFeedbackToken(node.opt(k), iconMatch, textMatch)?.let { return it }
+                    }
+                }
             }
             is JSONArray -> for (i in 0 until node.length()) {
                 findMenuFeedbackToken(node.opt(i), iconMatch, textMatch)?.let { return it }
@@ -977,7 +1045,7 @@ object InnerTubeClient {
 
     private fun findNotInterestedToken(node: Any?): String? = findMenuFeedbackToken(
         node,
-        iconMatch = { it.contains("NOT_INTERESTED") || it == "HIDE" || it.contains("\"HIDE\"") },
+        iconMatch = { it.contains("NOT_INTERESTED") || it == "HIDE" || it.contains("HIDE_") || it.contains("_HIDE") },
         textMatch = { it.contains("not interested") },
     )
 
@@ -1008,7 +1076,11 @@ object InnerTubeClient {
                     .takeIf { it.startsWith("UC") && it.length >= 20 }?.let { return it }
                 node.optString("externalChannelId")
                     .takeIf { it.startsWith("UC") && it.length >= 20 }?.let { return it }
-                node.keys().forEach { k -> findChannelId(node.opt(k))?.let { return it } }
+                node.keys().forEach { k ->
+                    if (k !in channelSkipKeys) {
+                        findChannelId(node.opt(k))?.let { return it }
+                    }
+                }
             }
             is JSONArray -> for (i in 0 until node.length()) findChannelId(node.opt(i))?.let { return it }
         }

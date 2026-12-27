@@ -36,6 +36,7 @@ class SparkyTubeApp : Application() {
         // YouTube login state (cookie + visitor data), used by the home feed
         dev.sparkynox.sparkytube.auth.Session.init(this)
         dev.sparkynox.sparkytube.auth.AccountStore.init(this)
+        dev.sparkynox.sparkytube.homefeed.InnerTubeClient.prewarm()
         dev.sparkynox.sparkytube.homefeed.HiddenVideos.init(this)
         dev.sparkynox.sparkytube.settings.UiPrefs.load(this)
         if (dev.sparkynox.sparkytube.homefeed.HiddenVideos.brainrotFilterEnabled) {

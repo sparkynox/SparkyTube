@@ -27,14 +27,34 @@ object Session {
     // so an immediate feed request after account switch/start never sends the previous account's cookies.
     @Volatile private var restoringUntil = 0L
 
+    // CookieManager.getCookie() is a Binder IPC call into Chromium's cookie store.
+    // Cache briefly in memory so back-to-back InnerTube requests stay fast without stale auth.
+    private const val COOKIE_CACHE_TTL_MS = 15_000L
+    @Volatile private var cachedCookie: String? = null
+    @Volatile private var cachedCookieAtMs: Long = 0L
+
+    private fun invalidateCookieCache() {
+        cachedCookie = null
+        cachedCookieAtMs = 0L
+    }
+
+    internal fun sapisidOfCookie(header: String?): String? =
+        if (header.isNullOrEmpty()) null else sapisidOf(header)
+
     private fun sapisidOf(header: String): String? =
         cookieValue(header, "SAPISID") ?: cookieValue(header, "__Secure-3PAPISID")
 
     val cookie: String?
         get() {
-            if (android.os.SystemClock.elapsedRealtime() < restoringUntil) return stored("cookie")
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now < restoringUntil) return stored("cookie")
+            val cached = cachedCookie
+            if (cached != null && now - cachedCookieAtMs < COOKIE_CACHE_TTL_MS) return cached
             val live = runCatching { CookieManager.getInstance().getCookie(ORIGIN) }.getOrNull()
-            return if (live != null && sapisidOf(live) != null) live else stored("cookie")
+            val resolved = if (live != null && sapisidOf(live) != null) live else stored("cookie")
+            cachedCookie = resolved
+            cachedCookieAtMs = now
+            return resolved
         }
 
     val visitorData: String? get() = stored("visitor")
@@ -58,6 +78,7 @@ object Session {
 
     fun save(cookie: String, visitor: String, sync: String, clientVersion: String, authUser: String = "0") {
         restoringUntil = 0L
+        invalidateCookieCache()
         val cleanIndex = authUser.trim().takeIf { it.isNotEmpty() && it.all { ch -> ch.isDigit() } } ?: "0"
         sp.edit()
             .putString("cookie", cookie)
@@ -66,6 +87,8 @@ object Session {
             .putString("client_version", clientVersion)
             .putString("auth_user", cleanIndex)
             .apply()
+        cachedCookie = cookie
+        cachedCookieAtMs = android.os.SystemClock.elapsedRealtime()
     }
 
     /** Everything about the signed-in account as it is right now (null when signed out). */
@@ -86,6 +109,7 @@ object Session {
     /** Makes [a] the signed-in account: stored fields plus the WebView cookie jar. */
     fun restore(a: Snapshot) {
         restoringUntil = android.os.SystemClock.elapsedRealtime() + 5_000L
+        invalidateCookieCache()
         val cleanIndex = a.authUser.trim().takeIf { it.isNotEmpty() && it.all { ch -> ch.isDigit() } } ?: "0"
         sp.edit().clear()
             .putString("cookie", a.cookie)
@@ -97,6 +121,8 @@ object Session {
             .putString("account_handle", a.handle)
             .putString("account_photo", a.photo)
             .apply()
+        cachedCookie = a.cookie
+        cachedCookieAtMs = android.os.SystemClock.elapsedRealtime()
         runCatching {
             val cm = CookieManager.getInstance()
             cm.removeAllCookies {
@@ -109,6 +135,7 @@ object Session {
                     cm.flush()
                 } finally {
                     restoringUntil = 0L
+                    invalidateCookieCache()
                 }
             }
         }.onFailure { restoringUntil = 0L }
@@ -120,6 +147,7 @@ object Session {
      * cookies mixed with another's makes YouTube answer 400.
      */
     fun clearYoutubeCookies() {
+        invalidateCookieCache()
         runCatching {
             val cm = CookieManager.getInstance()
             val names = listOf("https://www.youtube.com", "https://m.youtube.com")
@@ -142,6 +170,7 @@ object Session {
 
     fun logout() {
         restoringUntil = 0L
+        invalidateCookieCache()
         sp.edit().clear().apply()
         // the WebView shares this cookie jar, so it is logged out as well
         runCatching {
