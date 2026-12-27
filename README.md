@@ -21,7 +21,7 @@ Background play, downloads, a C++ audio engine and plugins you can write yoursel
 | Platform | Status | Branch / Notes |
 | --- | --- | --- |
 | **Android** | Stable (`v2.9`) | `main` — Kotlin, Jetpack Compose, Media3, NDK C++ |
-| **iPadOS** | **Beta** | `IPAD` — Native SwiftUI (`iPadOS 16+`) + shared C++ core (`LazyLuno`, `LunoFX`, `HostIndex`, `NetFilter`, `ed25519`), `AVPlayer` + PiP + background audio, full **V3.0 Lyrics Mode Studio** (8 scenic BGs, 6 fonts, 6 animations, 7 canvas effects). Unsigned `.ipa` built via GitHub Actions `macos-14` for AltStore / Sideloadly / TrollStore. |
+| **iPadOS** | **Beta** | `IPAD` — Native SwiftUI (`iPadOS 16+`) + shared C++ core (`LazyLuno`, `LunoFX`, `HostIndex`, `NetFilter`, `ed25519`), `AVPlayer` + PiP + background audio, full **V3.0 Lyrics Mode Studio** (8 scenic BGs, 6 fonts, 6 animations, 7 canvas effects). Unsigned `.ipa` built via GitHub Actions `macos-15` for AltStore / Sideloadly / TrollStore. |
 | **Windows** | **Later (Planned)** | Planned after iPadOS Beta stabilizes (Compose Desktop + `libmpv` + `ffmpeg.exe`). |
 
 ## New in v2.9 (Android) / iPadOS Beta

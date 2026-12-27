@@ -10,7 +10,7 @@ on:
 jobs:
   build-ipad-ipa:
     name: Build Unsigned iPadOS IPA (Beta)
-    runs-on: macos-14
+    runs-on: macos-15
 
     steps:
       - name: Checkout repo
