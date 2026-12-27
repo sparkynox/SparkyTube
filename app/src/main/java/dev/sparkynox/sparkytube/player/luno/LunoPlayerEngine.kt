@@ -341,7 +341,13 @@ class LunoPlayerEngine(private val listener: Listener) {
             .setChannelMask(chMask)
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .build()
-        return AudioTrack(attrs, format, targetBuf, AudioTrack.MODE_STREAM, AudioTrack.AUDIO_SESSION_ID_GENERATE).apply {
+        return AudioTrack(
+            attrs,
+            format,
+            targetBuf,
+            AudioTrack.MODE_STREAM,
+            android.media.AudioManager.AUDIO_SESSION_ID_GENERATE,
+        ).apply {
             setVolume(if (muted) 0f else 1f)
             play()
             applyTrackSpeed(this, speed)
@@ -396,13 +402,14 @@ class LunoPlayerEngine(private val listener: Listener) {
             var sampleRate = if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 48000
             var channels = if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 2
             var bytesPerFrame = (channels.coerceAtLeast(1)) * 2
-            track = createAudioTrack(sampleRate, channels)
-            activeAudioTrack = track
+            var curTrack = createAudioTrack(sampleRate, channels)
+            track = curTrack
+            activeAudioTrack = curTrack
 
             val info = MediaCodec.BufferInfo()
             var inputEos = false
             var writtenFrames = 0L
-            var headBaseline = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+            var headBaseline = curTrack.playbackHeadPosition.toLong() and 0xFFFFFFFFL
             var firstPtsUs = -1L
             var readySignaled = false
 
@@ -411,15 +418,15 @@ class LunoPlayerEngine(private val listener: Listener) {
                 if (seekTarget >= 0L) {
                     ext.seekTo(seekTarget, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                     codec.flush()
-                    track.pause()
-                    track.flush()
-                    headBaseline = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                    curTrack.pause()
+                    curTrack.flush()
+                    headBaseline = curTrack.playbackHeadPosition.toLong() and 0xFFFFFFFFL
                     writtenFrames = 0L
                     firstPtsUs = -1L
                     inputEos = false
                     if (!paused) {
-                        track.play()
-                        applyTrackSpeed(track, speed)
+                        curTrack.play()
+                        applyTrackSpeed(curTrack, speed)
                     }
                     lastSeekTargetMs.set(-1L)
                 }
@@ -454,10 +461,11 @@ class LunoPlayerEngine(private val listener: Listener) {
                             sampleRate = newRate
                             channels = newCh
                             bytesPerFrame = (channels.coerceAtLeast(1)) * 2
-                            runCatching { track?.stop(); track?.release() }
-                            track = createAudioTrack(sampleRate, channels)
-                            activeAudioTrack = track
-                            headBaseline = track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                            runCatching { curTrack.stop(); curTrack.release() }
+                            curTrack = createAudioTrack(sampleRate, channels)
+                            track = curTrack
+                            activeAudioTrack = curTrack
+                            headBaseline = curTrack.playbackHeadPosition.toLong() and 0xFFFFFFFFL
                             writtenFrames = 0L
                         }
                     }
@@ -467,10 +475,10 @@ class LunoPlayerEngine(private val listener: Listener) {
                             if (firstPtsUs < 0L) firstPtsUs = info.presentationTimeUs.coerceAtLeast(0L)
                             outBuf.position(info.offset)
                             outBuf.limit(info.offset + info.size)
-                            val writtenBytes = track?.write(outBuf, info.size, AudioTrack.WRITE_BLOCKING) ?: 0
+                            val writtenBytes = curTrack.write(outBuf, info.size, AudioTrack.WRITE_BLOCKING)
                             if (writtenBytes > 0) {
                                 writtenFrames += writtenBytes / bytesPerFrame
-                                val curHead = (track?.playbackHeadPosition?.toLong() ?: 0L) and 0xFFFFFFFFL
+                                val curHead = curTrack.playbackHeadPosition.toLong() and 0xFFFFFFFFL
                                 val played = (curHead - headBaseline).coerceAtLeast(0L)
                                 val queued = (writtenFrames - played).coerceAtLeast(0L)
                                 val audioPtsUs = firstPtsUs + (played * 1_000_000L) / sampleRate
