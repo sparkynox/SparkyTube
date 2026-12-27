@@ -22,7 +22,7 @@ extern "C" {
 JNIEXPORT jlong JNICALL
 Java_dev_sparkynox_sparkytube_player_luno_NativeLunoPlayer_nativeCreate(JNIEnv*, jobject) {
     auto* engine = new (std::nothrow) LunoEngine();
-    if (engine) LUNO_LOGI("created LunoPlayer native engine (0.1-beta)");
+    if (engine) LUNO_LOGI("created LunoPlayer native engine (0.2-beta)");
     return reinterpret_cast<jlong>(engine);
 }
 
@@ -37,6 +37,12 @@ Java_dev_sparkynox_sparkytube_player_luno_NativeLunoPlayer_nativeStart(
     if (auto* e = fromHandle(handle)) {
         e->start(static_cast<int64_t>(startPosUs), static_cast<float>(speed));
     }
+}
+
+JNIEXPORT void JNICALL
+Java_dev_sparkynox_sparkytube_player_luno_NativeLunoPlayer_nativeSetBuffering(
+    JNIEnv*, jobject, jlong handle, jboolean isBuffering) {
+    if (auto* e = fromHandle(handle)) e->setBuffering(isBuffering != JNI_FALSE);
 }
 
 JNIEXPORT void JNICALL
@@ -73,6 +79,16 @@ JNIEXPORT jlong JNICALL
 Java_dev_sparkynox_sparkytube_player_luno_NativeLunoPlayer_nativePositionUs(JNIEnv*, jobject, jlong handle) {
     auto* e = fromHandle(handle);
     return e ? static_cast<jlong>(e->positionUs()) : 0L;
+}
+
+JNIEXPORT jlong JNICALL
+Java_dev_sparkynox_sparkytube_player_luno_NativeLunoPlayer_nativeRenderTimeNs(
+    JNIEnv*, jobject, jlong handle, jlong framePtsUs, jboolean isFirstFrame, jlong nowWallNs) {
+    auto* e = fromHandle(handle);
+    return e
+        ? static_cast<jlong>(e->computeRenderTimeNs(
+              static_cast<int64_t>(framePtsUs), isFirstFrame != JNI_FALSE, static_cast<int64_t>(nowWallNs)))
+        : static_cast<jlong>(nowWallNs);
 }
 
 JNIEXPORT jlong JNICALL
@@ -126,7 +142,7 @@ Java_dev_sparkynox_sparkytube_player_luno_NativeLunoPlayer_nativeGetStats(JNIEnv
 
 JNIEXPORT jstring JNICALL
 Java_dev_sparkynox_sparkytube_player_luno_NativeLunoPlayer_nativeVersion(JNIEnv* env, jobject) {
-    return env->NewStringUTF("0.1-beta");
+    return env->NewStringUTF("0.2-beta");
 }
 
 }  // extern "C"

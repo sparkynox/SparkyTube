@@ -1,7 +1,7 @@
 package dev.sparkynox.sparkytube.player.luno
 
 /**
- * JNI wrapper for liblunoplayer.so (C++17 lock-free A/V master clock, frame pacer & stats).
+ * JNI wrapper for liblunoplayer.so (C++17 lock-free A/V master clock, VSYNC pacer & stats).
  * Gracefully degrades to a minimal Kotlin clock if the native library fails to load.
  */
 object NativeLunoPlayer {
@@ -19,21 +19,24 @@ object NativeLunoPlayer {
         }
     }
 
+    const val FRAME_WAIT = -2L
     const val FRAME_DROP = -1L
     const val FRAME_PRESENT_NOW = 0L
 
     val version: String
-        get() = if (loaded) runCatching { nativeVersion() }.getOrDefault("0.1-beta") else "0.1-kt"
+        get() = if (loaded) runCatching { nativeVersion() }.getOrDefault("0.2-beta") else "0.2-kt"
 
     private external fun nativeCreate(): Long
     private external fun nativeDestroy(handle: Long)
     private external fun nativeStart(handle: Long, startPosUs: Long, speed: Float)
+    private external fun nativeSetBuffering(handle: Long, isBuffering: Boolean)
     private external fun nativePause(handle: Long)
     private external fun nativeResume(handle: Long)
     private external fun nativeSeek(handle: Long, targetUs: Long)
     private external fun nativeSetSpeed(handle: Long, speed: Float)
     private external fun nativeSyncAudio(handle: Long, audioPtsUs: Long, queuedFrames: Long, sampleRate: Int)
     private external fun nativePositionUs(handle: Long): Long
+    private external fun nativeRenderTimeNs(handle: Long, framePtsUs: Long, isFirstFrame: Boolean, nowWallNs: Long): Long
     private external fun nativeFrameAction(handle: Long, framePtsUs: Long): Long
     private external fun nativeMarkRendered(handle: Long)
     private external fun nativeMarkFirstFrame(handle: Long, prepareStartMs: Long)
@@ -45,6 +48,7 @@ object NativeLunoPlayer {
     fun create(): Long = if (loaded) runCatching { nativeCreate() }.getOrDefault(0L) else 0L
     fun destroy(handle: Long) { if (loaded && handle != 0L) nativeDestroy(handle) }
     fun start(handle: Long, startPosUs: Long, speed: Float) { if (loaded && handle != 0L) nativeStart(handle, startPosUs, speed) }
+    fun setBuffering(handle: Long, buffering: Boolean) { if (loaded && handle != 0L) nativeSetBuffering(handle, buffering) }
     fun pause(handle: Long) { if (loaded && handle != 0L) nativePause(handle) }
     fun resume(handle: Long) { if (loaded && handle != 0L) nativeResume(handle) }
     fun seek(handle: Long, targetUs: Long) { if (loaded && handle != 0L) nativeSeek(handle, targetUs) }
@@ -55,6 +59,9 @@ object NativeLunoPlayer {
     }
 
     fun positionUs(handle: Long): Long = if (loaded && handle != 0L) nativePositionUs(handle) else 0L
+
+    fun renderTimeNs(handle: Long, framePtsUs: Long, isFirstFrame: Boolean, nowWallNs: Long): Long =
+        if (loaded && handle != 0L) nativeRenderTimeNs(handle, framePtsUs, isFirstFrame, nowWallNs) else nowWallNs
 
     fun frameAction(handle: Long, framePtsUs: Long): Long =
         if (loaded && handle != 0L) nativeFrameAction(handle, framePtsUs) else FRAME_PRESENT_NOW
