@@ -2,44 +2,50 @@ package dev.sparkynox.sparkytube.player
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
-import dev.sparkynox.sparkytube.net.NetCache
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
-import dev.sparkynox.sparkytube.fx.LunoAudioProcessor
-import dev.sparkynox.sparkytube.fx.LunoFx
-import dev.sparkynox.sparkytube.fx.LunoVideoFx
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import dev.sparkynox.sparkytube.fx.LunoAudioProcessor
+import dev.sparkynox.sparkytube.fx.LunoFx
+import dev.sparkynox.sparkytube.fx.LunoVideoFx
+import dev.sparkynox.sparkytube.logs.LogRecorder
+import dev.sparkynox.sparkytube.net.NativeNet
+import dev.sparkynox.sparkytube.net.NetCache
+import dev.sparkynox.sparkytube.settings.SettingsPrefs
+import dev.sparkynox.sparkytube.widget.NowPlayingWidget
 
 /**
- * Foreground media service backing ExoPlayer. Gives SparkyTube:
+ * Foreground media service backing ExoPlayer (Media3). Gives SparkyTube:
  *  - Real background playback (screen off / app backgrounded)
  *  - System notification with title, play/pause, next/previous controls
- *  - Lock-screen media controls
- *
- * IMPORTANT: this service does NOT expose custom playback methods
- * (loadAndPlay/pause/etc) anymore. All playback control goes through a
- * standard Media3 MediaController connected from MainActivity via
- * SessionToken — that's the piece that was missing before and is the
- * actual reason notifications weren't appearing reliably. A plain
- * bindService() + custom LocalBinder never triggers Media3's internal
- * MediaNotificationManager; only a real MediaController connection does.
- * See MainActivity.connectMediaController().
- *
- * Video renders into the PlayerView MainActivity attaches by setting
- * exoPlayerView.player = mediaController — actual pixels come from
- * ExoPlayer, NOT the WebView's <video> element.
+ *  - Deep forward buffering + back buffer for instant scrubbing and slow-network resilience
+ *  - Seamless dual-player quality/audio switching (buffer the new quality ahead while the current
+ *    one keeps playing uninterrupted, then hand off at the target keyframe without a 1-3s stall).
  */
 class PlaybackService : MediaSessionService() {
 
@@ -50,45 +56,102 @@ class PlaybackService : MediaSessionService() {
          * boundary. See buildMediaSourceFactory() below for the other half. */
         const val EXTRA_AUDIO_URL = "sparkytube_audio_url"
 
-        /** The service's player while the service lives, for the home screen widget (main thread only). */
+        private val AUDIO_ATTRS: AudioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+
+        private val mainHandler = Handler(Looper.getMainLooper())
+
+        /** The service's active player while the service lives (main thread only). */
         @Volatile var currentPlayer: ExoPlayer? = null
+
+        @Volatile private var instance: PlaybackService? = null
+
+        /** Set once if the device refuses a second simultaneous hardware codec (e.g. tight budget SoCs). */
+        @Volatile private var dualDecoderBlocked = false
 
         // set by MainActivity, the notification / lock screen Next and Previous buttons end up here
         var onSkipNext: (() -> Unit)? = null
         var onSkipPrevious: (() -> Unit)? = null
+
+        // set by MainActivity so PlayerView rebinds cleanly onto the newly promoted ExoPlayer instance
+        var onPlayerSwapped: (() -> Unit)? = null
+
+        fun cancelPendingSwitch() {
+            val run = { instance?.cancelPendingSwitchInternal() }
+            if (Looper.myLooper() == Looper.getMainLooper()) run() else mainHandler.post { run() }
+        }
+
+        /**
+         * Prepares [mediaItem] on a muted standby ExoPlayer slightly ahead of the active playhead so
+         * playback never pauses or flashes black while switching quality or audio tracks.
+         *
+         * - [onSwitched] fires after atomic handoff to the new player.
+         * - [onFallback] fires if dual-player switching cannot run (caller can fall back to cache-warm + swap)
+         *   and is skipped when [allowRestartFallback] is false.
+         * - [onFailed] fires with the HTTP status (or 0 for timeout) when the current stream should stay playing.
+         */
+        fun switchQualitySeamless(
+            mediaItem: MediaItem,
+            allowRestartFallback: Boolean,
+            onSwitched: () -> Unit,
+            onFallback: () -> Unit,
+            onFailed: (httpCode: Int) -> Unit,
+        ) {
+            val start = {
+                val svc = instance
+                if (svc == null) {
+                    if (allowRestartFallback) onFallback() else onFailed(0)
+                } else {
+                    svc.startSeamlessSwitch(mediaItem, allowRestartFallback, onSwitched, onFallback, onFailed)
+                }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) start() else mainHandler.post { start() }
+        }
     }
 
     private var player: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
+    private var standbyPlayer: ExoPlayer? = null
+    private var switchSeq = 0
+    private var switchPollRunnable: Runnable? = null
+    private val retiringPlayers = mutableListOf<ExoPlayer>()
 
-    override fun onCreate() {
-        super.onCreate()
-        NetCache.init(this)
+    private val widgetListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) = NowPlayingWidget.refresh(this@PlaybackService)
+        override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) = NowPlayingWidget.refresh(this@PlaybackService)
+    }
 
-        val loadControl = DefaultLoadControl.Builder()
+    private val noopErrorListener = object : Player.Listener {
+        override fun onPlayerError(error: PlaybackException) {
+            // MainActivity's MediaController-side listener owns recovery / retries / fallbacks.
+        }
+    }
+
+    private fun buildLoadControl(): DefaultLoadControl {
+        val lite = SettingsPrefs.isLiteMotionEnabled(this)
+        return DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                /* minBufferMs = */ 10_000,
-                /* maxBufferMs = */ 50_000,
-                // Start playback as soon as ~250ms is buffered so slow links (50-300 KB/s)
-                // render the first frame quickly instead of stalling at 0:00.
+                // Buffer deeply ahead (25s-75s normal, 15s-45s Lite) while still rendering the first
+                // frame quickly (~250ms) so slow networks keep playing seamlessly past the playhead.
+                /* minBufferMs = */ if (lite) 15_000 else 25_000,
+                /* maxBufferMs = */ if (lite) 45_000 else 75_000,
                 /* bufferForPlaybackMs = */ 250,
-                /* bufferForPlaybackAfterRebufferMs = */ 1_000
+                /* bufferForPlaybackAfterRebufferMs = */ 900,
             )
-            // Don't wait to build up a big buffer before allowing playback
-            // to actually begin -- prioritize starting fast over starting
-            // "safe" with a large buffer cushion already banked.
             .setPrioritizeTimeOverSizeThresholds(true)
-            // keep the last 20s (10s in Lite motion) so small rewinds come from memory, not the network
-            .setBackBuffer(if (dev.sparkynox.sparkytube.settings.SettingsPrefs.isLiteMotionEnabled(this)) 10_000 else 20_000, true)
+            .setTargetBufferBytes(if (lite) 16 * 1024 * 1024 else 32 * 1024 * 1024)
+            .setBackBuffer(if (lite) 15_000 else 30_000, true)
             .build()
+    }
 
-        LunoFx.init(this)
-        // same default audio path, plus the native LunoFX processor (16-bit PCM so it can touch the audio)
+    private fun createExoPlayer(handleAudioFocus: Boolean): ExoPlayer {
         val renderers = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
                 context: android.content.Context,
                 enableFloatOutput: Boolean,
-                enableAudioTrackPlaybackParams: Boolean
+                enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink? {
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(false)
@@ -98,138 +161,339 @@ class PlaybackService : MediaSessionService() {
             }
         }
         renderers.setEnableDecoderFallback(true)
+        // Reduces frame drops and audio underruns on API 24-30 (already default on API 31+).
+        renderers.forceEnableMediaCodecAsynchronousQueueing()
 
-        // Android 12+ can refuse a late foreground start (slow resolve, app already in background). log it, don't die
-        setListener(object : Listener {
-            override fun onForegroundServiceStartNotAllowedException() {
-                dev.sparkynox.sparkytube.logs.LogRecorder.w("Player", "foreground start refused by Android")
-            }
-        })
-
-        val exoPlayer = ExoPlayer.Builder(this, renderers)
+        return ExoPlayer.Builder(this, renderers)
             // weak phones miss the 2s default while the CPU is busy extracting
             .setDetachSurfaceTimeoutMs(6_000)
             .setReleaseTimeoutMs(3_000)
             .setHandleAudioBecomingNoisy(true)
-            .setLoadControl(loadControl)
+            .setAudioAttributes(AUDIO_ATTRS, handleAudioFocus)
+            .setLoadControl(buildLoadControl())
             .setUseLazyPreparation(false)
             .setMediaSourceFactory(buildMediaSourceFactory())
-            .setWakeMode(androidx.media3.common.C.WAKE_MODE_NETWORK)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+            .also { it.setSeekParameters(SeekParameters.CLOSEST_SYNC) }
+    }
 
-        exoPlayer.addListener(object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) {
-                // No-op here on purpose — MainActivity's MediaController-side
-                // Player.Listener.onPlayerError is the one that actually
-                // handles this (expired signature, throttled URL, geo-block,
-                // etc.): it invalidates the cached stream, re-resolves the
-                // same video fresh, and falls through to the next video
-                // after repeated failures. That handler previously didn't
-                // exist, which meant this exact error (ExoPlayer failing to
-                // play a URL extraction handed it) went unhandled entirely —
-                // playback would silently freeze while the session still
-                // reported "playing". Kept as a no-op here rather than
-                // removed so the service-level player always has an
-                // explicit error listener, even though the real handling
-                // lives one layer up.
+    private fun attachPlayerHooks(exo: ExoPlayer) {
+        exo.addListener(noopErrorListener)
+        exo.addListener(widgetListener)
+        LunoVideoFx.attach(exo)
+        LunoFx.speedHook = { speed, pitch ->
+            exo.playbackParameters = PlaybackParameters(speed, pitch)
+        }
+    }
+
+    private fun detachPlayerHooks(exo: ExoPlayer) {
+        exo.removeListener(widgetListener)
+        exo.removeListener(noopErrorListener)
+        LunoVideoFx.detach()
+    }
+
+    // single-video playback has no real queue inside ExoPlayer, so the skip buttons are handed to the app
+    private fun wrapSkipPlayer(exo: ExoPlayer): Player = object : ForwardingPlayer(exo) {
+        private val skipCommands = setOf(
+            Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_PREVIOUS,
+            Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+        )
+
+        override fun getAvailableCommands(): Player.Commands {
+            val b = super.getAvailableCommands().buildUpon()
+            skipCommands.forEach { b.add(it) }
+            return b.build()
+        }
+
+        override fun isCommandAvailable(command: Int) = command in skipCommands || super.isCommandAvailable(command)
+        override fun seekToNext() { onSkipNext?.invoke() }
+        override fun seekToNextMediaItem() { onSkipNext?.invoke() }
+        override fun seekToPrevious() { onSkipPrevious?.invoke() }
+        override fun seekToPreviousMediaItem() { onSkipPrevious?.invoke() }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        NetCache.init(this)
+        LunoFx.init(this)
+        LunoVideoFx.init(this)
+
+        // Android 12+ can refuse a late foreground start (slow resolve, app already in background). log it, don't die
+        setListener(object : Listener {
+            override fun onForegroundServiceStartNotAllowedException() {
+                LogRecorder.w("Player", "foreground start refused by Android")
             }
         })
 
+        val exoPlayer = createExoPlayer(handleAudioFocus = true)
         player = exoPlayer
         currentPlayer = exoPlayer
-        // keeps the home screen widget in step with what plays
-        exoPlayer.addListener(object : Player.Listener {
-            override fun onIsPlayingChanged(isPlaying: Boolean) = dev.sparkynox.sparkytube.widget.NowPlayingWidget.refresh(this@PlaybackService)
-            override fun onMediaMetadataChanged(mediaMetadata: androidx.media3.common.MediaMetadata) =
-                dev.sparkynox.sparkytube.widget.NowPlayingWidget.refresh(this@PlaybackService)
-        })
-        LunoVideoFx.init(this)
-        LunoVideoFx.attach(exoPlayer)
-        LunoFx.speedHook = { speed, pitch ->
-            exoPlayer.playbackParameters = androidx.media3.common.PlaybackParameters(speed, pitch)
-        }
+        attachPlayerHooks(exoPlayer)
 
-        // Notification tap target: without this, tapping the media
-        // notification/lock-screen controls does nothing (Media3's
-        // default notification has no launch intent unless the session
-        // is explicitly given one). FLAG_ACTIVITY_NEW_TASK is required
-        // since this PendingIntent fires from outside any activity
-        // context (the notification, possibly with the app fully
-        // backgrounded/task-less at the time).
         val openAppIntent = Intent(this, dev.sparkynox.sparkytube.MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val piFlags = android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
         val sessionActivityPendingIntent = android.app.PendingIntent.getActivity(this, 0, openAppIntent, piFlags)
 
-        // single-video playback has no real queue inside ExoPlayer, so the skip buttons are handed to the app
-        val skipPlayer = object : androidx.media3.common.ForwardingPlayer(exoPlayer) {
-            private val skipCommands = setOf(
-                Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_PREVIOUS,
-                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
-            )
-
-            override fun getAvailableCommands(): Player.Commands {
-                val b = super.getAvailableCommands().buildUpon()
-                skipCommands.forEach { b.add(it) }
-                return b.build()
-            }
-
-            override fun isCommandAvailable(command: Int) = command in skipCommands || super.isCommandAvailable(command)
-            override fun seekToNext() { onSkipNext?.invoke() }
-            override fun seekToNextMediaItem() { onSkipNext?.invoke() }
-            override fun seekToPrevious() { onSkipPrevious?.invoke() }
-            override fun seekToPreviousMediaItem() { onSkipPrevious?.invoke() }
-        }
-
-        mediaSession = MediaSession.Builder(this, skipPlayer)
+        mediaSession = MediaSession.Builder(this, wrapSkipPlayer(exoPlayer))
             .setSessionActivity(sessionActivityPendingIntent)
             .setBitmapLoader(thumbs)
             .build()
 
-        // Explicit: makes sure this service's notification always uses
-        // Media3's default provider (title/artwork/play-pause/next/previous
-        // built from MediaSession + MediaMetadata). Combined with a real
-        // MediaController being connected (see MainActivity), this is what
-        // produces the system notification + lock-screen controls.
-        //
-        // NOTE: next/previous buttons appear because DefaultMediaNotificationProvider
-        // always includes them, but they're no-ops right now since there's no
-        // real queue behind single-video playback.
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this).build()
         )
     }
 
-    /**
-     * A MediaSource.Factory that checks each MediaItem's requestMetadata
-     * extras for EXTRA_AUDIO_URL. If present (a 480p+ adaptive video-only
-     * stream was selected), builds a MergingMediaSource combining the
-     * video-only URI with a separate ProgressiveMediaSource for the audio
-     * track, so ExoPlayer plays them in sync as if they were one file.
-     * Falls back to a plain HLS or progressive source otherwise (360p
-     * progressive streams and HLS manifests already contain audio).
-     */
+    private fun cancelPendingSwitchInternal() {
+        switchSeq++
+        switchPollRunnable?.let { mainHandler.removeCallbacks(it) }
+        switchPollRunnable = null
+        standbyPlayer?.let { p ->
+            standbyPlayer = null
+            runCatching { p.stop(); p.release() }
+        }
+    }
+
+    private fun isDecoderInitError(error: PlaybackException): Boolean {
+        if (error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+            error.errorCode == PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED
+        ) return true
+        val msg = generateSequence<Throwable>(error) { it.cause }
+            .mapNotNull { it.message }
+            .joinToString(" ")
+        return msg.contains("NO_MORE_CODECS", ignoreCase = true) ||
+            msg.contains("insufficient resource", ignoreCase = true) ||
+            (msg.contains("MediaCodec", ignoreCase = true) && msg.contains("resource", ignoreCase = true))
+    }
+
+    private fun httpCodeOf(error: PlaybackException): Int? {
+        return generateSequence<Throwable>(error) { it.cause }
+            .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+            .firstOrNull()
+            ?.responseCode
+    }
+
+    private fun startSeamlessSwitch(
+        mediaItem: MediaItem,
+        allowRestartFallback: Boolean,
+        onSwitched: () -> Unit,
+        onFallback: () -> Unit,
+        onFailed: (httpCode: Int) -> Unit,
+    ) {
+        val active = player
+        val session = mediaSession
+        if (active == null || session == null || dualDecoderBlocked) {
+            if (allowRestartFallback) onFallback() else onFailed(0)
+            return
+        }
+        val dur = active.duration
+        val activePos = active.currentPosition.coerceAtLeast(0L)
+        if (active.playbackState != Player.STATE_READY || !active.isPlaying || active.isCurrentMediaItemLive ||
+            (dur != C.TIME_UNSET && dur > 0L && activePos >= dur - 4_000L)
+        ) {
+            if (allowRestartFallback) onFallback() else onFailed(0)
+            return
+        }
+
+        cancelPendingSwitchInternal()
+        val seq = switchSeq
+        val bps = NativeNet.bytesPerSecond()
+        val slowNet = bps in 1..250_000L
+        val leadMs = if (slowNet) 3_000L else 1_800L
+        val maxStart = if (dur != C.TIME_UNSET && dur > 0L) (dur - 2_500L).coerceAtLeast(0L) else Long.MAX_VALUE
+        val targetStart = minOf(activePos + leadMs, maxStart)
+        val initialAPos = activePos
+        val deadlineMs = SystemClock.elapsedRealtime() + if (slowNet) 18_000L else 14_000L
+        var reseekCount = 0
+        var standbyError: PlaybackException? = null
+
+        val standby = try {
+            createExoPlayer(handleAudioFocus = false)
+        } catch (t: Throwable) {
+            LogRecorder.w("SeamlessSwitch", "couldn't create standby player", t)
+            dualDecoderBlocked = true
+            if (allowRestartFallback) onFallback() else onFailed(0)
+            return
+        }
+        standbyPlayer = standby
+
+        standby.volume = 0f
+        standby.repeatMode = active.repeatMode
+        standby.playbackParameters = active.playbackParameters
+        standby.trackSelectionParameters = active.trackSelectionParameters
+        standby.playWhenReady = false
+
+        var checkRunnable: Runnable? = null
+        val standbyListener = object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                standbyError = error
+                checkRunnable?.let {
+                    mainHandler.removeCallbacks(it)
+                    mainHandler.post(it)
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) {
+                    checkRunnable?.let {
+                        mainHandler.removeCallbacks(it)
+                        mainHandler.post(it)
+                    }
+                }
+            }
+        }
+        standby.addListener(standbyListener)
+
+        LogRecorder.d("SeamlessSwitch", "prebuffer standby at ${targetStart}ms (playhead=${activePos}ms, lead=${leadMs}ms, net=${bps / 1024} KB/s)")
+        standby.setMediaItem(mediaItem, targetStart)
+        standby.prepare()
+
+        val minStandbyAheadMs = if (slowNet) 1_200L else 2_000L
+
+        val runner = object : Runnable {
+            override fun run() {
+                if (seq != switchSeq || player !== active || standbyPlayer !== standby) return
+
+                val err = standbyError
+                if (err != null) {
+                    standby.removeListener(standbyListener)
+                    cancelPendingSwitchInternal()
+                    val code = httpCodeOf(err)
+                    if (code != null && code in intArrayOf(403, 410, 429)) {
+                        LogRecorder.w("SeamlessSwitch", "standby refused (HTTP $code), keeping current quality")
+                        onFailed(code)
+                        return
+                    }
+                    if (isDecoderInitError(err)) {
+                        dualDecoderBlocked = true
+                        LogRecorder.w("SeamlessSwitch", "dual hardware decoder unavailable, using fallback for this session")
+                    } else {
+                        LogRecorder.w("SeamlessSwitch", "standby error (${err.errorCodeName})")
+                    }
+                    if (allowRestartFallback) onFallback() else onFailed(0)
+                    return
+                }
+
+                if (!active.playWhenReady || active.playbackState == Player.STATE_ENDED || active.playbackState == Player.STATE_IDLE) {
+                    standby.removeListener(standbyListener)
+                    cancelPendingSwitchInternal()
+                    return
+                }
+
+                val aPos = active.currentPosition.coerceAtLeast(0L)
+                // User scrubbed backwards while standby was warming up — cancel silently so seek wins.
+                if (aPos + 1_500L < initialAPos) {
+                    standby.removeListener(standbyListener)
+                    cancelPendingSwitchInternal()
+                    return
+                }
+
+                if (SystemClock.elapsedRealtime() > deadlineMs) {
+                    standby.removeListener(standbyListener)
+                    cancelPendingSwitchInternal()
+                    LogRecorder.w("SeamlessSwitch", "standby timed out; ${if (allowRestartFallback) "falling back" else "keeping current quality"}")
+                    if (allowRestartFallback) onFallback() else onFailed(0)
+                    return
+                }
+
+                if (standby.playbackState == Player.STATE_READY) {
+                    val bPos = standby.currentPosition.coerceAtLeast(0L)
+                    val sDur = standby.duration
+                    val standbyAhead = (standby.bufferedPosition - bPos).coerceAtLeast(0L)
+                    val nearEnd = sDur != C.TIME_UNSET && sDur > 0L && standby.bufferedPosition >= sDur - 1_500L
+
+                    // Active player ran past the standby keyframe while it was still buffering.
+                    if (aPos > bPos + 700L) {
+                        if (reseekCount < 2) {
+                            reseekCount++
+                            val nextTarget = minOf(aPos + leadMs, maxStart)
+                            LogRecorder.d("SeamlessSwitch", "catching up standby #$reseekCount: ${bPos}ms -> ${nextTarget}ms (active=${aPos}ms)")
+                            standby.seekTo(nextTarget)
+                            mainHandler.postDelayed(this, 60L)
+                            return
+                        }
+                        standby.removeListener(standbyListener)
+                        cancelPendingSwitchInternal()
+                        if (allowRestartFallback) onFallback() else onFailed(0)
+                        return
+                    }
+
+                    if (standbyAhead >= minStandbyAheadMs || nearEnd) {
+                        // Wait until the active playhead arrives at standby's exact decoded keyframe.
+                        if (aPos < bPos - 45L) {
+                            mainHandler.postDelayed(this, 50L)
+                            return
+                        }
+                        // Atomic handoff: old frame stays on TextureView until standby paints its first frame.
+                        standby.removeListener(standbyListener)
+                        switchPollRunnable = null
+                        standbyPlayer = null
+                        switchSeq++
+
+                        val targetVol = active.volume
+                        val keepPlaying = active.playWhenReady
+                        standby.repeatMode = active.repeatMode
+                        standby.playbackParameters = active.playbackParameters
+                        standby.trackSelectionParameters = active.trackSelectionParameters
+                        standby.setAudioAttributes(AUDIO_ATTRS, true)
+                        standby.volume = targetVol
+                        standby.playWhenReady = keepPlaying
+
+                        detachPlayerHooks(active)
+                        player = standby
+                        currentPlayer = standby
+                        attachPlayerHooks(standby)
+                        session.setPlayer(wrapSkipPlayer(standby))
+                        onPlayerSwapped?.invoke()
+
+                        active.volume = 0f
+                        active.pause()
+                        retiringPlayers.add(active)
+                        mainHandler.postDelayed({
+                            if (retiringPlayers.remove(active)) {
+                                runCatching { active.stop(); active.release() }
+                            }
+                        }, 350L)
+
+                        LogRecorder.i("SeamlessSwitch", "swapped at ${aPos}ms -> ${bPos}ms (ahead=${standbyAhead}ms)")
+                        NowPlayingWidget.refresh(this@PlaybackService)
+                        onSwitched()
+                        return
+                    }
+                }
+
+                mainHandler.postDelayed(this, 60L)
+            }
+        }
+        checkRunnable = runner
+        switchPollRunnable = runner
+        mainHandler.postDelayed(runner, 80L)
+    }
+
     // googlevideo saying 403 / 410 / 429 won't change by asking again, so fail right away instead of the default
     // 3 retries with a growing delay (that was ~5 s per refused stream). Everything else keeps the default behaviour
-    private val failFast = object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() {
-        override fun getRetryDelayMsFor(loadErrorInfo: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+    private val failFast = object : DefaultLoadErrorHandlingPolicy() {
+        override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
             val e = loadErrorInfo.exception
-            if (e is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException && e.responseCode in intArrayOf(403, 410, 429)) {
-                return androidx.media3.common.C.TIME_UNSET
+            if (e is HttpDataSource.InvalidResponseCodeException && e.responseCode in intArrayOf(403, 410, 429)) {
+                return C.TIME_UNSET
             }
             return super.getRetryDelayMsFor(loadErrorInfo)
         }
     }
 
     private fun buildMediaSourceFactory(): MediaSource.Factory {
-        // OkHttp (pooled, HTTP/2) + disk cache for progressive files; HLS skips the cache
+        // OkHttp/Cronet (pooled, HTTP/2 & HTTP/3) + disk cache for progressive files; HLS skips the cache
         val dataSourceFactory = NetCache.cachedFactory(this)
         val hlsDataSourceFactory = NetCache.plainFactory(this)
 
         return object : MediaSource.Factory {
             private var drmSessionManagerProvider: androidx.media3.exoplayer.drm.DrmSessionManagerProvider? = null
-            private var loadErrorHandlingPolicy: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy? = null
+            private var loadErrorHandlingPolicy: LoadErrorHandlingPolicy? = null
 
             override fun setDrmSessionManagerProvider(
                 provider: androidx.media3.exoplayer.drm.DrmSessionManagerProvider
@@ -239,19 +503,19 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun setLoadErrorHandlingPolicy(
-                policy: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+                policy: LoadErrorHandlingPolicy
             ): MediaSource.Factory {
                 loadErrorHandlingPolicy = policy
                 return this
             }
 
             override fun getSupportedTypes(): IntArray {
-                return intArrayOf(androidx.media3.common.C.CONTENT_TYPE_OTHER, androidx.media3.common.C.CONTENT_TYPE_HLS)
+                return intArrayOf(C.CONTENT_TYPE_OTHER, C.CONTENT_TYPE_HLS)
             }
 
             override fun createMediaSource(mediaItem: MediaItem): MediaSource {
                 val audioUrl = mediaItem.requestMetadata.extras?.getString(EXTRA_AUDIO_URL)
-                val isHls = mediaItem.localConfiguration?.mimeType == androidx.media3.common.MimeTypes.APPLICATION_M3U8
+                val isHls = mediaItem.localConfiguration?.mimeType == MimeTypes.APPLICATION_M3U8
 
                 if (isHls) {
                     // chunkless: start from the master playlist alone, no probe of the first segment, a few seconds faster to the first frame
@@ -285,13 +549,6 @@ class PlaybackService : MediaSessionService() {
         return mediaSession
     }
 
-    /**
-     * Called when the app task is swiped away from Recents. Media3's default
-     * behavior on some OEM skins is to kill the service along with the task;
-     * this override keeps playback (and the notification) alive if audio is
-     * still playing, matching how other media apps behave — only stop if
-     * playback has already ended/paused.
-     */
     override fun onTaskRemoved(rootIntent: Intent?) {
         val exoPlayer = player
         if (exoPlayer == null || !exoPlayer.isPlaying) {
@@ -303,8 +560,14 @@ class PlaybackService : MediaSessionService() {
     private val thumbs by lazy { ThumbBitmapLoader() }
 
     override fun onDestroy() {
+        if (instance === this) instance = null
+        cancelPendingSwitchInternal()
+        for (p in retiringPlayers.toList()) {
+            retiringPlayers.remove(p)
+            runCatching { p.stop(); p.release() }
+        }
         currentPlayer = null
-        dev.sparkynox.sparkytube.widget.NowPlayingWidget.refresh(this)
+        NowPlayingWidget.refresh(this)
         LunoFx.speedHook = null
         LunoVideoFx.detach()
         mediaSession?.run {
@@ -312,6 +575,7 @@ class PlaybackService : MediaSessionService() {
             release()
             mediaSession = null
         }
+        player = null
         thumbs.release()
         super.onDestroy()
     }

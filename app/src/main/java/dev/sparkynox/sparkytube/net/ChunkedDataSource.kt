@@ -35,6 +35,11 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
         val dataSpec = withClientUa(dataSpec)
         spec = dataSpec
         counter = 0
+        val bps = NativeNet.bytesPerSecond()
+        cap = when {
+            bps in 1..200_000L -> 512L * 1024
+            else -> CHUNK
+        }
         val uri = dataSpec.uri
         val total = uri.getQueryParameter("clen")?.toLongOrNull()
         if (!shouldChunk(uri) || total == null || total <= 0) {
@@ -59,14 +64,17 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
         return true
     }
 
-    // Start at 128 KB so MP4 headers (ftyp+moov) and the first keyframe arrive in one round-trip, then ramp up.
-    private fun chunkSize(): Long = minOf(cap, when (counter) {
-        0 -> 128L * 1024
-        1 -> 256L * 1024
-        2 -> 512L * 1024
-        3 -> 1024L * 1024
-        else -> CHUNK
-    })
+    // Start fast (128 KB on slow/unknown links for 1-RTT MP4 header + first keyframe, 256 KB on fast links), then ramp up.
+    private fun chunkSize(): Long {
+        val fast = NativeNet.bytesPerSecond() > 600_000L
+        return minOf(cap, when (counter) {
+            0 -> if (fast) 256L * 1024 else 128L * 1024
+            1 -> if (fast) 512L * 1024 else 256L * 1024
+            2 -> if (fast) 1024L * 1024 else 512L * 1024
+            3 -> if (fast) CHUNK else 1024L * 1024
+            else -> CHUNK
+        })
+    }
 
     // a refusal from googlevideo goes to the log with what the url carried, the status alone says too little
     private fun openUp(s: DataSpec): Long {
@@ -111,9 +119,9 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
         if (length == 0) return 0
         if (pos >= end) return C.RESULT_END_OF_INPUT
         if (pos >= chunkEnd) {
-            // slow line (50-300 KB/s): scale chunks to ~1.5s of data, floored at 128 KB to avoid excessive RTT churn
+            // Scale chunks to ~2s of measured throughput, bounded between 128 KB and 2 MB.
             val speed = (pos - chunkFrom) * 1000 / maxOf(1L, System.currentTimeMillis() - chunkAt)
-            cap = (speed * 3 / 2).coerceIn(128L * 1024, CHUNK)
+            cap = (speed * 2).coerceIn(128L * 1024, CHUNK)
             reopen()
         }
         val want = minOf(length.toLong(), chunkEnd - pos).toInt()
@@ -159,7 +167,7 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
 
 /**
  * Strips the internal lzua marker (if present) and returns the matching YouTube client User-Agent
- * header for googlevideo.com URLs so ExoPlayer and LunoPlayer avoid HTTP 403 refusals.
+ * header for googlevideo.com URLs so ExoPlayer avoids HTTP 403 refusals.
  */
 fun resolveGoogleVideoRequest(url: String): Pair<String, String?> {
     val uri = Uri.parse(url)

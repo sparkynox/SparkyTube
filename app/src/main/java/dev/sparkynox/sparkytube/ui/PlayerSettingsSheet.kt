@@ -64,9 +64,7 @@ fun PlayerSettingsSheet(
 ) {
     var page by remember { mutableStateOf(Page.ROOT) }
     val c = h.controller()
-    var loop by remember {
-        mutableStateOf(if (h.isLunoActive()) h.isLoopingOverride() == true else c?.repeatMode == Player.REPEAT_MODE_ONE)
-    }
+    var loop by remember { mutableStateOf(c?.repeatMode == Player.REPEAT_MODE_ONE) }
     var music by remember { mutableStateOf(h.musicOn()) }
     var speed by remember { mutableStateOf(h.speed()) }
     var quality by remember { mutableStateOf(h.qualityLabel()) }
@@ -120,9 +118,7 @@ fun PlayerSettingsSheet(
                             trailing = { Switch(checked = loop, onCheckedChange = null) },
                         ) {
                             loop = !loop
-                            val lcb = h.onSetLooping
-                            if (lcb != null) lcb(loop)
-                            else c?.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                            c?.repeatMode = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
                         }
                         SettingRow(
                             icon = { ResIcon(R.drawable.ic_music_note, onIcon, 22.dp) }, label = "Music mode",

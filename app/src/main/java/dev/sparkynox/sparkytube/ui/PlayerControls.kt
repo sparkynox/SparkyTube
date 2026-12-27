@@ -92,18 +92,6 @@ class PlayerControlsHost(
     val onNext: () -> Unit = {},
     val hasPrevious: () -> Boolean = { true },
     val hasNext: () -> Boolean = { true },
-    // Optional overrides used while LunoPlayer (C++ Beta) is active so the exact same controls work cleanly.
-    val isLunoActive: () -> Boolean = { false },
-    val stateOverride: () -> Int? = { null },
-    val isPlayingOverride: () -> Boolean? = { null },
-    val positionOverride: () -> Long? = { null },
-    val durationOverride: () -> Long? = { null },
-    val isMutedOverride: () -> Boolean? = { null },
-    val isLoopingOverride: () -> Boolean? = { null },
-    val onSeek: ((Long) -> Unit)? = null,
-    val onSetMuted: ((Boolean) -> Unit)? = null,
-    val onSetLooping: ((Boolean) -> Unit)? = null,
-    val engineBadge: () -> String? = { null },
 )
 
 // The native controller stays in the PlayerView but is invisible (see exo_player_controls.xml),
@@ -151,12 +139,11 @@ fun PlayerControls(h: PlayerControlsHost) {
         return
     }
 
-    val lunoOn = h.isLunoActive()
-    val rawState = if (lunoOn) h.stateOverride() ?: Player.STATE_IDLE else c?.playbackState
-    val playing = if (lunoOn) h.isPlayingOverride() == true else c?.isPlaying == true
-    val rawDur = if (lunoOn) h.durationOverride() ?: 0L else c?.duration ?: 0L
+    val rawState = c?.playbackState
+    val playing = c?.isPlaying == true
+    val rawDur = c?.duration ?: 0L
     val duration = if (rawDur != C.TIME_UNSET && rawDur > 0) rawDur else h.fallbackDurationMs().coerceAtLeast(0L)
-    val position = (if (lunoOn) h.positionOverride() ?: 0L else c?.currentPosition ?: 0L).coerceAtLeast(0L)
+    val position = (c?.currentPosition ?: 0L).coerceAtLeast(0L)
     val chapterList = h.chapters()
 
     // Track actual forward position motion so slow-network quality switches never leave the center
@@ -174,7 +161,7 @@ fun PlayerControls(h: PlayerControlsHost) {
     } else if (position + 500L < lastObservedPos) {
         lastObservedPos = position
     }
-    val playIntent = if (lunoOn) playing else c?.playWhenReady == true
+    val playIntent = c?.playWhenReady == true
     val movingRecently = playIntent && lastPosAdvanceAt > 0L && (nowMs - lastPosAdvanceAt) < 1_100L
     val activelyPlaying = playing || movingRecently
     // Never cover an actively playing video with the blocking center spinner.
@@ -187,11 +174,10 @@ fun PlayerControls(h: PlayerControlsHost) {
     var dragValue by remember { mutableStateOf(0f) }
     val shown = if (dragging) dragValue else position.toFloat()
     val live = h.isLive()
-    val atEdge = live && !lunoOn && (c?.currentLiveOffset ?: Long.MAX_VALUE).let { it != C.TIME_UNSET && it < 10_000 }
+    val atEdge = live && (c?.currentLiveOffset ?: Long.MAX_VALUE).let { it != C.TIME_UNSET && it < 10_000 }
     val locked = h.isLocked()
-    val isMuted = if (lunoOn) h.isMutedOverride() == true else (c?.volume ?: 1f) <= 0.01f
-    val isLooping = if (lunoOn) h.isLoopingOverride() == true else c?.repeatMode == Player.REPEAT_MODE_ONE
-    val badge = h.engineBadge()
+    val isMuted = (c?.volume ?: 1f) <= 0.01f
+    val isLooping = c?.repeatMode == Player.REPEAT_MODE_ONE
 
     // tap on the video shows / hides the controls, they hide on their own while playing
     val vis = PlayerControlsVisibility
@@ -243,17 +229,6 @@ fun PlayerControls(h: PlayerControlsHost) {
                 color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            if (!badge.isNullOrBlank()) {
-                Text(
-                    badge,
-                    color = Color.White.copy(alpha = 0.92f),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                )
-            }
             if (h.downloadEnabled()) RoundButton(onClick = poke(h.onDownload), onLongClick = h.onDownloadsList) { ResIcon(R.drawable.ic_download, Color.White, 22.dp) }
             if (h.audioTracks() > 1) RoundButton(onClick = poke(h.onAudio)) { ResIcon(R.drawable.ic_audio_track, Color.White, 22.dp) }
             RoundButton(onClick = poke(h.onMusic), highlight = h.musicOn()) { ResIcon(R.drawable.ic_music_note, Color.White, 22.dp) }
@@ -372,18 +347,14 @@ fun PlayerControls(h: PlayerControlsHost) {
                             active = isLooping,
                         ) {
                             tapHaptic(); vis.poke()
-                            val lcb = h.onSetLooping
-                            if (lcb != null) lcb(!isLooping)
-                            else c?.repeatMode = if (isLooping) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
+                            c?.repeatMode = if (isLooping) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
                         }
                         if (uiPrefs.overlayMute) OverlayPill(
                             if (isMuted) "Muted" else "Mute",
                             active = isMuted,
                         ) {
                             tapHaptic(); vis.poke()
-                            val mcb = h.onSetMuted
-                            if (mcb != null) mcb(!isMuted)
-                            else c?.volume = if (isMuted) 1f else 0f
+                            c?.volume = if (isMuted) 1f else 0f
                         }
                         if (uiPrefs.overlayTimestamp && !live) OverlayPill("Copy @time") {
                             tapHaptic(); vis.poke(); h.onCopyTimestamp()
@@ -435,9 +406,7 @@ fun PlayerControls(h: PlayerControlsHost) {
                         value = shown.coerceIn(0f, duration.coerceAtLeast(1L).toFloat()),
                         onValueChange = { vis.poke(); dragging = true; dragValue = it },
                         onValueChangeFinished = {
-                            val target = dragValue.toLong()
-                            val scb = h.onSeek
-                            if (scb != null) scb(target) else c?.seekTo(target)
+                            c?.seekTo(dragValue.toLong())
                             dragging = false
                         },
                         valueRange = 0f..duration.coerceAtLeast(1L).toFloat(),
@@ -493,11 +462,8 @@ fun PlayerControls(h: PlayerControlsHost) {
         )
         if (showSleep) SleepTimerSheet(player = { h.controller() }, pause = h.sleepPause, onDismiss = { showSleep = false })
         if (showTranscript) TranscriptSheet(
-            currentPosMs = { (if (h.isLunoActive()) h.positionOverride() ?: 0L else h.controller()?.currentPosition ?: 0L).coerceAtLeast(0L) },
-            onSeek = { target ->
-                val scb = h.onSeek
-                if (scb != null) scb(target) else h.controller()?.seekTo(target)
-            },
+            currentPosMs = { (h.controller()?.currentPosition ?: 0L).coerceAtLeast(0L) },
+            onSeek = { target -> h.controller()?.seekTo(target) },
             onDismiss = { showTranscript = false },
         )
     }

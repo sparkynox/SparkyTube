@@ -31,24 +31,24 @@ object NetCache {
 
     private const val TAG = "NetCache"
     private const val UA = "Mozilla/5.0 (Linux; Android 13) SparkyTube"
-    private const val MAX_CACHE_BYTES = 256L * 1024 * 1024
+    private const val MAX_CACHE_BYTES = 384L * 1024 * 1024
 
     @Volatile private var appContext: Context? = null
     @Volatile private var cache: SimpleCache? = null
     private val cacheLock = Any()
 
-    // one client for all playback, keeps connections to googlevideo alive between videos
+    // one client for all playback, keeps connections to googlevideo alive between videos and during seamless quality swaps
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-            .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
+            .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(18, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
     }
 
-    private val worker = Executors.newFixedThreadPool(2)
+    private val worker = Executors.newFixedThreadPool(3)
     private val cronetExecutor = Executors.newFixedThreadPool(4)
     private val prewarmStarted = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -232,9 +232,9 @@ object NetCache {
     // how much of the start of the next video to grab, scaled to the measured speed
     private fun prefetchBytes(): Long {
         val bps = NativeNet.bytesPerSecond()
-        if (bps <= 0) return 512L * 1024
+        if (bps <= 0) return 640L * 1024
         if (bps <= 200_000L) return 192L * 1024
-        return (bps * 3).coerceIn(384L * 1024, 2L * 1024 * 1024)
+        return (bps * 4).coerceIn(512L * 1024, 3L * 1024 * 1024)
     }
 
     /** downloads the first chunk of the next video (and its audio) into the disk cache */
@@ -279,7 +279,7 @@ object NetCache {
         val ctx = appContext ?: return true
         val urls = listOfNotNull(videoUrl, audioUrl).distinct()
         val bps = NativeNet.bytesPerSecond()
-        val len = if (bps in 1..200_000L) 160L * 1024L else 256L * 1024L
+        val len = if (bps in 1..200_000L) 192L * 1024L else 384L * 1024L
         for (u in urls) {
             if (Thread.currentThread().isInterrupted) return true
             if (!u.startsWith("http") || u.contains(".m3u8")) continue
