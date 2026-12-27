@@ -3,9 +3,8 @@ package dev.sparkynox.sparkytube.net
 import android.content.Context
 
 /**
- * Empties the app cache folders every time the app process starts (thumbnails, WebView cache, the media cache).
- * It runs on its own thread so start-up is not held up, and the media cache waits for it (await) before it opens
- * its folder, so nothing is deleted under a cache that is already in use. Logs, settings and downloads are not in the cache.
+ * Empties temporary app cache folders on process start while preserving Cronet's protocol cache
+ * and ExoPlayer's LRU-bounded media_cache so cached audio/video survive restarts.
  */
 object CacheCleaner {
     @Volatile private var worker: Thread? = null
@@ -15,8 +14,9 @@ object CacheCleaner {
         worker = Thread {
             try {
                 app.cacheDir?.listFiles()?.forEach { f ->
-                    // Keep Cronet's protocol-only cache (QUIC/HTTP/3 alt-svc & TLS tickets, no media) for faster first connect
-                    if (f.name == "cronet") return@forEach
+                    // Keep Cronet's protocol cache (QUIC/HTTP/3 tickets) and media_cache (bounded by SimpleCache LRU evictor)
+                    // so replayed/prefetched audio & video start instantly across restarts.
+                    if (f.name == "cronet" || f.name == "media_cache") return@forEach
                     f.deleteRecursively()
                 }
                 app.externalCacheDir?.listFiles()?.forEach { it.deleteRecursively() }

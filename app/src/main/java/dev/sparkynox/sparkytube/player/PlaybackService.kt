@@ -161,6 +161,7 @@ class PlaybackService : MediaSessionService() {
             }
         }
         renderers.setEnableDecoderFallback(true)
+        renderers.setAllowedVideoJoiningTimeMs(3_000L)
         // Reduces frame drops and audio underruns on API 24-30 (already default on API 31+).
         renderers.forceEnableMediaCodecAsynchronousQueueing()
 

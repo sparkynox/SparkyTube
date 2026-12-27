@@ -32,6 +32,7 @@ object NetCache {
     private const val TAG = "NetCache"
     private const val UA = "Mozilla/5.0 (Linux; Android 13) SparkyTube"
     private const val MAX_CACHE_BYTES = 384L * 1024 * 1024
+    private const val MAX_CACHE_BYTES_LITE = 160L * 1024 * 1024
 
     @Volatile private var appContext: Context? = null
     @Volatile private var cache: SimpleCache? = null
@@ -39,7 +40,12 @@ object NetCache {
 
     // one client for all playback, keeps connections to googlevideo alive between videos and during seamless quality swaps
     private val client: OkHttpClient by lazy {
+        val dispatcher = okhttp3.Dispatcher().apply {
+            maxRequests = 32
+            maxRequestsPerHost = 12
+        }
         OkHttpClient.Builder()
+            .dispatcher(dispatcher)
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
             .connectTimeout(8, TimeUnit.SECONDS)
@@ -75,6 +81,10 @@ object NetCache {
                     .enableHttp2(true)
                     .enableQuic(true)
                     .enableBrotli(true)
+                    .addQuicHint("youtubei.googleapis.com", 443, 443)
+                    .addQuicHint("www.youtube.com", 443, 443)
+                    .addQuicHint("m.youtube.com", 443, 443)
+                    .addQuicHint("i.ytimg.com", 443, 443)
                     .setStoragePath(File(ctx.cacheDir, "cronet").apply { mkdirs() }.absolutePath)
                     .enableHttpCache(CronetEngine.Builder.HTTP_CACHE_DISK_NO_HTTP, 10L * 1024 * 1024)
                     .build()
@@ -135,7 +145,9 @@ object NetCache {
         if (!prewarmStarted.compareAndSet(false, true)) return
         Thread {
             try {
-                // Cronet's directory is preserved by CacheCleaner, so it can warm immediately without waiting.
+                // Prewarm core YouTube hosts alongside Cronet & SimpleCache so first browse/play skips cold DNS.
+                NativeNet.prewarmDns("youtubei.googleapis.com")
+                NativeNet.prewarmDns("i.ytimg.com")
                 cronetEngine()
                 getCache()
             } catch (t: Throwable) {
@@ -154,9 +166,14 @@ object NetCache {
         synchronized(cacheLock) {
             cache?.let { return it }
             return try {
-                CacheCleaner.await()
+                // CacheCleaner preserves media_cache, so SimpleCache can open immediately without blocking cold start.
                 val dir = File(ctx.cacheDir, "media_cache")
-                SimpleCache(dir, LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES), StandaloneDatabaseProvider(ctx)).also { cache = it }
+                val limit = if (dev.sparkynox.sparkytube.settings.SettingsPrefs.isLiteMotionEnabled(ctx)) {
+                    MAX_CACHE_BYTES_LITE
+                } else {
+                    MAX_CACHE_BYTES
+                }
+                SimpleCache(dir, LeastRecentlyUsedCacheEvictor(limit), StandaloneDatabaseProvider(ctx)).also { cache = it }
             } catch (t: Throwable) {
                 LogRecorder.w(TAG, "cache init failed, playing without it", t)
                 null
@@ -256,7 +273,7 @@ object NetCache {
                 val ds = (cachedFactory(ctx) as? CacheDataSource.Factory)?.createDataSource() ?: return@execute
                 try {
                     val spec = DataSpec.Builder().setUri(u).setPosition(0).setLength(len).build()
-                    CacheWriter(ds, spec, ByteArray(32 * 1024), null).cache()
+                    CacheWriter(ds, spec, ByteArray(64 * 1024), null).cache()
                 } catch (t: Throwable) {
                     // partial data stays in the cache, nothing to do
                     val detail = t.message?.take(120)?.let { ": $it" } ?: ""
@@ -287,7 +304,7 @@ object NetCache {
             val ds = (cachedFactory(ctx) as? CacheDataSource.Factory)?.createDataSource() ?: continue
             try {
                 val spec = DataSpec.Builder().setUri(u).setPosition(0).setLength(len).build()
-                CacheWriter(ds, spec, ByteArray(32 * 1024), null).cache()
+                CacheWriter(ds, spec, ByteArray(64 * 1024), null).cache()
             } catch (t: Throwable) {
                 val httpErr = generateSequence(t) { it.cause }
                     .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
