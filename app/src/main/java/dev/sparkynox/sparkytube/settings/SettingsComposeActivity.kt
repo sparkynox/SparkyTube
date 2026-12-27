@@ -114,6 +114,7 @@ class SettingsComposeActivity : AppCompatActivity() {
     private var iconPickerOpen by mutableStateOf(false)
     private var customIconOpen by mutableStateOf(false)
     private var uiStudioOpen by mutableStateOf(false)
+    private var lyricsStudioOpen by mutableStateOf(false)
 
     private val exportBackupLauncher = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
@@ -507,6 +508,10 @@ class SettingsComposeActivity : AppCompatActivity() {
                         { dev.sparkynox.sparkytube.net.NetCache.isCronetEnabled(this) }, { dev.sparkynox.sparkytube.net.NetCache.setCronetEnabled(this, it) }),
                 toggle("lyrics", "Lyrics in Music Mode", "file", "Synced lyrics over the music picture. Title and channel are sent to lrclib.net and lyrics-api.boidu.dev",
                         { p.isLyricsEnabled(this) }, { p.setLyricsEnabled(this, it) }),
+                link("lyrics_studio", "Lyrics Studio (V3.0)", "spark", {
+                    dev.sparkynox.sparkytube.lunokit.lyrics.LyricsPrefs.ensureLoaded(this)
+                    dev.sparkynox.sparkytube.lunokit.lyrics.LyricsPrefs.summary()
+                }) { lyricsStudioOpen = true },
                 toggle("ambient", "Ambient glow", "layers", "A soft glow in the video's colors behind the watch page",
                         { p.isAmbientEnabled(this) }, { p.setAmbientEnabled(this, it) }),
                 link("videofx", "Anime upscaler", "sliders", { "Sharper, cleaner anime from low-resolution video (GPU)" }) {
@@ -725,6 +730,12 @@ class SettingsComposeActivity : AppCompatActivity() {
         if (uiStudioOpen) {
             dev.sparkynox.sparkytube.ui.UiStudioDialog(
                 onDismiss = { uiStudioOpen = false },
+                onChanged = { tick++ },
+            )
+        }
+        if (lyricsStudioOpen) {
+            dev.sparkynox.sparkytube.lunokit.lyrics.LyricsStudioDialog(
+                onDismiss = { lyricsStudioOpen = false },
                 onChanged = { tick++ },
             )
         }

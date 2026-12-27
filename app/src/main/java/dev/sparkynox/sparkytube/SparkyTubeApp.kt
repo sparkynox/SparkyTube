@@ -41,6 +41,7 @@ class SparkyTubeApp : Application() {
         dev.sparkynox.sparkytube.homefeed.InnerTubeClient.prewarm()
         dev.sparkynox.sparkytube.homefeed.HiddenVideos.init(this)
         dev.sparkynox.sparkytube.settings.UiPrefs.load(this)
+        dev.sparkynox.sparkytube.lunokit.lyrics.LyricsPrefs.load(this)
         if (dev.sparkynox.sparkytube.homefeed.HiddenVideos.brainrotFilterEnabled) {
             dev.sparkynox.sparkytube.homefeed.AiSlopBlocklist.scheduleRefresh(this)
         }

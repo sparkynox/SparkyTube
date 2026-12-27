@@ -69,6 +69,7 @@ fun PlayerSettingsSheet(
     var speed by remember { mutableStateOf(h.speed()) }
     var quality by remember { mutableStateOf(h.qualityLabel()) }
     var fitMode by remember { mutableStateOf(h.fullscreenResizeMode()) }
+    var lyricsStudioOpen by remember { mutableStateOf(false) }
     val onIcon = MaterialTheme.colorScheme.onSecondaryContainer
 
     LunoSheet(onDismissRequest = onDismiss) {
@@ -123,6 +124,11 @@ fun PlayerSettingsSheet(
                             icon = { ResIcon(R.drawable.ic_music_note, onIcon, 22.dp) }, label = "Music mode",
                             trailing = { Switch(checked = music, onCheckedChange = null) },
                         ) { music = !music; h.onMusic() }
+                        Row0(
+                            R.drawable.ic_music_note, onIcon, "Lyrics Studio (V3.0)",
+                            dev.sparkynox.sparkytube.lunokit.lyrics.LyricsPrefs.bgOption().label,
+                            chevron = true,
+                        ) { lyricsStudioOpen = true }
                         SettingRow(
                             icon = { ResIcon(android.R.drawable.ic_menu_gallery, onIcon, 22.dp) }, label = "Ambient mode",
                             trailing = { Switch(checked = AmbientPrefs.enabled, onCheckedChange = null) },
@@ -194,6 +200,9 @@ fun PlayerSettingsSheet(
                 }
             }
         }
+    }
+    if (lyricsStudioOpen) {
+        dev.sparkynox.sparkytube.lunokit.lyrics.LyricsStudioDialog(onDismiss = { lyricsStudioOpen = false })
     }
 }
 
