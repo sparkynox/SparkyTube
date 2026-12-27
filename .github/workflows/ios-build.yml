@@ -1,0 +1,59 @@
+name: SparkyTube iPadOS Beta Build
+
+on:
+  push:
+    branches: [ "IPAD" ]
+  pull_request:
+    branches: [ "IPAD" ]
+  workflow_dispatch: {}
+
+jobs:
+  build-ipad-ipa:
+    name: Build Unsigned iPadOS IPA (Beta)
+    runs-on: macos-14
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build unsigned SparkyTubeIPad.app (arm64 iPadOS)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project SparkyTubeIPad.xcodeproj \
+            -scheme SparkyTubeIPad \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO \
+            ARCHS="arm64" \
+            build
+
+      - name: Package unsigned IPA for AltStore / Sideloadly / TrollStore
+        working-directory: ios
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/SparkyTubeIPad.app"
+          test -d "$APP_PATH"
+          rm -rf Payload SparkyTube-iPad-Beta.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -r -9 SparkyTube-iPad-Beta.ipa Payload
+          ls -lh SparkyTube-iPad-Beta.ipa
+
+      - name: Upload iPadOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SparkyTube-iPad-Beta-IPA
+          path: ios/SparkyTube-iPad-Beta.ipa
+          if-no-files-found: error

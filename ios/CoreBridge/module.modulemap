@@ -1,0 +1,4 @@
+module SparkyCore {
+    header "SparkyCore.h"
+    export *
+}

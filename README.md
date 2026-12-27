@@ -10,11 +10,21 @@ Background play, downloads, a C++ audio engine and plugins you can write yoursel
 
 [![CI Build](https://github.com/sparkynox/SparkyTube/actions/workflows/android-build.yml/badge.svg)](https://github.com/sparkynox/SparkyTube/actions/workflows/android-build.yml)
 ![Android 7.0+](https://img.shields.io/badge/Android-7.0%2B-3DDC84)
+![iPadOS 16+ Beta](https://img.shields.io/badge/iPadOS-16%2B%20Beta-0A84FF)
+![Windows Planned](https://img.shields.io/badge/Windows-Later%20(Planned)-555555)
 ![License GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)
 
 </div>
 
-## 🆕 New in v2.9
+## Platforms
+
+| Platform | Status | Branch / Notes |
+| --- | --- | --- |
+| **Android** | Stable (`v2.9`) | `main` — Kotlin, Jetpack Compose, Media3, NDK C++ |
+| **iPadOS** | **Beta** | `IPAD` — Native SwiftUI (`iPadOS 16+`) + shared C++ core (`LazyLuno`, `LunoFX`, `HostIndex`, `NetFilter`, `ed25519`), `AVPlayer` + PiP + background audio, full **V3.0 Lyrics Mode Studio** (8 scenic BGs, 6 fonts, 6 animations, 7 canvas effects). Unsigned `.ipa` built via GitHub Actions `macos-14` for AltStore / Sideloadly / TrollStore. |
+| **Windows** | **Later (Planned)** | Planned after iPadOS Beta stabilizes (Compose Desktop + `libmpv` + `ffmpeg.exe`). |
+
+## New in v2.9 (Android) / iPadOS Beta
 
 - 🎨 **UI Studio & Compose UI/UX Rewrite** (`Settings → App → UI Studio`): 4 live themes (**Obsidian M3**, **Glass Pro**, **Minimal YT**, **Pastel Anime**), 3 Home card layouts (**Rounded cards**, **Compact list**, **Edge-to-edge**), 2 nav bar styles (**Floating pill**, **Classic bar**), Pure AMOLED `#000000`, and **Lite motion** mode for low-end phones
 - 🌸 **8 Switchable Anime App Icons** (`Settings → Appearance → App icon`) + **Custom App Icon Importer** in Developer Options (crop, zoom, pan, rotate 90°, mask shapes, optional YT badge, Save PNG, Pin to Home shortcut)

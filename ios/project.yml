@@ -1,0 +1,119 @@
+name: SparkyTubeIPad
+options:
+  bundleIdPrefix: dev.sparkynox
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.9"
+    TARGETED_DEVICE_FAMILY: "2" # iPad (switch to "1,2" if you also want iPhone)
+    CLANG_CXX_LANGUAGE_STANDARD: "c++17"
+    ENABLE_BITCODE: "NO"
+    SWIFT_OBJC_BRIDGING_HEADER: SparkyTubeIPad/SparkyTubeIPad-Bridging-Header.h
+    HEADER_SEARCH_PATHS:
+      - $(SRCROOT)/CoreBridge
+      - $(SRCROOT)/../app/src/main/cpp
+      - $(SRCROOT)/../app/src/main/cpp/lazyluno/include
+      - $(SRCROOT)/../app/src/main/cpp/third_party
+      - $(SRCROOT)/../app/src/main/cpp/third_party/quickjs
+    OTHER_CFLAGS:
+      - -D_GNU_SOURCE
+    OTHER_CPLUSPLUSFLAGS:
+      - -std=c++17
+      - -D_GNU_SOURCE
+      - -Wno-c++20-designator
+
+targets:
+  SparkyTubeIPad:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    info:
+      path: SparkyTubeIPad/Info.plist
+    sources:
+      # SwiftUI iPadOS app
+      - path: SparkyTubeIPad
+        excludes:
+          - Info.plist
+          - SparkyTubeIPad-Bridging-Header.h
+      # Portable C-ABI bridge
+      - path: CoreBridge/sparky_core.cpp
+      # Shared LazyLuno C++ extractor (excluding Android JNI file)
+      - path: ../app/src/main/cpp/lazyluno
+        excludes:
+          - lazyluno_jni.cpp
+          - include/**
+      # Shared QuickJS runtime for signature decipher
+      - path: ../app/src/main/cpp/third_party/quickjs/quickjs.c
+        compilerFlags: "-O2 -w -D_GNU_SOURCE"
+      - path: ../app/src/main/cpp/third_party/quickjs/dtoa.c
+        compilerFlags: "-O2 -w -D_GNU_SOURCE"
+      - path: ../app/src/main/cpp/third_party/quickjs/libregexp.c
+        compilerFlags: "-O2 -w -D_GNU_SOURCE"
+      - path: ../app/src/main/cpp/third_party/quickjs/libunicode.c
+        compilerFlags: "-O2 -w -D_GNU_SOURCE"
+      # Shared ed25519 signature verifier
+      - path: ../app/src/main/cpp/ed25519/fe.c
+        compilerFlags: "-O2 -w"
+      - path: ../app/src/main/cpp/ed25519/ge.c
+        compilerFlags: "-O2 -w"
+      - path: ../app/src/main/cpp/ed25519/sc.c
+        compilerFlags: "-O2 -w"
+      - path: ../app/src/main/cpp/ed25519/sha512.c
+        compilerFlags: "-O2 -w"
+      - path: ../app/src/main/cpp/ed25519/verify.c
+        compilerFlags: "-O2 -w"
+      # Shared AdBlock lists (flat in app bundle root)
+      - path: ../app/src/main/assets/blocklist_hosts.bin
+        buildPhase: resources
+      - path: ../app/src/main/assets/filters_network.txt
+        buildPhase: resources
+      # Shared V3.0 Lyrics scenic wallpapers (flat in app bundle root)
+      - path: ../app/src/main/res/drawable-nodpi/lyrics_bg_torii.jpg
+        buildPhase: resources
+      - path: ../app/src/main/res/drawable-nodpi/lyrics_bg_river.jpg
+        buildPhase: resources
+      - path: ../app/src/main/res/drawable-nodpi/lyrics_bg_twilight.jpg
+        buildPhase: resources
+      - path: ../app/src/main/res/drawable-nodpi/lyrics_bg_clouds.jpg
+        buildPhase: resources
+      - path: ../app/src/main/res/drawable-nodpi/lyrics_bg_blossom.jpg
+        buildPhase: resources
+      - path: ../app/src/main/res/drawable-nodpi/lyrics_bg_village.jpg
+        buildPhase: resources
+      - path: ../app/src/main/res/drawable-nodpi/lyrics_bg_lantern.jpg
+        buildPhase: resources
+      - path: ../app/src/main/res/drawable-nodpi/lyrics_bg_lotus.jpg
+        buildPhase: resources
+      # Shared V3.0 Lyrics static TTF fonts (flat in app bundle root, matched by UIAppFonts)
+      - path: ../app/src/main/res/font/poppins.ttf
+        buildPhase: resources
+      - path: ../app/src/main/res/font/lyrics_cinema.ttf
+        buildPhase: resources
+      - path: ../app/src/main/res/font/lyrics_poetic.ttf
+        buildPhase: resources
+      - path: ../app/src/main/res/font/lyrics_pixel.ttf
+        buildPhase: resources
+      - path: ../app/src/main/res/font/lyrics_poster.ttf
+        buildPhase: resources
+      - path: ../app/src/main/res/font/lyrics_rounded.ttf
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.sparkynox.sparkytube.ipad
+        GENERATE_INFOPLIST_FILE: "NO"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        OTHER_LDFLAGS:
+          - -lc++
+    dependencies:
+      - sdk: AVFoundation.framework
+      - sdk: AVKit.framework
+      - sdk: MediaPlayer.framework
+      - sdk: WebKit.framework
+      - sdk: Security.framework
+      - sdk: PhotosUI.framework
+      - sdk: CryptoKit.framework
