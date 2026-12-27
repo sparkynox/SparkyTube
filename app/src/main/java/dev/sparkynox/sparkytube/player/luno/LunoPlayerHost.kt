@@ -18,11 +18,12 @@ import androidx.media3.ui.PlayerView
 class LunoPlayerHost(
     private val context: Context,
     private val playerViewProvider: () -> PlayerView,
-    private val onReady: () -> Unit,
-    private val onFirstFrame: () -> Unit,
-    private val onBufferingChanged: (Boolean) -> Unit,
-    private val onEnded: () -> Unit,
-    private val onFallbackToExo: (videoId: String?, url: String, title: String, audioUrl: String?, resumeMs: Long, reason: String) -> Unit,
+    private val onReadyCb: () -> Unit,
+    private val onFirstFrameCb: () -> Unit,
+    private val onVideoResyncedCb: () -> Unit,
+    private val onBufferingCb: (Boolean) -> Unit,
+    private val onEndedCb: () -> Unit,
+    private val onFallbackCb: (videoId: String?, url: String, title: String, audioUrl: String?, resumeMs: Long, reason: String) -> Unit,
 ) {
 
     @Volatile var active: Boolean = false
@@ -162,14 +163,17 @@ class LunoPlayerHost(
             listener = object : LunoPlayerEngine.Listener {
                 override fun onStateChanged(state: Int, isPlaying: Boolean) {
                     if (!active) return
-                    onBufferingChanged(state == Player.STATE_BUFFERING)
+                    onBufferingCb(state == Player.STATE_BUFFERING)
                     if (state == Player.STATE_READY) {
                         playerViewProvider().visibility = View.VISIBLE
-                        onReady()
+                        onReadyCb()
                     }
                 }
                 override fun onFirstFrame(ttffMs: Long) {
-                    if (active) onFirstFrame()
+                    if (active) onFirstFrameCb()
+                }
+                override fun onVideoResynced() {
+                    if (active) onVideoResyncedCb()
                 }
                 override fun onVideoSizeChanged(width: Int, height: Int) {
                     if (!active || width <= 0 || height <= 0) return
@@ -179,7 +183,7 @@ class LunoPlayerHost(
                     contentFrame?.setAspectRatio(width.toFloat() / height.toFloat())
                 }
                 override fun onEnded() {
-                    if (active) onEnded()
+                    if (active) onEndedCb()
                 }
                 override fun onError(reason: String) {
                     if (!active) return
@@ -191,7 +195,7 @@ class LunoPlayerHost(
                     forceFallbackForId = failedId
                     stop(restoreExoSurface = true)
                     if (!savedUrl.isNullOrBlank()) {
-                        onFallbackToExo(failedId, savedUrl, savedTitle, savedAudio, resumePos, reason)
+                        onFallbackCb(failedId, savedUrl, savedTitle, savedAudio, resumePos, reason)
                     }
                 }
             },

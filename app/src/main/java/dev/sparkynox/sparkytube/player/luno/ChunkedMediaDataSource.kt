@@ -28,7 +28,17 @@ class ChunkedMediaDataSource(
     private val readAheadBlocks: Int = 6,
     private val maxCachedBlocks: Int = 16,
     private val tagLabel: String = "stream",
+    private val prioritizeAudio: Boolean = false,
 ) : MediaDataSource() {
+
+    private fun computeReadAheadBlocks(): Int {
+        val bps = dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond()
+        return when {
+            bps in 1..200_000L -> 3
+            bps in 200_001L..500_000L -> minOf(readAheadBlocks, if (prioritizeAudio) 5 else 6)
+            else -> readAheadBlocks
+        }
+    }
 
     private val appContext = context.applicationContext
     private val parsedUri: Uri = Uri.parse(rawUrl)
@@ -188,7 +198,8 @@ class ChunkedMediaDataSource(
                         needReopen = true
                         retriedCurrent = false
                     } else {
-                        val maxWant = activeReadBlock + readAheadBlocks
+                        val effectiveAhead = computeReadAheadBlocks()
+                        val maxWant = activeReadBlock + effectiveAhead
                         while (!closed && seekTargetBlock < 0L && readerNextBlock > maxWant) {
                             try { lock.wait(80L) } catch (_: InterruptedException) { return }
                         }
@@ -197,10 +208,11 @@ class ChunkedMediaDataSource(
                         targetBlock = readerNextBlock
                     }
                     // Skip blocks that are already cached in RAM.
+                    val curAhead = computeReadAheadBlocks()
                     while (!closed && blocks.containsKey(targetBlock)) {
                         targetBlock++
                         readerNextBlock = targetBlock
-                        if (targetBlock > activeReadBlock + readAheadBlocks) break
+                        if (targetBlock > activeReadBlock + curAhead) break
                     }
                     if (closed || blocks.containsKey(targetBlock)) continue
                     val curEnd = knownEnd
@@ -209,6 +221,14 @@ class ChunkedMediaDataSource(
                         lock.notifyAll()
                         try { lock.wait(80L) } catch (_: InterruptedException) { return }
                         continue
+                    }
+                }
+
+                // On very slow connections, gently yield video lookahead past block+1 so audio never starves.
+                if (!prioritizeAudio && targetBlock > activeReadBlock + 1) {
+                    val bps = dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond()
+                    if (bps in 1..150_000L) {
+                        try { Thread.sleep(20L) } catch (_: InterruptedException) { return }
                     }
                 }
 

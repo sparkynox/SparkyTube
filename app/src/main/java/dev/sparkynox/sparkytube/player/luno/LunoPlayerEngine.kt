@@ -42,6 +42,7 @@ class LunoPlayerEngine(
     interface Listener {
         fun onStateChanged(state: Int, isPlaying: Boolean)
         fun onFirstFrame(ttffMs: Long)
+        fun onVideoResynced() {}
         fun onVideoSizeChanged(width: Int, height: Int)
         fun onEnded()
         fun onError(reason: String)
@@ -84,11 +85,15 @@ class LunoPlayerEngine(
     private val audioReadyFlag = AtomicBoolean(false)
     private val videoReadyFlag = AtomicBoolean(false)
     private val bufferingFlag = AtomicBoolean(true)
+    private val videoResyncPending = AtomicBoolean(false)
 
     @Volatile private var activeAudioTrack: AudioTrack? = null
     @Volatile private var prepareStartMs: Long = 0L
     @Volatile private var activeDataSources: List<ChunkedMediaDataSource> = emptyList()
     @Volatile private var hasVideoTrack = true
+    @Volatile private var deferredVideoUrl: String? = null
+    @Volatile private var isAdaptiveMode = false
+    @Volatile private var activeGen = 0
     private var focusRequest: AudioFocusRequest? = null
 
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
@@ -152,8 +157,25 @@ class LunoPlayerEngine(
         if (videoEnabled == enabled) return
         videoEnabled = enabled
         if (!enabled) {
+            videoResyncPending.set(false)
             videoReadyFlag.set(true)
-            maybeEnterReady(generation.get())
+            maybeEnterReady(activeGen)
+        } else if (running) {
+            // Jump video straight to the live keyframe next to audio so Music -> Normal shows zero black delay.
+            videoResyncPending.set(true)
+            val liveUs = currentPositionMs * 1000L
+            val lazyUrl = deferredVideoUrl
+            if (isAdaptiveMode && lazyUrl != null) {
+                deferredVideoUrl = null
+                val myGen = activeGen
+                val vDs = ChunkedMediaDataSource(
+                    appContext, lazyUrl, readAheadBlocks = 10, maxCachedBlocks = 40, tagLabel = "video", prioritizeAudio = false,
+                )
+                activeDataSources = activeDataSources + vDs
+                Thread({ runAdaptiveVideo(myGen, vDs, liveUs) }, "luno-video-$myGen-lazy").start()
+            } else if (isAdaptiveMode) {
+                videoSeekUs.set(liveUs)
+            }
         }
         synchronized(waitLock) { waitLock.notifyAll() }
     }
@@ -183,6 +205,9 @@ class LunoPlayerEngine(
     ) {
         stopInternal(notifyIdle = false)
         val myGen = generation.incrementAndGet()
+        activeGen = myGen
+        isAdaptiveMode = audioUrl != null
+        deferredVideoUrl = null
         running = true
         paused = false
         pausedByFocus = false
@@ -195,6 +220,7 @@ class LunoPlayerEngine(
         audioReadyFlag.set(false)
         videoReadyFlag.set(!videoOutputEnabled)
         bufferingFlag.set(true)
+        videoResyncPending.set(false)
         ttffMs = -1L
         durationMs = 0L
         val safeStartMs = startPositionMs.coerceAtLeast(0L)
@@ -211,16 +237,23 @@ class LunoPlayerEngine(
         NativeLunoPlayer.setBuffering(nativeHandle, true)
         updateState(Player.STATE_BUFFERING, playing = false)
 
-        LogRecorder.i(TAG, "play start: mode=${if (audioUrl != null) "adaptive" else "muxed"} start=${safeStartMs}ms speed=$speed net=NetCache")
+        LogRecorder.i(TAG, "play start: mode=${if (audioUrl != null) "adaptive" else "muxed"} video=$videoOutputEnabled start=${safeStartMs}ms speed=$speed net=NetCache")
 
         if (audioUrl != null) {
-            val aDs = ChunkedMediaDataSource(appContext, audioUrl, readAheadBlocks = 8, maxCachedBlocks = 24, tagLabel = "audio")
-            val vDs = ChunkedMediaDataSource(appContext, videoUrl, readAheadBlocks = 12, maxCachedBlocks = 48, tagLabel = "video")
-            activeDataSources = listOf(aDs, vDs)
-            Thread({ runAdaptiveAudio(myGen, aDs, safeStartMs * 1000L) }, "luno-audio-$myGen").start()
-            Thread({ runAdaptiveVideo(myGen, vDs, safeStartMs * 1000L) }, "luno-video-$myGen").start()
+            val aDs = ChunkedMediaDataSource(appContext, audioUrl, readAheadBlocks = 6, maxCachedBlocks = 24, tagLabel = "audio", prioritizeAudio = true)
+            if (videoOutputEnabled) {
+                val vDs = ChunkedMediaDataSource(appContext, videoUrl, readAheadBlocks = 10, maxCachedBlocks = 40, tagLabel = "video", prioritizeAudio = false)
+                activeDataSources = listOf(aDs, vDs)
+                Thread({ runAdaptiveAudio(myGen, aDs, safeStartMs * 1000L) }, "luno-audio-$myGen").start()
+                Thread({ runAdaptiveVideo(myGen, vDs, safeStartMs * 1000L) }, "luno-video-$myGen").start()
+            } else {
+                // Music Mode: zero video bandwidth/TLS overhead until user toggles back to Normal Mode.
+                deferredVideoUrl = videoUrl
+                activeDataSources = listOf(aDs)
+                Thread({ runAdaptiveAudio(myGen, aDs, safeStartMs * 1000L) }, "luno-audio-$myGen").start()
+            }
         } else {
-            val mDs = ChunkedMediaDataSource(appContext, videoUrl, readAheadBlocks = 12, maxCachedBlocks = 48, tagLabel = "muxed")
+            val mDs = ChunkedMediaDataSource(appContext, videoUrl, readAheadBlocks = 10, maxCachedBlocks = 40, tagLabel = "muxed", prioritizeAudio = true)
             activeDataSources = listOf(mDs)
             Thread({ runMuxed(myGen, mDs, safeStartMs * 1000L) }, "luno-muxed-$myGen").start()
         }
@@ -788,6 +821,9 @@ class LunoPlayerEngine(
                                 renderedFirst = true
                                 videoReadyFlag.set(true)
                                 maybeEnterReady(myGen)
+                                if (videoResyncPending.getAndSet(false)) {
+                                    mainHandler.post { if (isActive(myGen)) listener.onVideoResynced() }
+                                }
                             }
                             renderNs == NativeLunoPlayer.FRAME_DROP -> c.releaseOutputBuffer(outIdx, false)
                             renderNs == NativeLunoPlayer.FRAME_WAIT -> {
@@ -954,7 +990,12 @@ class LunoPlayerEngine(
                                     runCatching { vc.setOutputSurface(next); boundSurface = next }
                                 }
                             }
-                            if (paused || !videoEnabled) { waitWhilePaused(myGen); continue }
+                            if (paused) { waitWhilePaused(myGen); continue }
+                            if (!videoEnabled) {
+                                renderedFirst = false
+                                synchronized(waitLock) { try { waitLock.wait(60L) } catch (_: InterruptedException) { break } }
+                                continue
+                            }
                             if (pendingOutIdx >= 0) {
                                 val rNs = NativeLunoPlayer.renderTimeNs(nativeHandle, pendingOutPtsUs, false, System.nanoTime())
                                 when {
@@ -979,6 +1020,9 @@ class LunoPlayerEngine(
                                             renderedFirst = true
                                             videoReadyFlag.set(true)
                                             maybeEnterReady(myGen)
+                                            if (videoResyncPending.getAndSet(false)) {
+                                                mainHandler.post { if (isActive(myGen)) listener.onVideoResynced() }
+                                            }
                                         }
                                         rNs == NativeLunoPlayer.FRAME_DROP -> runCatching { vc.releaseOutputBuffer(outIdx, false) }
                                         rNs == NativeLunoPlayer.FRAME_WAIT -> { pendingOutIdx = outIdx; pendingOutPtsUs = ptsUs }
@@ -997,6 +1041,7 @@ class LunoPlayerEngine(
             }
 
             var lastVideoSelected = videoEnabled && videoCodec != null
+            var awaitVideoSyncFrame = false
             var eosSent = false
             while (isActive(myGen)) {
                 val seekTarget = muxedSeekUs.getAndSet(-1L)
@@ -1004,6 +1049,7 @@ class LunoPlayerEngine(
                     ext.seekTo(seekTarget, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                     runCatching { audioCodec?.flush() }
                     runCatching { videoCodec?.flush() }
+                    awaitVideoSyncFrame = false
                     audioReset.set(true)
                     eosSent = false
                     lastSeekTargetMs.set(-1L)
@@ -1011,7 +1057,13 @@ class LunoPlayerEngine(
 
                 val wantVideo = videoEnabled && videoCodec != null
                 if (videoIdx >= 0 && wantVideo != lastVideoSelected) {
-                    if (wantVideo) ext.selectTrack(videoIdx) else ext.unselectTrack(videoIdx)
+                    if (wantVideo) {
+                        ext.selectTrack(videoIdx)
+                        runCatching { videoCodec?.flush() }
+                        awaitVideoSyncFrame = true
+                    } else {
+                        ext.unselectTrack(videoIdx)
+                    }
                     lastVideoSelected = wantVideo
                 }
 
@@ -1036,6 +1088,13 @@ class LunoPlayerEngine(
                 if (targetCodec == null) {
                     ext.advance()
                     continue
+                }
+                if (sampleTrack == videoIdx && awaitVideoSyncFrame) {
+                    if ((ext.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) == 0) {
+                        ext.advance()
+                        continue
+                    }
+                    awaitVideoSyncFrame = false
                 }
                 val inIdx = targetCodec.dequeueInputBuffer(8_000L)
                 if (inIdx >= 0) {

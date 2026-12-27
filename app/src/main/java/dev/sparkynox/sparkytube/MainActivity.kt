@@ -252,32 +252,36 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private var muxedRescueTriedForId: String? = null
     private var isResolving = false
     private var lunoHostCreated = false
+    private var lunoResyncFallbackRunnable: Runnable? = null
+    private val qualityAuto = dev.sparkynox.sparkytube.player.QualityAutoSwitcher()
     private val lunoHost by lazy {
         lunoHostCreated = true
         dev.sparkynox.sparkytube.player.luno.LunoPlayerHost(
             context = this,
             playerViewProvider = { binding.exoPlayerView },
-            onReady = {
+            onReadyCb = {
                 consecutivePlayerErrorCount = 0
                 advancePendingAt = 0L
                 nav.playerReady = true
             },
-            onFirstFrame = {
+            onFirstFrameCb = {
                 firstFrameSeen = true
                 pendingUpgrade?.let { (uid, first) ->
                     pendingUpgrade = null
                     if (uid == lastResolvedVideoId && isNativePlaybackActive) startQualityUpgrade(uid, first)
                 }
             },
-            onBufferingChanged = { isBuff ->
-                if (isBuff) {
-                    if (bufferingSinceMs == 0L) bufferingSinceMs = android.os.SystemClock.elapsedRealtime()
-                } else {
-                    bufferingSinceMs = 0L
+            onVideoResyncedCb = {
+                lunoResyncFallbackRunnable?.let { pollHandler.removeCallbacks(it) }
+                lunoResyncFallbackRunnable = null
+                if (!isMusicModeActive && isNativePlaybackActive) {
+                    binding.exoPlayerView.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame)?.visibility = View.VISIBLE
+                    binding.musicModeThumbnail.visibility = View.GONE
                 }
             },
-            onEnded = { handleVideoEnd() },
-            onFallbackToExo = { failedId, savedUrl, savedTitle, savedAudio, resumePos, reason ->
+            onBufferingCb = { isBuff -> qualityAuto.onBufferingChanged(isBuff) },
+            onEndedCb = { handleVideoEnd() },
+            onFallbackCb = { failedId, savedUrl, savedTitle, savedAudio, resumePos, reason ->
                 dev.sparkynox.sparkytube.logs.LogRecorder.w("LunoPlayer", "fallback -> ExoPlayer ($reason) at ${resumePos}ms")
                 android.widget.Toast.makeText(this, "LunoPlayer fallback → ExoPlayer", android.widget.Toast.LENGTH_SHORT).show()
                 playOnController(savedUrl, savedTitle, isHls = false, startPositionMs = resumePos, audioUrl = savedAudio, videoId = failedId)
@@ -285,11 +289,6 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         )
     }
     private var userPickedQuality = false
-    private var bufferingSinceMs = 0L
-    private var lastSmartSwitchAt = 0L
-    private var lastSmartDowngradeAt = 0L
-    private var stableFastSinceMs = 0L
-    private var stableCandidateRes = 0
     private var currentDurationMs = 0L
     private var pendingUpgrade: Pair<String, StreamExtractor.ResolvedStream>? = null
     // Bumped on every resolveAndPlayNative() call -- if a slower, older
@@ -659,13 +658,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                     }
 
                     override fun onPlaybackStateChanged(playbackState: Int) {
-                        if (playbackState == Player.STATE_BUFFERING) {
-                            if (bufferingSinceMs == 0L) bufferingSinceMs = android.os.SystemClock.elapsedRealtime()
-                            stableFastSinceMs = 0L
-                            stableCandidateRes = 0
-                        } else {
-                            bufferingSinceMs = 0L
-                        }
+                        qualityAuto.onBufferingChanged(playbackState == Player.STATE_BUFFERING)
                         if (playbackState == Player.STATE_READY) {
                             netRetryCount = 0
                             val cReady = mediaController
@@ -999,21 +992,36 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             // black screen.
             dev.sparkynox.sparkytube.ui.ThumbLoader.load(binding.musicModeThumbnail, lastResolvedVideoId, R.drawable.music_mode_bg)
         } else {
+            val contentFrame = binding.exoPlayerView.findViewById<View>(
+                androidx.media3.ui.R.id.exo_content_frame
+            )
             if (lunoHost.active) {
                 lunoHost.setVideoEnabled(true)
+                binding.exoPlayerView.visibility = if (isNativePlaybackActive) View.VISIBLE else View.GONE
+                if (musicVisualWasOn && isNativePlaybackActive) {
+                    // Keep album art visible until LunoPlayer paints the resynced keyframe (zero black flash).
+                    lunoResyncFallbackRunnable?.let { pollHandler.removeCallbacks(it) }
+                    val fb = Runnable {
+                        if (!isMusicModeActive && isNativePlaybackActive) {
+                            contentFrame?.visibility = View.VISIBLE
+                            binding.musicModeThumbnail.visibility = View.GONE
+                        }
+                    }
+                    lunoResyncFallbackRunnable = fb
+                    pollHandler.postDelayed(fb, 1800L)
+                } else {
+                    contentFrame?.visibility = View.VISIBLE
+                    binding.musicModeThumbnail.visibility = View.GONE
+                }
             } else {
                 controller?.trackSelectionParameters = controller?.trackSelectionParameters
                     ?.buildUpon()
                     ?.setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, false)
                     ?.build() ?: androidx.media3.common.TrackSelectionParameters.DEFAULT
+                contentFrame?.visibility = View.VISIBLE
+                binding.exoPlayerView.visibility = if (isNativePlaybackActive) View.VISIBLE else View.GONE
+                binding.musicModeThumbnail.visibility = View.GONE
             }
-
-            val contentFrame = binding.exoPlayerView.findViewById<View>(
-                androidx.media3.ui.R.id.exo_content_frame
-            )
-            contentFrame?.visibility = View.VISIBLE
-            binding.exoPlayerView.visibility = if (isNativePlaybackActive) View.VISIBLE else View.GONE
-            binding.musicModeThumbnail.visibility = View.GONE
             if (musicVisualWasOn && isNativePlaybackActive && !lunoHost.active) {
                 // The video surface was hidden and the video renderer switched off. Coming back, the surface is a new one the
                 // player may not have picked up and the renderer may wait for a keyframe: put the view back on the player and
@@ -1082,75 +1090,20 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     }
 
     private fun captureVideoFrame() {
-        val surface = binding.exoPlayerView.videoSurfaceView
-        if (surface == null || surface.width <= 0 || surface.height <= 0) {
-            android.widget.Toast.makeText(this, "Video frame not ready yet", android.widget.Toast.LENGTH_SHORT).show()
-            return
-        }
-        fun saveBitmap(bmp: android.graphics.Bitmap) {
-            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                val ok = try {
-                    val name = "SparkyTube_${lastResolvedVideoId ?: "frame"}_${System.currentTimeMillis()}.png"
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                        val values = android.content.ContentValues().apply {
-                            put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
-                            put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
-                            put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, android.os.Environment.DIRECTORY_PICTURES + "/SparkyTube")
-                            put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
-                        }
-                        val uri = contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                            ?: error("MediaStore returned null")
-                        contentResolver.openOutputStream(uri)?.use { out ->
-                            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
-                        } ?: error("Couldn't open output stream")
-                        values.clear()
-                        values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
-                        contentResolver.update(uri, values, null, null)
-                        true
-                    } else {
-                        val dir = java.io.File(
-                            android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_PICTURES),
-                            "SparkyTube"
-                        ).apply { mkdirs() }
-                        val outFile = java.io.File(dir, name)
-                        java.io.FileOutputStream(outFile).use { out ->
-                            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
-                        }
-                        android.media.MediaScannerConnection.scanFile(this@MainActivity, arrayOf(outFile.absolutePath), arrayOf("image/png"), null)
-                        true
-                    }
-                } catch (e: Exception) {
-                    dev.sparkynox.sparkytube.logs.LogRecorder.w("Screenshot", "save failed: ${e.message}")
-                    false
-                } finally {
-                    bmp.recycle()
+        val surface = if (lunoHost.active) lunoHost.textureView else binding.exoPlayerView.videoSurfaceView
+        dev.sparkynox.sparkytube.ui.FrameCapture.captureVideoFrame(
+            context = this,
+            surface = surface,
+            videoId = lastResolvedVideoId,
+            handler = pollHandler,
+            runIo = { block, onDone ->
+                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val ok = block()
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { onDone(ok) }
                 }
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    android.widget.Toast.makeText(
-                        this@MainActivity,
-                        if (ok) "Frame saved to Pictures/SparkyTube" else "Couldn't save frame",
-                        android.widget.Toast.LENGTH_SHORT
-                    ).show()
-                }
-            }
-        }
-        val tv = surface as? android.view.TextureView
-        if (tv != null && tv.isAvailable) {
-            val bmp = runCatching { tv.bitmap }.getOrNull()
-            if (bmp != null) { saveBitmap(bmp); return }
-        }
-        if (surface is android.view.SurfaceView && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-            val bmp = android.graphics.Bitmap.createBitmap(surface.width, surface.height, android.graphics.Bitmap.Config.ARGB_8888)
-            android.view.PixelCopy.request(surface, bmp, { result ->
-                if (result == android.view.PixelCopy.SUCCESS) saveBitmap(bmp)
-                else {
-                    bmp.recycle()
-                    android.widget.Toast.makeText(this, "Couldn't capture frame", android.widget.Toast.LENGTH_SHORT).show()
-                }
-            }, pollHandler)
-        } else {
-            android.widget.Toast.makeText(this, "Frame capture unavailable on this surface", android.widget.Toast.LENGTH_SHORT).show()
-        }
+            },
+            onToast = { msg -> android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show() },
+        )
     }
 
     private fun updateFullscreenLetterbox(tintColor: Int? = null) {
@@ -1158,22 +1111,13 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             binding.exoPlayerView.setBackgroundColor(android.graphics.Color.BLACK)
             return
         }
-        val c = tintColor
-        if (c != null) {
-            val r = (android.graphics.Color.red(c) * 0.28f).toInt().coerceIn(0, 80)
-            val g = (android.graphics.Color.green(c) * 0.28f).toInt().coerceIn(0, 80)
-            val b = (android.graphics.Color.blue(c) * 0.28f).toInt().coerceIn(0, 80)
-            val dark = android.graphics.Color.rgb(r, g, b)
-            val grad = android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(dark, android.graphics.Color.BLACK, dark),
-            )
-            binding.exoPlayerView.background = grad
+        if (tintColor != null) {
+            binding.exoPlayerView.background = dev.sparkynox.sparkytube.ui.FrameCapture.buildAmbientLetterbox(tintColor)
             return
         }
         val vid = lastResolvedVideoId ?: return
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val color = sampleThumbnailColor(vid)
+            val color = dev.sparkynox.sparkytube.ui.FrameCapture.sampleThumbnailColor(vid)
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                 if (isPlayerFullscreen && lastResolvedVideoId == vid &&
                     dev.sparkynox.sparkytube.settings.SettingsPrefs.isAmbientLetterboxEnabled(this@MainActivity)
@@ -1183,20 +1127,6 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             }
         }
     }
-
-    private fun sampleThumbnailColor(videoId: String): Int? = runCatching {
-        val url = "https://i.ytimg.com/vi/$videoId/mqdefault.jpg"
-        val conn = java.net.URL(url).openConnection().apply { connectTimeout = 3000; readTimeout = 3000 }
-        val bmp = conn.getInputStream().use { android.graphics.BitmapFactory.decodeStream(it) } ?: return null
-        val small = android.graphics.Bitmap.createScaledBitmap(bmp, 8, 8, true)
-        var r = 0L; var g = 0L; var b = 0L; var n = 0L
-        for (y in 0 until small.height) for (x in 0 until small.width) {
-            val p = small.getPixel(x, y)
-            r += android.graphics.Color.red(p); g += android.graphics.Color.green(p); b += android.graphics.Color.blue(p); n++
-        }
-        small.recycle(); bmp.recycle()
-        if (n > 0) android.graphics.Color.rgb((r / n).toInt(), (g / n).toInt(), (b / n).toInt()) else null
-    }.getOrNull()
 
     // Compose controls on top of the player, see ui/PlayerControls.kt
     private var playerControlsAttached = false
@@ -1298,16 +1228,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     // same kind of list as the quality picker
     private fun showSpeedPicker() {
-        val labels = PLAYBACK_SPEEDS.map { if (it == 1f) "Normal" else formatSpeedLabel(it) }.toTypedArray()
-        val current = PLAYBACK_SPEEDS.indexOfFirst { it == currentPlaybackSpeed }.coerceAtLeast(0)
-        AlertDialog.Builder(this)
-            .setTitle("Playback speed")
-            .setSingleChoiceItems(labels, current) { dialog, which ->
-                applyChosenSpeed(PLAYBACK_SPEEDS[which])
-                dialog.dismiss()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+        dev.sparkynox.sparkytube.player.PlayerDialogs.showSpeedPicker(
+            this, PLAYBACK_SPEEDS, currentPlaybackSpeed, ::formatSpeedLabel,
+        ) { applyChosenSpeed(it) }
     }
 
     private fun cyclePlaybackSpeed(speedBtn: android.widget.TextView) {
@@ -1827,38 +1750,12 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
      * qualities that will just fail with the same explanation.
      */
     private fun showDownloadQualityPicker() {
-        dev.sparkynox.sparkytube.telemetry.Telemetry.count(this, "download_menu")
-        if (currentQualities.isEmpty()) {
-            AlertDialog.Builder(this)
-                .setTitle("No download available")
-                .setMessage("Couldn't find a downloadable stream for this video.")
-                .setPositiveButton("OK", null)
-                .show()
-            return
-        }
-
+        val title = if (lunoHost.active && lunoHost.currentTitle.isNotBlank()) lunoHost.currentTitle
+            else mediaController?.mediaMetadata?.title?.toString() ?: "video"
         val audios = currentDownloadAudios
-        val labels = (currentQualities.map { StreamExtractor.formatQualityLabel(it.label, it.resolutionValue) } + (if (audios.isNotEmpty()) listOf("Audio only…") else emptyList()) + "Thumbnail (image)").toTypedArray()
-        val title = mediaController?.mediaMetadata?.title?.toString() ?: "video"
-
-        AlertDialog.Builder(this)
-            .setTitle("Download quality")
-            .setItems(labels) { _, which ->
-                if (which == labels.size - 1) {
-                    lastResolvedVideoId?.let { dev.sparkynox.sparkytube.download.ThumbnailDownloader.save(this, it, title) }
-                    return@setItems
-                }
-                if (which >= currentQualities.size) {
-                    showAudioDownloadPicker(title, lastResolvedVideoId, audios)
-                    return@setItems
-                }
-                val chosen = currentQualities[which]
-                dev.sparkynox.sparkytube.download.VideoDownloader.downloadVideo(
-                    this, chosen.url, chosen.audioUrl, title, chosen.label, lastResolvedVideoId
-                )
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+        dev.sparkynox.sparkytube.player.PlayerDialogs.showDownloadQualityPicker(
+            this, currentQualities, audios, title, lastResolvedVideoId,
+        ) { showAudioDownloadPicker(title, lastResolvedVideoId, audios) }
     }
 
     // ---- plugin events + the snapshot plugins read through video.info() ----
@@ -2326,7 +2223,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         fun applyMiniTint() {
             val vid = lastResolvedVideoId ?: return
             lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                val c = sampleThumbnailColor(vid) ?: return@launch
+                val c = dev.sparkynox.sparkytube.ui.FrameCapture.sampleThumbnailColor(vid) ?: return@launch
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     if (lastResolvedVideoId == vid) {
                         val r = android.graphics.Color.red(c)
@@ -3437,7 +3334,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 if (!fromSmartAuto) {
                     android.widget.Toast.makeText(this@MainActivity, "Couldn't switch to $displayLabel (kept current quality)", android.widget.Toast.LENGTH_SHORT).show()
                 } else {
-                    lastSmartSwitchAt = android.os.SystemClock.elapsedRealtime()
+                    qualityAuto.noteSmartFailure()
                 }
                 return@launch
             }
@@ -3459,210 +3356,44 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     /** Smart Auto: if buffering drags out or measured speed drops below what the current quality needs,
      *  automatically step down (480p -> 360p -> 240p -> 144p, or down from manually picked HD). */
     private fun maybeSmartDowngradeQuality() {
-        if (!dev.sparkynox.sparkytube.settings.SettingsPrefs.isAutoQualitySwitchEnabled(this)) return
-        if (userPickedQuality || !isNativePlaybackActive || isLiveStream || isResolving) return
-        val c = mediaController ?: return
-        if (!c.playWhenReady || userInitiatedPause) return
-        if (currentQualities.size <= 1) return
-
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastSmartSwitchAt < 6_000L) return
-
-        val curIdx = currentQualities.indexOfFirst { it.label == currentQualityLabel }
-        if (curIdx < 0) return
-        val cur = currentQualities[curIdx]
-        val lowerCandidates = currentQualities.filter { it.resolutionValue in 1 until cur.resolutionValue }
-        if (lowerCandidates.isEmpty()) return
-
-        val bps = dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond()
-        val stalledMs = if (c.playbackState == Player.STATE_BUFFERING && bufferingSinceMs > 0L) now - bufferingSinceMs else 0L
-        val neededBps = dev.sparkynox.sparkytube.extractor.StreamExtractor.minBytesPerSecFor(cur.resolutionValue)
-        val tooSlowForRes = bps > 0 && neededBps > 0 && bps < (neededBps * 7 / 10)
-        val stalledTooLong = stalledMs >= (if (cur.resolutionValue >= 720) 3_500L else 4_500L)
-
-        if (!stalledTooLong && !(tooSlowForRes && stalledMs >= 1_500L)) return
-
-        // Jump directly to a quality the measured speed can carry (or step down one rung if unmeasured/none fit).
-        val smartTarget = dev.sparkynox.sparkytube.extractor.StreamExtractor.preferredQualityTarget()
-        val next = (if (bps > 0) lowerCandidates.filter { it.resolutionValue <= smartTarget } else emptyList())
-            .maxWithOrNull(compareBy<StreamExtractor.QualityOption> { it.resolutionValue }.thenBy { it.audioUrl == null })
-            ?: lowerCandidates.maxWithOrNull(compareBy<StreamExtractor.QualityOption> { it.resolutionValue }.thenBy { it.audioUrl == null })
-            ?: return
-        val nextIdx = currentQualities.indexOf(next)
-        if (nextIdx < 0) return
-
-        lastSmartSwitchAt = now
-        lastSmartDowngradeAt = now
-        stableFastSinceMs = 0L
-        stableCandidateRes = 0
-        bufferingSinceMs = now
-        dev.sparkynox.sparkytube.logs.LogRecorder.i(
-            "SmartAuto",
-            "downgrade ${cur.label} -> ${next.label} (stalled=${stalledMs}ms, speed=${bps / 1024} KB/s)",
-        )
-        applyQuality(nextIdx, fromSmartAuto = true)
-        android.widget.Toast.makeText(
-            this,
-            "Switched to ${StreamExtractor.formatQualityLabel(next.label, next.resolutionValue)} (slow network)",
-            android.widget.Toast.LENGTH_SHORT,
-        ).show()
+        qualityAuto.maybeDowngrade(
+            this, mediaController, currentQualities, currentQualityLabel,
+            userPickedQuality, isNativePlaybackActive, isLiveStream, isResolving, userInitiatedPause,
+        ) { idx, fromAuto -> applyQuality(idx, fromAuto) }
     }
 
-    /** Smart Auto: when playback stays smooth and measured speed holds comfortably above a higher rung
-     *  (144p -> 240p -> 360p -> 480p, capped at 480p), automatically upgrade without ping-ponging. */
     private fun maybeSmartUpgradeQuality() {
-        if (!dev.sparkynox.sparkytube.settings.SettingsPrefs.isAutoQualitySwitchEnabled(this) ||
-            userPickedQuality || !isNativePlaybackActive || isLiveStream || isResolving ||
-            dev.sparkynox.sparkytube.settings.SettingsPrefs.isDataSaverEnabled(this)
-        ) {
-            stableFastSinceMs = 0L
-            stableCandidateRes = 0
-            return
-        }
-        val c = mediaController ?: return
-        if (c.playbackState != Player.STATE_READY || !c.playWhenReady || userInitiatedPause || c.playerError != null) {
-            stableFastSinceMs = 0L
-            stableCandidateRes = 0
-            return
-        }
-        if (currentQualities.size <= 1) return
-
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastSmartSwitchAt < 10_000L) return
-        if (lastSmartDowngradeAt > 0L && now - lastSmartDowngradeAt < 30_000L) return
-
-        val bufferedAheadMs = (c.bufferedPosition - c.currentPosition).coerceAtLeast(0L)
-        if (bufferedAheadMs < 4_000L) {
-            stableFastSinceMs = 0L
-            stableCandidateRes = 0
-            return
-        }
-
-        val curIdx = currentQualities.indexOfFirst { it.label == currentQualityLabel }
-        if (curIdx < 0) return
-        val cur = currentQualities[curIdx]
-        if (cur.resolutionValue >= 480) {
-            stableFastSinceMs = 0L
-            stableCandidateRes = 0
-            return
-        }
-
-        val bps = dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond()
-        if (bps <= 0L) {
-            stableFastSinceMs = 0L
-            stableCandidateRes = 0
-            return
-        }
-
-        // Require ~1.35x headroom above the target resolution's floor, capped at 480p.
-        val candidate = currentQualities
-            .filter { it.resolutionValue in (cur.resolutionValue + 1)..480 }
-            .filter { bps >= dev.sparkynox.sparkytube.extractor.StreamExtractor.minBytesPerSecFor(it.resolutionValue) * 135 / 100 }
-            .maxWithOrNull(compareBy<StreamExtractor.QualityOption> { it.resolutionValue }.thenBy { it.audioUrl == null })
-        if (candidate == null) {
-            stableFastSinceMs = 0L
-            stableCandidateRes = 0
-            return
-        }
-
-        if (stableFastSinceMs == 0L || stableCandidateRes == 0) {
-            stableFastSinceMs = now
-            stableCandidateRes = candidate.resolutionValue
-            return
-        }
-        // Only jump up to a resolution that stayed supported for the full stability window (no spike jumps).
-        val targetRes = minOf(candidate.resolutionValue, stableCandidateRes)
-        stableCandidateRes = targetRes
-        val stableMs = now - stableFastSinceMs
-        if (stableMs < 8_000L) return
-
-        val next = currentQualities
-            .filter { it.resolutionValue == targetRes }
-            .maxByOrNull { it.audioUrl == null }
-            ?: return
-        val nextIdx = currentQualities.indexOf(next)
-        if (nextIdx < 0) return
-
-        lastSmartSwitchAt = now
-        stableFastSinceMs = 0L
-        stableCandidateRes = 0
-        dev.sparkynox.sparkytube.logs.LogRecorder.i(
-            "SmartAuto",
-            "upgrade ${cur.label} -> ${next.label} (stable=${stableMs}ms, speed=${bps / 1024} KB/s)",
-        )
-        applyQuality(nextIdx, fromSmartAuto = true)
-        android.widget.Toast.makeText(
-            this,
-            "Switched to ${StreamExtractor.formatQualityLabel(next.label, next.resolutionValue)}",
-            android.widget.Toast.LENGTH_SHORT,
-        ).show()
+        qualityAuto.maybeUpgrade(
+            this, mediaController, currentQualities, currentQualityLabel,
+            userPickedQuality, isNativePlaybackActive, isLiveStream, isResolving, userInitiatedPause,
+        ) { idx, fromAuto -> applyQuality(idx, fromAuto) }
     }
 
     private fun showQualityPicker() {
-        if (currentQualities.isEmpty()) {
-            AlertDialog.Builder(this)
-                .setTitle("Video quality")
-                .setMessage("No quality options available for this video yet — try again once playback has started.")
-                .setPositiveButton("OK", null)
-                .show()
-            return
-        }
-
-        val labels = currentQualities.map { StreamExtractor.formatQualityLabel(it.label, it.resolutionValue) }.toTypedArray()
-        val currentIndex = currentQualities.indexOfFirst { it.label == currentQualityLabel }.coerceAtLeast(0)
-
-        AlertDialog.Builder(this)
-            .setTitle("Video quality")
-            .setSingleChoiceItems(labels, currentIndex) { dialog, which ->
-                applyQuality(which)
-                dialog.dismiss()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+        dev.sparkynox.sparkytube.player.PlayerDialogs.showQualityPicker(
+            this, currentQualities, currentQualityLabel,
+        ) { applyQuality(it) }
     }
 
-    /**
-     * Lets the user manually pick a different audio-language dub. Only
-     * offered when the video actually has more than one distinct audio
-     * track (see StreamExtractor's availableAudioTracks — populated only
-     * for multi-dub videos). Keeps the currently-selected video quality
-     * and playback position, just swaps which audio track gets muxed in.
-     */
     private fun showAudioTrackPicker() {
-        if (currentAudioTracks.isEmpty()) {
-            AlertDialog.Builder(this)
-                .setTitle("Audio track")
-                .setMessage("This video only has one audio track available.")
-                .setPositiveButton("OK", null)
-                .show()
-            return
-        }
-
-        val labels = currentAudioTracks.map { it.label }.toTypedArray()
-        val currentIndex = currentAudioTracks.indexOfFirst { it.label == currentAudioTrackLabel }.coerceAtLeast(0)
-
-        AlertDialog.Builder(this)
-            .setTitle("Audio track")
-            .setSingleChoiceItems(labels, currentIndex) { dialog, which ->
-                val chosen = currentAudioTracks.getOrNull(which) ?: return@setSingleChoiceItems
-                currentAudioTrackLabel = chosen.label
-                val currentQuality = currentQualities.firstOrNull { it.label == currentQualityLabel }
-                val currentTitle = mediaController?.mediaMetadata?.title?.toString() ?: ""
-                val resumePosition = bestPosition()
-                if (currentQuality != null) {
-                    playOnController(
-                        streamUrl = currentQuality.url,
-                        title = currentTitle,
-                        isHls = false,
-                        startPositionMs = resumePosition,
-                        audioUrl = chosen.url,
-                        videoId = lastResolvedVideoId
-                    )
-                }
-                dialog.dismiss()
+        dev.sparkynox.sparkytube.player.PlayerDialogs.showAudioTrackPicker(
+            this, currentAudioTracks, currentAudioTrackLabel,
+        ) { chosen ->
+            currentAudioTrackLabel = chosen.label
+            val currentQuality = currentQualities.firstOrNull { it.label == currentQualityLabel }
+            val currentTitle = if (lunoHost.active && lunoHost.currentTitle.isNotBlank()) lunoHost.currentTitle
+                else mediaController?.mediaMetadata?.title?.toString() ?: ""
+            if (currentQuality != null) {
+                playOnController(
+                    streamUrl = currentQuality.url,
+                    title = currentTitle,
+                    isHls = false,
+                    startPositionMs = bestPosition(),
+                    audioUrl = chosen.url,
+                    videoId = lastResolvedVideoId,
+                )
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
     }
 
     // If a play is requested before the MediaController has finished
@@ -3707,7 +3438,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             lastGoodPos = startPositionMs; lastGoodPosId = videoId
             pendingSeekMs = 0L; pendingSeekForId = null
             prepareAtMs = android.os.SystemClock.elapsedRealtime()
-            bufferingSinceMs = prepareAtMs
+            qualityAuto.notePreparing(prepareAtMs)
             userInitiatedPause = false; firstFrameSeen = false; endStuckTicks = 0; ticksSinceLastPositionSave = 0
             if (lunoHost.start(streamUrl, title, audioUrl, videoId, startPositionMs, currentPlaybackSpeed, !isMusicModeActive)) {
                 if (!nav.watchSourceLabel.contains("LunoPlayer")) {
@@ -3783,7 +3514,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         pendingSeekMs = if (!isHls && startPositionMs >= 3_000L) startPositionMs else 0L
         pendingSeekForId = if (pendingSeekMs > 0L) videoId else null
         prepareAtMs = android.os.SystemClock.elapsedRealtime()
-        bufferingSinceMs = prepareAtMs
+        qualityAuto.notePreparing(prepareAtMs)
         prepareDesc = "${if (isHls) "hls" else if (audioUrl != null) "adaptive video+audio" else "muxed mp4"}, ${currentQualityLabel ?: "?"}"
         controller.prepare()
         // our own pause of the previous video counts as "user request" too, clear it or nothing resumes this one
@@ -5129,10 +4860,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             }
 
             userPickedQuality = false
-            bufferingSinceMs = 0L
-            lastSmartDowngradeAt = 0L
-            stableFastSinceMs = 0L
-            stableCandidateRes = 0
+            qualityAuto.reset()
             pendingUpgrade = null
             currentDurationMs = resolved.durationSeconds * 1000L
             currentQualities = resolved.availableQualities
@@ -5287,11 +5015,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                     if (lower != null) {
                         val lowerIdx = currentQualities.indexOf(lower)
                         if (lowerIdx >= 0) {
-                            lastSmartSwitchAt = android.os.SystemClock.elapsedRealtime()
-                            lastSmartDowngradeAt = lastSmartSwitchAt
-                            stableFastSinceMs = 0L
-                            stableCandidateRes = 0
-                            bufferingSinceMs = lastSmartSwitchAt
+                            qualityAuto.noteUpgradeDowngrade()
                             dev.sparkynox.sparkytube.logs.LogRecorder.i(
                                 "SmartAuto", "upgrade revealed lower ${lower.label} while buffering on ${curRes}p, switching",
                             )
@@ -5370,10 +5094,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         pendingSeekForId = null
         pendingRestoreMini = false
         playSeq++
-        bufferingSinceMs = 0L
-        lastSmartDowngradeAt = 0L
-        stableFastSinceMs = 0L
-        stableCandidateRes = 0
+        qualityAuto.reset()
         currentDurationMs = 0L
         userPickedQuality = false
         miniAnimator?.cancel()
