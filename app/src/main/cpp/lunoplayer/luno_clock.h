@@ -15,12 +15,13 @@ static constexpr int64_t kFrameWait = -2;
 static constexpr int64_t kFrameDrop = -1;
 static constexpr int64_t kFramePresentNow = 0;
 
-// Drop threshold (65 ms behind audio clock) keeps playback smooth without premature drop storms.
-static constexpr int64_t kDropLateThresholdUs = 65'000;
+// Matched to ExoPlayer MediaCodecVideoRenderer: drop late frames (> 35 ms behind audio) and only
+// hand frames to SurfaceFlinger VSYNC within 50 ms ahead so budget BufferQueues never stall.
+static constexpr int64_t kDropLateThresholdUs = 35'000;
 // Present immediately if within 6 ms of target presentation time.
 static constexpr int64_t kPresentWindowUs = 6'000;
 // Maximum lookahead handed to SurfaceFlinger VSYNC queue before pausing the decoder loop briefly.
-static constexpr int64_t kMaxVsyncQueueAheadUs = 150'000;
+static constexpr int64_t kMaxVsyncQueueAheadUs = 50'000;
 // Cap any single wait hint so pause/seek/stop remains responsive.
 static constexpr int64_t kMaxWaitHintUs = 120'000;
 

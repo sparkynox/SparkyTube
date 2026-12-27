@@ -2528,12 +2528,22 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private var bogusEndRetryFor: String? = null
 
     private fun handledBogusEnd(): Boolean {
-        val c = mediaController ?: return false
         val id = lastResolvedVideoId
-        val dur = c.duration
-        val pos = c.currentPosition
-        dev.sparkynox.sparkytube.logs.LogRecorder.d("Queue", "ended: video=$id pos=$pos dur=$dur")
-        if (id == null || dur <= 0 || pos >= dur - 5_000 || c.isCurrentMediaItemLive) return false
+        val pos: Long
+        val dur: Long
+        val live: Boolean
+        if (lunoHost.active) {
+            pos = lunoHost.positionMs
+            dur = lunoHost.durationMs.takeIf { it > 0L } ?: currentDurationMs
+            live = isLiveStream
+        } else {
+            val c = mediaController ?: return false
+            pos = c.currentPosition
+            dur = c.duration
+            live = c.isCurrentMediaItemLive
+        }
+        dev.sparkynox.sparkytube.logs.LogRecorder.d("Queue", "ended: video=$id pos=$pos dur=$dur luno=${lunoHost.active}")
+        if (id == null || dur <= 0 || pos >= dur - 5_000 || live) return false
         if (bogusEndRetryFor == id) return false // already tried once, move on
         bogusEndRetryFor = id
         dev.sparkynox.sparkytube.logs.LogRecorder.w("Queue", "ended $pos ms into a $dur ms video, reloading it instead of skipping")

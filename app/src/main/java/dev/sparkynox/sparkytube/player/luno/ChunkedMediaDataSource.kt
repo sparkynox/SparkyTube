@@ -154,7 +154,7 @@ class ChunkedMediaDataSource(
         var ds: DataSource? = null
         var dsOpen = false
         var streamPos = 0L
-        var retriedCurrent = false
+        var retryCount = 0
 
         fun closeDs() {
             if (dsOpen && ds != null) {
@@ -196,7 +196,7 @@ class ChunkedMediaDataSource(
                         readerNextBlock = reqSeek
                         targetBlock = reqSeek
                         needReopen = true
-                        retriedCurrent = false
+                        retryCount = 0
                     } else {
                         val effectiveAhead = computeReadAheadBlocks()
                         val maxWant = activeReadBlock + effectiveAhead
@@ -242,44 +242,90 @@ class ChunkedMediaDataSource(
 
                     val tmp = ByteArray(BLOCK_SIZE)
                     var filled = 0
+                    var prematureEof = false
                     while (filled < BLOCK_SIZE && !closed) {
                         // Bail promptly if MediaExtractor requested a seek while reading ahead.
                         if (seekTargetBlock >= 0L) break
                         val n = active.read(tmp, filled, BLOCK_SIZE - filled)
-                        if (n == C.RESULT_END_OF_INPUT || n < 0) break
+                        if (n == C.RESULT_END_OF_INPUT || n < 0) {
+                            prematureEof = true
+                            break
+                        }
                         filled += n
                         streamPos += n
                     }
                     if (closed) break
                     if (seekTargetBlock >= 0L) continue
 
+                    val curEndSnapshot = knownEnd
+                    val reachedKnownEnd = curEndSnapshot >= 0L && (wantByte + filled) >= curEndSnapshot
+
                     if (filled == 0) {
+                        closeDs()
+                        if (!reachedKnownEnd && curEndSnapshot > 0L && retryCount < MAX_RETRIES) {
+                            retryCount++
+                            val backoffMs = RETRY_BACKOFF_MS[minOf(retryCount - 1, RETRY_BACKOFF_MS.lastIndex)]
+                            LogRecorder.d(TAG, "$tagLabel premature EOF at $wantByte/$curEndSnapshot, retry $retryCount in ${backoffMs}ms")
+                            try { Thread.sleep(backoffMs) } catch (_: InterruptedException) { break }
+                            continue
+                        }
                         synchronized(lock) {
                             eofAfterBlock = minOf(eofAfterBlock, targetBlock)
                             if (knownEnd < 0L) knownEnd = wantByte
                             lock.notifyAll()
                         }
-                        closeDs()
                         continue
                     }
 
+                    // If HTTP/chunk ended early mid-block before knownEnd, keep retrying the remainder instead of stamping EOF!
+                    if (prematureEof && !reachedKnownEnd && curEndSnapshot > 0L && retryCount < MAX_RETRIES) {
+                        closeDs()
+                        var resumed = filled
+                        while (resumed < BLOCK_SIZE && !closed && seekTargetBlock < 0L && retryCount < MAX_RETRIES) {
+                            retryCount++
+                            val backoffMs = RETRY_BACKOFF_MS[minOf(retryCount - 1, RETRY_BACKOFF_MS.lastIndex)]
+                            LogRecorder.d(TAG, "$tagLabel short read at ${wantByte + resumed}/$curEndSnapshot, retry $retryCount in ${backoffMs}ms")
+                            try { Thread.sleep(backoffMs) } catch (_: InterruptedException) { break }
+                            try {
+                                val nextDs = openAt(wantByte + resumed)
+                                var hitEof = false
+                                while (resumed < BLOCK_SIZE && !closed && seekTargetBlock < 0L) {
+                                    val n = nextDs.read(tmp, resumed, BLOCK_SIZE - resumed)
+                                    if (n == C.RESULT_END_OF_INPUT || n < 0) { hitEof = true; break }
+                                    resumed += n
+                                    streamPos += n
+                                }
+                                if (!hitEof || (wantByte + resumed) >= curEndSnapshot) break
+                                closeDs()
+                            } catch (_: Throwable) {
+                                closeDs()
+                            }
+                        }
+                        if (closed) break
+                        if (seekTargetBlock >= 0L) continue
+                        filled = resumed
+                    }
+
                     val store = if (filled == tmp.size) tmp else tmp.copyOf(filled)
+                    val trulyDone = curEndSnapshot >= 0L && (wantByte + filled) >= curEndSnapshot
                     synchronized(lock) {
                         blocks[targetBlock] = store
                         readerNextBlock = targetBlock + 1
-                        if (filled < BLOCK_SIZE) {
+                        if (trulyDone || (filled < BLOCK_SIZE && curEndSnapshot < 0L)) {
                             eofAfterBlock = minOf(eofAfterBlock, targetBlock + 1)
                             if (knownEnd < 0L) knownEnd = wantByte + filled
                         }
-                        retriedCurrent = false
+                        retryCount = 0
                         lock.notifyAll()
                     }
                 } catch (t: Throwable) {
                     closeDs()
                     if (closed) break
-                    if (!retriedCurrent) {
-                        retriedCurrent = true
-                        LogRecorder.d(TAG, "$tagLabel block $targetBlock retry: ${t.javaClass.simpleName}")
+                    if (retryCount < MAX_RETRIES) {
+                        retryCount++
+                        val backoffMs = RETRY_BACKOFF_MS[minOf(retryCount - 1, RETRY_BACKOFF_MS.lastIndex)]
+                        LogRecorder.d(TAG, "$tagLabel block $targetBlock retry $retryCount (${t.javaClass.simpleName}) in ${backoffMs}ms")
+                        try { Thread.sleep(backoffMs) } catch (_: InterruptedException) { break }
                         continue
                     }
                     fatalError = t
@@ -306,5 +352,7 @@ class ChunkedMediaDataSource(
     companion object {
         private const val TAG = "LunoNet"
         private const val BLOCK_SIZE = 128 * 1024
+        private const val MAX_RETRIES = 5
+        private val RETRY_BACKOFF_MS = longArrayOf(100L, 250L, 500L, 1000L, 1500L)
     }
 }

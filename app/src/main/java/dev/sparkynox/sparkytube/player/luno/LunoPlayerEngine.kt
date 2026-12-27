@@ -635,7 +635,7 @@ class LunoPlayerEngine(
                     }
                     outIdx >= 0 -> {
                         val outBuf = codec.getOutputBuffer(outIdx)
-                        if (outBuf != null && info.size > 0) {
+                        if (outBuf != null && info.size > 0 && !paused) {
                             if (firstPtsUs < 0L) firstPtsUs = info.presentationTimeUs.coerceAtLeast(0L)
                             outBuf.position(info.offset)
                             outBuf.limit(info.offset + info.size)
@@ -659,13 +659,26 @@ class LunoPlayerEngine(
                         }
                         codec.releaseOutputBuffer(outIdx, false)
                         if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                            if (looping && isActive(myGen)) seekTo(0L) else { fireEnded(myGen); break }
+                            val dur = durationMs
+                            val pos = lastPtsUs / 1000L
+                            if (looping && isActive(myGen)) {
+                                seekTo(0L)
+                            } else if (dur > 10_000L && pos < dur - 5_000L) {
+                                fireError(myGen, "audio ended early at ${pos}ms of ${dur}ms")
+                                break
+                            } else {
+                                fireEnded(myGen)
+                                break
+                            }
                         }
                     }
                     else -> {
-                        // Freeze master clock if audio starves for >150ms during active playback.
-                        if (!inputEos && audioReadyFlag.get() && !bufferingFlag.get() &&
-                            SystemClock.elapsedRealtime() - lastOutputAtMs > 150L
+                        // Match ExoPlayer DefaultAudioSink: never trip buffering while hardware AudioTrack still holds PCM.
+                        val curHead = curTrack.playbackHeadPosition.toLong() and 0xFFFFFFFFL
+                        val played = (curHead - headBaseline).coerceAtLeast(0L)
+                        val queued = (writtenFrames - played).coerceAtLeast(0L)
+                        if (!inputEos && audioReadyFlag.get() && !bufferingFlag.get() && queued <= 0L &&
+                            SystemClock.elapsedRealtime() - lastOutputAtMs > 500L
                         ) {
                             NativeLunoPlayer.recordUnderrun(nativeHandle)
                             setBufferingState(true)
@@ -716,6 +729,7 @@ class LunoPlayerEngine(
             var renderedFirst = false
             var pendingOutIdx = -1
             var pendingOutPtsUs = 0L
+            var pendingHeldSinceMs = 0L
 
             fun ensureCodec(): Boolean {
                 val target = surface
@@ -733,6 +747,7 @@ class LunoPlayerEngine(
                             runCatching { codec?.stop(); codec?.release() }
                             codec = null
                             pendingOutIdx = -1
+                            pendingHeldSinceMs = 0L
                         }
                     }
                     if (codec != null) return true
@@ -748,6 +763,7 @@ class LunoPlayerEngine(
                 inputEos = false
                 renderedFirst = false
                 pendingOutIdx = -1
+                pendingHeldSinceMs = 0L
                 return true
             }
 
@@ -757,6 +773,7 @@ class LunoPlayerEngine(
                     if (pendingOutIdx >= 0) {
                         runCatching { codec?.releaseOutputBuffer(pendingOutIdx, false) }
                         pendingOutIdx = -1
+                        pendingHeldSinceMs = 0L
                     }
                     ext.seekTo(seekTarget, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
                     runCatching { codec?.flush() }
@@ -773,20 +790,29 @@ class LunoPlayerEngine(
                 if (!ensureCodec()) continue
                 val c = codec ?: continue
 
-                // If a frame was held because it's >150ms ahead of audio, retry scheduling it via VSYNC first.
+                // If a frame was held (>50ms ahead of audio), retry VSYNC scheduling; force-render after 400ms so video never freezes.
                 if (pendingOutIdx >= 0) {
-                    val renderNs = NativeLunoPlayer.renderTimeNs(nativeHandle, pendingOutPtsUs, false, System.nanoTime())
-                    when {
-                        renderNs == NativeLunoPlayer.FRAME_DROP -> {
-                            c.releaseOutputBuffer(pendingOutIdx, false)
-                            pendingOutIdx = -1
-                        }
-                        renderNs == NativeLunoPlayer.FRAME_WAIT -> {
-                            synchronized(waitLock) { try { waitLock.wait(10L) } catch (_: InterruptedException) { break } }
-                        }
-                        else -> {
-                            c.releaseOutputBuffer(pendingOutIdx, renderNs)
-                            pendingOutIdx = -1
+                    val heldLong = pendingHeldSinceMs > 0L && (SystemClock.elapsedRealtime() - pendingHeldSinceMs) > 400L
+                    if (heldLong && !bufferingFlag.get()) {
+                        c.releaseOutputBuffer(pendingOutIdx, System.nanoTime())
+                        pendingOutIdx = -1
+                        pendingHeldSinceMs = 0L
+                    } else {
+                        val renderNs = NativeLunoPlayer.renderTimeNs(nativeHandle, pendingOutPtsUs, false, System.nanoTime())
+                        when {
+                            renderNs == NativeLunoPlayer.FRAME_DROP -> {
+                                c.releaseOutputBuffer(pendingOutIdx, false)
+                                pendingOutIdx = -1
+                                pendingHeldSinceMs = 0L
+                            }
+                            renderNs == NativeLunoPlayer.FRAME_WAIT -> {
+                                synchronized(waitLock) { try { waitLock.wait(10L) } catch (_: InterruptedException) { break } }
+                            }
+                            else -> {
+                                c.releaseOutputBuffer(pendingOutIdx, renderNs)
+                                pendingOutIdx = -1
+                                pendingHeldSinceMs = 0L
+                            }
                         }
                     }
                 }
@@ -829,6 +855,7 @@ class LunoPlayerEngine(
                             renderNs == NativeLunoPlayer.FRAME_WAIT -> {
                                 pendingOutIdx = outIdx
                                 pendingOutPtsUs = ptsUs
+                                pendingHeldSinceMs = SystemClock.elapsedRealtime()
                                 synchronized(waitLock) { try { waitLock.wait(10L) } catch (_: InterruptedException) { break } }
                             }
                             else -> c.releaseOutputBuffer(outIdx, renderNs)
@@ -983,6 +1010,7 @@ class LunoPlayerEngine(
                         var renderedFirst = false
                         var pendingOutIdx = -1
                         var pendingOutPtsUs = 0L
+                        var pendingHeldSinceMs = 0L
                         while (isActive(myGen) && localRunning.get()) {
                             if (surfaceDirty.getAndSet(false)) {
                                 val next = surface
@@ -997,14 +1025,27 @@ class LunoPlayerEngine(
                                 continue
                             }
                             if (pendingOutIdx >= 0) {
-                                val rNs = NativeLunoPlayer.renderTimeNs(nativeHandle, pendingOutPtsUs, false, System.nanoTime())
-                                when {
-                                    rNs == NativeLunoPlayer.FRAME_DROP -> { runCatching { vc.releaseOutputBuffer(pendingOutIdx, false) }; pendingOutIdx = -1 }
-                                    rNs == NativeLunoPlayer.FRAME_WAIT -> {
-                                        synchronized(waitLock) { try { waitLock.wait(10L) } catch (_: InterruptedException) { break } }
-                                        continue
+                                val heldLong = pendingHeldSinceMs > 0L && (SystemClock.elapsedRealtime() - pendingHeldSinceMs) > 400L
+                                if (heldLong && !bufferingFlag.get()) {
+                                    runCatching { vc.releaseOutputBuffer(pendingOutIdx, System.nanoTime()) }
+                                    pendingOutIdx = -1
+                                    pendingHeldSinceMs = 0L
+                                } else {
+                                    val rNs = NativeLunoPlayer.renderTimeNs(nativeHandle, pendingOutPtsUs, false, System.nanoTime())
+                                    when {
+                                        rNs == NativeLunoPlayer.FRAME_DROP -> {
+                                            runCatching { vc.releaseOutputBuffer(pendingOutIdx, false) }
+                                            pendingOutIdx = -1; pendingHeldSinceMs = 0L
+                                        }
+                                        rNs == NativeLunoPlayer.FRAME_WAIT -> {
+                                            synchronized(waitLock) { try { waitLock.wait(10L) } catch (_: InterruptedException) { break } }
+                                            continue
+                                        }
+                                        else -> {
+                                            runCatching { vc.releaseOutputBuffer(pendingOutIdx, rNs) }
+                                            pendingOutIdx = -1; pendingHeldSinceMs = 0L
+                                        }
                                     }
-                                    else -> { runCatching { vc.releaseOutputBuffer(pendingOutIdx, rNs) }; pendingOutIdx = -1 }
                                 }
                             }
                             val outIdx = try { vc.dequeueOutputBuffer(info, 5_000L) } catch (_: Throwable) { break }
@@ -1025,7 +1066,10 @@ class LunoPlayerEngine(
                                             }
                                         }
                                         rNs == NativeLunoPlayer.FRAME_DROP -> runCatching { vc.releaseOutputBuffer(outIdx, false) }
-                                        rNs == NativeLunoPlayer.FRAME_WAIT -> { pendingOutIdx = outIdx; pendingOutPtsUs = ptsUs }
+                                        rNs == NativeLunoPlayer.FRAME_WAIT -> {
+                                            pendingOutIdx = outIdx; pendingOutPtsUs = ptsUs
+                                            pendingHeldSinceMs = SystemClock.elapsedRealtime()
+                                        }
                                         else -> runCatching { vc.releaseOutputBuffer(outIdx, rNs) }
                                     }
                                     if (audioPair == null && (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
