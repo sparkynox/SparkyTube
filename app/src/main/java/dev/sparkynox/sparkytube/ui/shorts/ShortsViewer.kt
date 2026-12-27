@@ -113,6 +113,7 @@ fun ShortsViewer(nav: NavViewModel, onDownload: (HomeFeedItem) -> Unit, onClose:
 
     // the app going to the background pauses the short, coming back resumes it
     val ctx = LocalContext.current
+    val hostView = androidx.compose.ui.platform.LocalView.current
     var appPaused by remember { mutableStateOf(false) }
     DisposableEffect(ctx) {
         val owner = lifecycleOwnerOf(ctx)
@@ -122,6 +123,12 @@ fun ShortsViewer(nav: NavViewModel, onDownload: (HomeFeedItem) -> Unit, onClose:
         }
         owner?.lifecycle?.addObserver(obs)
         onDispose { owner?.lifecycle?.removeObserver(obs) }
+    }
+    // View.keepScreenOn ORs cleanly with MainActivity's window FLAG_KEEP_SCREEN_ON without clobbering it
+    DisposableEffect(hostView, appPaused) {
+        val prev = hostView.keepScreenOn
+        if (!appPaused) hostView.keepScreenOn = true
+        onDispose { hostView.keepScreenOn = prev }
     }
 
     var muted by remember { mutableStateOf(false) }
