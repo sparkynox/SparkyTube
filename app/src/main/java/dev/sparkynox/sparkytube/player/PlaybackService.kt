@@ -78,8 +78,8 @@ class PlaybackService : MediaSessionService() {
             // to actually begin -- prioritize starting fast over starting
             // "safe" with a large buffer cushion already banked.
             .setPrioritizeTimeOverSizeThresholds(true)
-            // keep the last 20s so small rewinds come from memory, not the network
-            .setBackBuffer(20_000, true)
+            // keep the last 20s (10s in Lite motion) so small rewinds come from memory, not the network
+            .setBackBuffer(if (dev.sparkynox.sparkytube.settings.SettingsPrefs.isLiteMotionEnabled(this)) 10_000 else 20_000, true)
             .build()
 
         LunoFx.init(this)

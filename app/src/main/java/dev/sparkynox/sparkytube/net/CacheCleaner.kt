@@ -14,7 +14,11 @@ object CacheCleaner {
         val app = context.applicationContext
         worker = Thread {
             try {
-                app.cacheDir?.listFiles()?.forEach { it.deleteRecursively() }
+                app.cacheDir?.listFiles()?.forEach { f ->
+                    // Keep Cronet's protocol-only cache (QUIC/HTTP/3 alt-svc & TLS tickets, no media) for faster first connect
+                    if (f.name == "cronet") return@forEach
+                    f.deleteRecursively()
+                }
                 app.externalCacheDir?.listFiles()?.forEach { it.deleteRecursively() }
             } catch (_: Exception) {
             }

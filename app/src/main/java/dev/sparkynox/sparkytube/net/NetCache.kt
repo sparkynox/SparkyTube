@@ -43,13 +43,14 @@ object NetCache {
             .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
             .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
             .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(18, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
     }
 
     private val worker = Executors.newFixedThreadPool(2)
     private val cronetExecutor = Executors.newFixedThreadPool(4)
+    private val prewarmStarted = java.util.concurrent.atomic.AtomicBoolean(false)
 
     @Volatile private var cronet: CronetEngine? = null
     @Volatile private var cronetTried = false
@@ -126,6 +127,25 @@ object NetCache {
     fun init(context: Context) {
         if (appContext != null) return
         appContext = context.applicationContext
+    }
+
+    /** Warms CronetEngine and SimpleCache off the main thread so PlaybackService.onCreate() doesn't block first play. */
+    fun prewarmEngine(context: Context) {
+        init(context)
+        if (!prewarmStarted.compareAndSet(false, true)) return
+        Thread {
+            try {
+                // Cronet's directory is preserved by CacheCleaner, so it can warm immediately without waiting.
+                cronetEngine()
+                getCache()
+            } catch (t: Throwable) {
+                LogRecorder.w(TAG, "prewarmEngine failed", t)
+            }
+        }.apply {
+            name = "net-prewarm"
+            isDaemon = true
+            start()
+        }
     }
 
     private fun getCache(): SimpleCache? {
@@ -212,7 +232,8 @@ object NetCache {
     // how much of the start of the next video to grab, scaled to the measured speed
     private fun prefetchBytes(): Long {
         val bps = NativeNet.bytesPerSecond()
-        if (bps <= 0) return 768L * 1024
+        if (bps <= 0) return 512L * 1024
+        if (bps <= 200_000L) return 192L * 1024
         return (bps * 3).coerceIn(384L * 1024, 2L * 1024 * 1024)
     }
 
@@ -221,6 +242,12 @@ object NetCache {
         val ctx = appContext ?: return
         if (stream.isHls || stream.isLive) return
         val urls = listOfNotNull(stream.url, stream.defaultAudioUrl)
+        val bps = NativeNet.bytesPerSecond()
+        if (bps in 1..100_000L) {
+            for (u in urls) if (u.startsWith("http") && !u.contains(".m3u8")) warm(u)
+            LogRecorder.d(TAG, "prefetch bytes skipped (slow net ${bps / 1024} KB/s)")
+            return
+        }
         val len = prefetchBytes()
         for (u in urls) {
             if (!u.startsWith("http") || u.contains(".m3u8")) continue
@@ -240,7 +267,7 @@ object NetCache {
                 }
             }
         }
-        LogRecorder.d(TAG, "prefetch ${len / 1024} KB x${urls.size} (net ${NativeNet.bytesPerSecond() / 1024} KB/s)")
+        LogRecorder.d(TAG, "prefetch ${len / 1024} KB x${urls.size} (net ${bps / 1024} KB/s)")
     }
 
     /**

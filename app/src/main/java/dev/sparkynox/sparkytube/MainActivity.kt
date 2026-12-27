@@ -5350,8 +5350,13 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         if (duration <= 0) return
 
         val remaining = duration - position
+        val bps = dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond()
+        val slowNet = bps in 1..200_000L
+        if (controller.playbackState != androidx.media3.common.Player.STATE_READY) return
+        // Avoid stealing bandwidth from the active video on slow links until it has a healthy cushion ahead
+        if (slowNet && remaining > 30_000 && controller.bufferedPosition - position < 15_000) return
         // warm the next one a few seconds after start too, so Next in the notification / lock screen starts right away
-        if (remaining > 45_000 && position < 6_000) return
+        if (remaining > 45_000 && position < (if (slowNet) 15_000 else 6_000)) return
 
         if (composeNav() && browseMode == BrowseMode.YOUTUBE) {
             val nextId = nav.nextVideo()?.videoId

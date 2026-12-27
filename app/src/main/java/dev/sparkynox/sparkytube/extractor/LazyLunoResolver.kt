@@ -303,7 +303,21 @@ object LazyLunoResolver {
 
         val dataSaver = SettingsPrefs.isDataSaverEnabled(ctx)
         val measuredBps = dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond()
-        val isSlowNet = measuredBps in 1..350_000L
+        val isSlowNet = if (measuredBps > 0L) {
+            measuredBps <= 350_000L
+        } else {
+            val cm = runCatching {
+                ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            }.getOrNull()
+            val caps = cm?.let { runCatching { it.getNetworkCapabilities(it.activeNetwork) }.getOrNull() }
+            val downKbps = caps?.linkDownstreamBandwidthKbps ?: 0
+            downKbps in 1..2800 || (
+                caps != null &&
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                    !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+                    SettingsPrefs.isLiteMotionEnabled(ctx)
+                )
+        }
         val wanted = StreamExtractor.preferredQualityTarget()
         // Always keep all extracted resolutions in the picker so users can manually pick 360p+ even with Data Saver on;
         // pickSmartQuality() still starts playback at the lowest quality when Data Saver is enabled.

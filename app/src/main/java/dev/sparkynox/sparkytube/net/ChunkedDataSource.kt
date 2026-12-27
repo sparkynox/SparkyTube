@@ -59,14 +59,12 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
         return true
     }
 
-    // starts tiny so the first bytes show up right away, then grows. every seek starts the ramp again
+    // Start at 128 KB so MP4 headers (ftyp+moov) and the first keyframe arrive in one round-trip, then ramp up.
     private fun chunkSize(): Long = minOf(cap, when (counter) {
-        0 -> 32L * 1024
-        1 -> 48L * 1024
-        2 -> 64L * 1024
-        3 -> 128L * 1024
-        4 -> 256L * 1024
-        5 -> 512L * 1024
+        0 -> 128L * 1024
+        1 -> 256L * 1024
+        2 -> 512L * 1024
+        3 -> 1024L * 1024
         else -> CHUNK
     })
 
@@ -113,9 +111,9 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
         if (length == 0) return 0
         if (pos >= end) return C.RESULT_END_OF_INPUT
         if (pos >= chunkEnd) {
-            // slow line (50-300 KB/s): keep chunks small (~1.5s of data, down to 64 KB) so playback doesn't stall
+            // slow line (50-300 KB/s): scale chunks to ~1.5s of data, floored at 128 KB to avoid excessive RTT churn
             val speed = (pos - chunkFrom) * 1000 / maxOf(1L, System.currentTimeMillis() - chunkAt)
-            cap = (speed * 3 / 2).coerceIn(64L * 1024, CHUNK)
+            cap = (speed * 3 / 2).coerceIn(128L * 1024, CHUNK)
             reopen()
         }
         val want = minOf(length.toLong(), chunkEnd - pos).toInt()
