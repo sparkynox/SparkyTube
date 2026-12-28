@@ -74,6 +74,18 @@ class PlaybackService : MediaSessionService() {
 
         @Volatile private var codecsWarmed = false
 
+        // Keeps the foreground notification pinned while resolving next video or buffering on slow networks.
+        @Volatile var isResolvingNext = false
+            private set
+
+        // True only in the gap before playOnController sets the new MediaItem, preventing stray play() on the finished video.
+        @Volatile var isWaitingForNextResolve = false
+
+        fun setResolvingNext(resolving: Boolean) {
+            isResolvingNext = resolving
+            if (!resolving) isWaitingForNextResolve = false
+        }
+
         // set by MainActivity, the notification / lock screen Next and Previous buttons end up here
         var onSkipNext: (() -> Unit)? = null
         var onSkipPrevious: (() -> Unit)? = null
@@ -211,6 +223,10 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun isCommandAvailable(command: Int) = command in skipCommands || super.isCommandAvailable(command)
+        override fun play() {
+            if (isWaitingForNextResolve) return
+            super.play()
+        }
         override fun seekToNext() { onSkipNext?.invoke() }
         override fun seekToNextMediaItem() { onSkipNext?.invoke() }
         override fun seekToPrevious() { onSkipPrevious?.invoke() }
@@ -573,9 +589,21 @@ class PlaybackService : MediaSessionService() {
         return mediaSession
     }
 
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        val p = player
+        // Keep the playback notification pinned in foreground across next-video resolution and slow-network buffering.
+        val keepForeground = isResolvingNext || (
+            p != null &&
+                p.currentMediaItem != null &&
+                p.playWhenReady &&
+                (p.playbackState == Player.STATE_BUFFERING || p.playbackState == Player.STATE_READY)
+            )
+        super.onUpdateNotification(session, startInForegroundRequired || keepForeground)
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         val exoPlayer = player
-        if (exoPlayer == null || !exoPlayer.isPlaying) {
+        if (exoPlayer == null || (!exoPlayer.isPlaying && !isResolvingNext)) {
             stopSelf()
         }
         super.onTaskRemoved(rootIntent)

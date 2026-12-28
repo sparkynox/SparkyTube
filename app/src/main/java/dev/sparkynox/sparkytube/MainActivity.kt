@@ -636,6 +636,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         qualityAuto.onBufferingChanged(playbackState == Player.STATE_BUFFERING)
                         if (playbackState == Player.STATE_READY) {
+                            dev.sparkynox.sparkytube.player.PlaybackService.setResolvingNext(false)
+                            dev.sparkynox.sparkytube.player.LoadingNotification.clearPendingUpdate()
                             netRetryCount = 0
                             val cReady = mediaController
                             if (cReady != null && pendingSeekMs >= 3_000L && pendingSeekForId == controllerVideoId) {
@@ -2410,10 +2412,13 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         advancePendingAt = android.os.SystemClock.elapsedRealtime()
         autoStartedAt = advancePendingAt
         dev.sparkynox.sparkytube.player.PlaybackService.cancelPendingSwitch()
-        // the finished video stays loaded while the next one resolves, a tap on play in that gap restarted it
+        dev.sparkynox.sparkytube.player.PlaybackService.setResolvingNext(true)
+        dev.sparkynox.sparkytube.player.PlaybackService.isWaitingForNextResolve = true
+        dev.sparkynox.sparkytube.player.LoadingNotification.show(this, next.title, videoId = id, isNext = true)
+        // Pause (not clearMediaItems) so PlaybackService never drops foreground state or hides the notification.
         mediaController?.let {
             userInitiatedPause = false
-            it.clearMediaItems()
+            it.pause()
         }
         val wasVisible = nav.watchVisible
         openVideo(id, next.title, next.playlistId, auto = true)
@@ -3425,6 +3430,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private fun playOnController(streamUrl: String, title: String, isHls: Boolean, startPositionMs: Long = 0L, audioUrl: String? = null, videoId: String? = null) {
         playStartedAt = android.os.SystemClock.elapsedRealtime()
         dev.sparkynox.sparkytube.player.PlaybackService.cancelPendingSwitch()
+        dev.sparkynox.sparkytube.player.PlaybackService.isWaitingForNextResolve = false
+        dev.sparkynox.sparkytube.player.LoadingNotification.clearPendingUpdate()
         if (videoId != null && videoId == controllerVideoId) {
             isResolving = false
             binding.loadingSpinner.visibility = View.GONE
@@ -4340,6 +4347,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             resolveGeneration++
             isResolving = false
             binding.loadingSpinner.visibility = View.GONE
+            dev.sparkynox.sparkytube.player.PlaybackService.setResolvingNext(false)
             dev.sparkynox.sparkytube.player.LoadingNotification.cancel(this)
             if (isNativePlaybackActive) stopNativePlayback()
             nav.closeWatch()
@@ -4737,7 +4745,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         if (sponsorSegmentsFetchedForVideoId != videoId) fetchSponsorSegmentsForCurrentVideo(videoId)
 
         isResolving = true
-        dev.sparkynox.sparkytube.player.LoadingNotification.show(this, fallbackTitle)
+        val isAdvancing = advancePendingAt > 0L && android.os.SystemClock.elapsedRealtime() - advancePendingAt < 20_000L
+        dev.sparkynox.sparkytube.player.PlaybackService.setResolvingNext(true)
+        dev.sparkynox.sparkytube.player.LoadingNotification.show(this, fallbackTitle, videoId = videoId, isNext = isAdvancing)
         binding.loadingSpinner.visibility = if (composeNav()) View.GONE else View.VISIBLE
         // Snapshot the generation for THIS call -- if resolveGeneration
         // has moved on by the time the async resolve below finishes
@@ -4765,6 +4775,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             if (myGeneration == resolveGeneration && viaNav && nav.watchId != videoId) {
                 // closed while it was extracting: close means close, nothing starts on screen afterwards
                 dev.sparkynox.sparkytube.logs.LogRecorder.d("Player", "closed during extraction, dropping $videoId")
+                dev.sparkynox.sparkytube.player.PlaybackService.setResolvingNext(false)
                 dev.sparkynox.sparkytube.player.LoadingNotification.cancel(this@MainActivity)
                 return@launch
             }
@@ -4779,6 +4790,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             }
 
             if (resolved == null) {
+                dev.sparkynox.sparkytube.player.PlaybackService.setResolvingNext(false)
                 dev.sparkynox.sparkytube.player.LoadingNotification.cancel(this@MainActivity)
                 // Extraction failed. YouTube's own player is permanently
                 // blocked from loading real stream data (googlevideo.com is
@@ -5081,6 +5093,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             }
         }
         dev.sparkynox.sparkytube.player.PlaybackService.cancelPendingSwitch()
+        dev.sparkynox.sparkytube.player.PlaybackService.setResolvingNext(false)
+        dev.sparkynox.sparkytube.player.LoadingNotification.cancel(this)
         musicRevealFallbackRunnable?.let { pollHandler.removeCallbacks(it) }
         musicRevealFallbackRunnable = null
         pendingPlay = null

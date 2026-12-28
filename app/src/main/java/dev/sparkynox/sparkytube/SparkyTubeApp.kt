@@ -22,7 +22,7 @@ class SparkyTubeApp : Application(), ImageLoaderFactory {
             .memoryCache {
                 MemoryCache.Builder(this)
                     // Tighter thumbnail cache than Coil's 25% heap default so 2 GB devices keep headroom.
-                    .maxSizePercent(this, if (lite) 0.10 else 0.18)
+                    .maxSizePercent(if (lite) 0.10 else 0.18)
                     .build()
             }
             // RGB_565 cuts decoded thumbnail bitmap RAM in half on Lite-mode / low-RAM devices.
