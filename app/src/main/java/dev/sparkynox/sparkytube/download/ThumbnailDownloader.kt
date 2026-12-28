@@ -24,7 +24,7 @@ import java.util.concurrent.TimeUnit
  */
 object ThumbnailDownloader {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val http = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
+    private val http = dev.sparkynox.sparkytube.net.SharedHttp.builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
     private val SIZES = listOf("maxresdefault", "sddefault", "hqdefault", "mqdefault")
 
     fun save(ctx: Context, videoId: String, title: String) {

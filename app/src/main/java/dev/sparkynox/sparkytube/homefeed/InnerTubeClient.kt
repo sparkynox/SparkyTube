@@ -46,12 +46,7 @@ object InnerTubeClient {
 
     private const val TAG = "InnerTube"
 
-    private val http = OkHttpClient.Builder()
-        .connectionPool(okhttp3.ConnectionPool(6, 5, TimeUnit.MINUTES))
-        .dispatcher(okhttp3.Dispatcher().apply {
-            maxRequests = 32
-            maxRequestsPerHost = 12
-        })
+    private val http = dev.sparkynox.sparkytube.net.SharedHttp.builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)

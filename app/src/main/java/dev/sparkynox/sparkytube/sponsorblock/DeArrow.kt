@@ -24,7 +24,7 @@ object DeArrow {
     private val EMPTY = Branding(null, null)
 
     private val http by lazy {
-        OkHttpClient.Builder()
+        dev.sparkynox.sparkytube.net.SharedHttp.builder()
             .connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(5, TimeUnit.SECONDS)
             .build()

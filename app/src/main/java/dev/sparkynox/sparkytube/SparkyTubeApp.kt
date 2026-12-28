@@ -1,9 +1,53 @@
 package dev.sparkynox.sparkytube
 
 import android.app.Application
+import android.content.ComponentCallbacks2
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.memory.MemoryCache
 import com.google.android.material.color.DynamicColors
+import dev.sparkynox.sparkytube.extractor.PoTokenService
+import dev.sparkynox.sparkytube.net.SharedHttp
+import dev.sparkynox.sparkytube.settings.SettingsPrefs
 
-class SparkyTubeApp : Application() {
+class SparkyTubeApp : Application(), ImageLoaderFactory {
+
+    @Volatile private var coilLoader: ImageLoader? = null
+
+    override fun newImageLoader(): ImageLoader {
+        val lite = SettingsPrefs.isLiteMotionEnabled(this)
+        return ImageLoader.Builder(this)
+            // Share SparkyTube's single OkHttp pool instead of letting Coil allocate a separate one.
+            .okHttpClient { SharedHttp.base }
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    // Tighter thumbnail cache than Coil's 25% heap default so 2 GB devices keep headroom.
+                    .maxSizePercent(this, if (lite) 0.10 else 0.18)
+                    .build()
+            }
+            // RGB_565 cuts decoded thumbnail bitmap RAM in half on Lite-mode / low-RAM devices.
+            .allowRgb565(lite)
+            .respectCacheHeaders(false)
+            .build()
+            .also { coilLoader = it }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        ) {
+            coilLoader?.memoryCache?.trimMemory(level)
+            SharedHttp.evictIdle()
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE) {
+                PoTokenService.trimIdle()
+            }
+        }
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
+            coilLoader?.memoryCache?.clear()
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         // the helper process of the panic wipe must stay empty, it deletes the app data
@@ -24,11 +68,14 @@ class SparkyTubeApp : Application() {
         Thread.setDefaultUncaughtExceptionHandler(dev.sparkynox.sparkytube.logs.CrashHandler(this))
         dev.sparkynox.sparkytube.logs.NativeCrash.install(this)
 
-        // empty the cache folders on every start (before anything opens the media cache)
+        // empty temporary cache folders on start (media_cache + cronet are preserved)
         dev.sparkynox.sparkytube.net.CacheCleaner.start(this)
-        // like Echo: the slow one-time work (visitorData, PO token) happens a moment after start, off the play path
-        val prewarmDelay = if (dev.sparkynox.sparkytube.settings.SettingsPrefs.isLiteMotionEnabled(this)) 4500L else 2000L
-        android.os.Handler(mainLooper).postDelayed({ dev.sparkynox.sparkytube.extractor.LazyLunoResolver.prewarm(this) }, prewarmDelay)
+        // On Lite devices, avoid spawning a second hidden BotGuard WebView on cold start when QuickJS is broken.
+        val lite = SettingsPrefs.isLiteMotionEnabled(this)
+        if (!lite || !PoTokenService.quickJsUnavailable(this)) {
+            val prewarmDelay = if (lite) 4500L else 2000L
+            android.os.Handler(mainLooper).postDelayed({ dev.sparkynox.sparkytube.extractor.LazyLunoResolver.prewarm(this) }, prewarmDelay)
+        }
 
         dev.sparkynox.sparkytube.net.RemoteConfig.init(this)
         dev.sparkynox.sparkytube.net.NetCache.init(this)
@@ -49,36 +96,26 @@ class SparkyTubeApp : Application() {
         dev.sparkynox.sparkytube.lunokit.ambient.AmbientPrefs.init(this)
 
         // before any activity exists, so the very first screen already has the right colors
-        dev.sparkynox.sparkytube.settings.SettingsPrefs.applyThemeMode(this)
+        SettingsPrefs.applyThemeMode(this)
 
         // background check for new versions + developer messages (every ~6h, only on network)
         dev.sparkynox.sparkytube.update.UpdateManager.schedule(this)
 
         // refresh the ad/tracker lists in the background on app start (version.json check, tiny when unchanged)
-        if (dev.sparkynox.sparkytube.settings.SettingsPrefs.isBlocklistAutoUpdateEnabled(this)) {
+        if (SettingsPrefs.isBlocklistAutoUpdateEnabled(this)) {
             dev.sparkynox.sparkytube.adblock.BlocklistUpdater.schedule(this)
         }
 
-        // Nothing else heavy here on purpose — AdBlockEngine loads its JSON
-        // lazily the first time MainActivity spins up the WebView.
+        // Nothing else heavy here on purpose — AdBlockEngine loads native rules lazily on first WebView check.
 
-        // Dynamic Color (Android 12+ Material You): maps the system
-        // wallpaper's palette onto colorPrimary/colorSecondary/etc at
-        // runtime. Off by default -- SparkyTube has its own red brand
-        // accent (see @color/accent in themes.xml) that most people
-        // associate with the app, so this only applies if the user
-        // explicitly opts in from Settings > Appearance. No-op below
-        // API 31 or when the toggle is off.
-        if (dev.sparkynox.sparkytube.settings.SettingsPrefs.isDynamicColorEnabled(this)) {
+        if (SettingsPrefs.isDynamicColorEnabled(this)) {
             DynamicColors.applyToActivitiesIfAvailable(this)
         }
 
-        // InnerTubeX: building the client is cheap, the player-config/cipher warm-up runs on its own
-        // background scope. only when it can actually be used (selected method or fallback on)
-        val settings = dev.sparkynox.sparkytube.settings.SettingsPrefs
-        val itxSelected = settings.getExtractorMethod(this) ==
-            dev.sparkynox.sparkytube.settings.SettingsPrefs.ExtractorMethod.INNERTUBEX
-        if (itxSelected || settings.isInnerTubeXFallbackEnabled(this)) {
+        // Only pre-warm InnerTubeX (Ktor + QuickJS) when it is the selected primary extractor;
+        // fallback mode initializes lazily only if LazyLuno ever needs it.
+        val itxSelected = SettingsPrefs.getExtractorMethod(this) == SettingsPrefs.ExtractorMethod.INNERTUBEX
+        if (itxSelected) {
             Thread { dev.sparkynox.sparkytube.extractor.InnerTubeXResolver.init(this) }.start()
         }
     }

@@ -9,7 +9,7 @@ import java.util.concurrent.TimeUnit
 
 // our own yt-dlp servers
 object LazyAria {
-    private val http = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS)
+    private val http = dev.sparkynox.sparkytube.net.SharedHttp.builder().connectTimeout(8, TimeUnit.SECONDS)
         // yt-dlp on half a core takes a while to answer the first time, but don't stall fallback to NewPipe too long
         .readTimeout(30, TimeUnit.SECONDS).callTimeout(35, TimeUnit.SECONDS).build()
 

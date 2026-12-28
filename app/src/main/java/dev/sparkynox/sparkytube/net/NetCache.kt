@@ -38,16 +38,9 @@ object NetCache {
     @Volatile private var cache: SimpleCache? = null
     private val cacheLock = Any()
 
-    // one client for all playback, keeps connections to googlevideo alive between videos and during seamless quality swaps
+    // Shares SharedHttp's pool/dispatcher so playback and API calls reuse warm HTTP/2 sockets with fewer threads.
     private val client: OkHttpClient by lazy {
-        val dispatcher = okhttp3.Dispatcher().apply {
-            maxRequests = 32
-            maxRequestsPerHost = 12
-        }
-        OkHttpClient.Builder()
-            .dispatcher(dispatcher)
-            .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
-            .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+        SharedHttp.builder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(18, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)

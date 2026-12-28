@@ -66,7 +66,7 @@ object UpdateManager {
     @Volatile var messages: List<Message> = emptyList()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val http = OkHttpClient.Builder()
+    private val http = dev.sparkynox.sparkytube.net.SharedHttp.builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)

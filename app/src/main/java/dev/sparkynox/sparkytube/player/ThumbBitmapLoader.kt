@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit
 @androidx.annotation.OptIn(UnstableApi::class)
 class ThumbBitmapLoader : BitmapLoader {
     private val pool = MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(2))
-    private val http = OkHttpClient.Builder()
+    private val http = dev.sparkynox.sparkytube.net.SharedHttp.builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
         .build()

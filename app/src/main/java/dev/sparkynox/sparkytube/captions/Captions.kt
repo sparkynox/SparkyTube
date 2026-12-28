@@ -42,7 +42,7 @@ object Captions {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val main = Handler(Looper.getMainLooper())
-    private val http by lazy { OkHttpClient() }
+    private val http by lazy { dev.sparkynox.sparkytube.net.SharedHttp.base }
     private var cues: List<Cue> = emptyList()
     private var transcriptTrackIndex = -1
     private var job: Job? = null

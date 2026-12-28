@@ -9,7 +9,7 @@ import java.util.concurrent.TimeUnit
 // LazyLuno is the C++ extractor in cpp/lazyluno. it has no network code of its own, every request it
 // wants goes through request() below, so TLS, DNS and timeouts all come from OkHttp
 object LazyLunoNet {
-    private val base = OkHttpClient.Builder().followRedirects(true).build()
+    private val base = dev.sparkynox.sparkytube.net.SharedHttp.builder().followRedirects(true).build()
 
     private val clients = java.util.concurrent.ConcurrentHashMap<Pair<Int, Int>, OkHttpClient>()
 

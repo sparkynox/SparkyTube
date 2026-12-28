@@ -2686,7 +2686,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         })
 
         dev.sparkynox.sparkytube.settings.YouTubeTheme.apply(this)
-        webView.loadUrl(HOME_URL)
+        if (!composeNav()) {
+            webView.loadUrl(HOME_URL)
+        }
         pollHandler.post(urlPollRunnable)
 
         handleSendIntent(intent)
@@ -3597,11 +3599,18 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastWebViewRebuild < 5_000) return
         lastWebViewRebuild = now
+        val wasVisible = webView.visibility == View.VISIBLE
         val url = webView.url?.takeIf { it.startsWith("http") }
         binding.webViewContainer.removeView(webView)
         webView.destroy()
         setupWebView()
-        webView.loadUrl(url ?: "about:blank")
+        if (composeNav() && !wasVisible) {
+            webView.visibility = View.INVISIBLE
+            webView.onPause()
+            webView.loadUrl("about:blank")
+        } else {
+            webView.loadUrl(url ?: "about:blank")
+        }
         dev.sparkynox.sparkytube.logs.LogRecorder.i("WebView", "rebuilt after the renderer died")
     }
 
@@ -3619,7 +3628,11 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         // keep the page's renderer process alive while the app is in the background, otherwise Android
         // can kill it and the hidden history player dies with it
         if (android.os.Build.VERSION.SDK_INT >= 26) {
-            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            val hidden = composeNav()
+            webView.setRendererPriorityPolicy(
+                if (hidden) WebView.RENDERER_PRIORITY_WAIVED else WebView.RENDERER_PRIORITY_IMPORTANT,
+                hidden,
+            )
         }
 
         webView.settings.apply {
@@ -4034,12 +4047,19 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     private fun showComposeHost() {
         ensureComposeHost()
-        // a Short or channel page may still be playing in the WebView, stop it before hiding
+        // a Short or channel page may still be playing in the WebView, stop it and free its page memory
         if (webView.visibility == View.VISIBLE) {
             webView.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){v.pause()})", null)
+            if (composeNav() && !loginInProgress) {
+                webView.loadUrl("about:blank")
+            }
         }
         binding.nativeHomeFeedCompose.visibility = View.VISIBLE
         webView.visibility = View.INVISIBLE
+        webView.onPause()
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
+        }
     }
 
     // Shorts and channel pages are YouTube's own mobile pages (real HTML5 player, subscribe, tabs).
@@ -4503,6 +4523,11 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private fun hideNativeHomeFeed() {
         binding.nativeHomeFeedCompose.visibility = View.GONE
         webView.visibility = View.VISIBLE
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+        }
+        webView.onResume()
+        webView.resumeTimers()
     }
 
     /**
@@ -5450,7 +5475,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         dev.sparkynox.sparkytube.logs.CrashNotice.showIfAny(this)
         reopenForcedUpdate()
         super.onResume()
-        webView.onResume()
+        val webActive = !composeNav() || webView.visibility == View.VISIBLE
+        if (webActive) webView.onResume()
+        // resumeTimers() is global across all WebViews (including BotGuard fallback); keep it running while active.
         webView.resumeTimers()
         syncWatchPage()
         // Reconcile player container parent, mini-bar visibility, and watch page if anything drifted.
@@ -5467,7 +5494,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         if (dev.sparkynox.sparkytube.plugins.PluginStore.dirty) {
             dev.sparkynox.sparkytube.plugins.PluginStore.dirty = false
             dev.sparkynox.sparkytube.plugins.NativePlugins.start(this, pluginHost)
-            if (!isNativePlaybackActive) webView.reload()
+            if (!isNativePlaybackActive && webActive) webView.reload()
         }
         // Picks up a Data Saver toggle flipped on the Settings screen
         // while this Activity was paused (Settings is a separate

@@ -35,7 +35,7 @@ object NewPipeSearch {
     private fun yt() = ServiceList.YouTube
 
     private val sugClient by lazy {
-        okhttp3.OkHttpClient.Builder()
+        dev.sparkynox.sparkytube.net.SharedHttp.builder()
             .connectTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(3, java.util.concurrent.TimeUnit.SECONDS)
             .build()

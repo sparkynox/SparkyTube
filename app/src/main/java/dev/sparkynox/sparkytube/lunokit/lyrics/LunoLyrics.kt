@@ -42,7 +42,7 @@ object LunoLyrics {
     private const val BETTER = "https://lyrics-api.boidu.dev/getLyrics"
     private const val UA = "SparkyTube/2.3 (https://github.com/sparkynox/SparkyTube)"
 
-    private val http = OkHttpClient.Builder()
+    private val http = dev.sparkynox.sparkytube.net.SharedHttp.builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .build()

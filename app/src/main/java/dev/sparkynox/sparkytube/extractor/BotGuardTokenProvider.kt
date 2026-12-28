@@ -46,7 +46,7 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
 
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
-    private val http = OkHttpClient.Builder()
+    private val http = dev.sparkynox.sparkytube.net.SharedHttp.builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
@@ -382,9 +382,15 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
         main.postDelayed(destroyer, IDLE_MS)
     }
 
+    /** Immediately releases the BotGuard WebView/QuickJS engine if no mint is currently running. */
+    fun trimIdle() {
+        main.removeCallbacks(destroyer)
+        main.post(destroyer)
+    }
+
     private companion object {
         const val TAG = "PoToken"
-        const val IDLE_MS = 120_000L
+        const val IDLE_MS = 30_000L
         const val REQUEST_KEY = "O43z0dpjhgX20SCx4KAo"
         const val API_KEY = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw"
         const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +

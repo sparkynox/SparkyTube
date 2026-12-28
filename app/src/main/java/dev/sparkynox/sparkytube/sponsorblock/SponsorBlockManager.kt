@@ -43,7 +43,7 @@ object SponsorBlockManager {
     // what the seek bar draws for the current video (set by MainActivity, read by PlayerControls)
     var shown by mutableStateOf<List<Segment>>(emptyList())
 
-    private val client = OkHttpClient.Builder()
+    private val client = dev.sparkynox.sparkytube.net.SharedHttp.builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
         .build()

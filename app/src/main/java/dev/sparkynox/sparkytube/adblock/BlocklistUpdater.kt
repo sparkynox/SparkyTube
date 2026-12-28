@@ -72,7 +72,7 @@ object BlocklistUpdater {
     enum class Outcome { UPDATED, UP_TO_DATE, SKIPPED }
 
     private val client by lazy {
-        OkHttpClient.Builder()
+        dev.sparkynox.sparkytube.net.SharedHttp.builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .build()

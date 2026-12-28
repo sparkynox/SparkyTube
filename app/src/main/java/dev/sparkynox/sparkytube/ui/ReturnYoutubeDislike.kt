@@ -13,7 +13,7 @@ object ReturnYouTubeDislike {
 
     data class Votes(val likes: Long, val dislikes: Long)
 
-    private val client = OkHttpClient.Builder()
+    private val client = dev.sparkynox.sparkytube.net.SharedHttp.builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
         .build()

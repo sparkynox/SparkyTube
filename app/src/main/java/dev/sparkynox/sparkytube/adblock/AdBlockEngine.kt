@@ -104,8 +104,23 @@ class AdBlockEngine private constructor(
         return false
     }
 
+    @Volatile private var appContext: Context? = null
+    @Volatile private var nativeLoaded = false
+
+    private fun ensureNativeLoaded() {
+        if (nativeLoaded) return
+        val ctx = appContext ?: return
+        synchronized(this) {
+            if (nativeLoaded) return
+            runCatching { HostIndex.init(ctx) }
+            runCatching { NativeFilter.init(ctx) }
+            nativeLoaded = true
+        }
+    }
+
     // the request-aware entry point: domain list, then the EasyList rule engine, then the hand-written rules
     fun shouldBlockRequest(url: String, pageUrl: String?, accept: String?, isMainFrame: Boolean): Boolean {
+        ensureNativeLoaded()
         if (!isMainFrame && NativeFilter.ready) {
             // the hidden history player's own stats calls must always get through
             val historyPing = historyPlayerActive && url.contains("/api/stats/")
@@ -141,7 +156,10 @@ class AdBlockEngine private constructor(
 
     // a.b.example.com is blocked if a.b.example.com, b.example.com or example.com is in the list.
     // the ~54k hosts live in a memory mapped file, see HostIndex
-    fun isHostBlocked(host: String): Boolean = HostIndex.blocked(host)
+    fun isHostBlocked(host: String): Boolean {
+        ensureNativeLoaded()
+        return HostIndex.blocked(host)
+    }
 
     // hosts in a piece of text (a plugin's js/css) that are on the block lists
     fun findBlockedHosts(text: String, limit: Int = 5): List<String> {
@@ -236,15 +254,13 @@ class AdBlockEngine private constructor(
                     BufferedReader(InputStreamReader(stream)).readText()
                 }
                 val obj = JSONObject(json)
-                HostIndex.init(context)
-                NativeFilter.init(context)
                 AdBlockEngine(
                     adDomains = obj.getJSONArray("adDomains").toStringList(),
                     youtubeAdPaths = obj.getJSONArray("youtubeAdPaths").toStringList(),
                     youtubeAdParamHints = obj.getJSONArray("youtubeAdParamHints").toStringList(),
                     trackingDomains = obj.getJSONArray("trackingDomains").toStringList(),
                     dataSaverPaths = obj.optJSONArray("dataSaverPaths")?.toStringList() ?: emptyList()
-                )
+                ).also { it.appContext = context.applicationContext }
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to load blocklist.json, falling back to minimal built-in list", e)
                 AdBlockEngine(

@@ -754,10 +754,9 @@ object StreamExtractor {
  * reuses connections to the same host automatically and speaks HTTP/2,
  * so back-to-back calls to googlevideo/youtube domains land way faster.
  */
-private val sharedHttpClient = okhttp3.OkHttpClient.Builder()
+private val sharedHttpClient = dev.sparkynox.sparkytube.net.SharedHttp.builder()
     .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
     .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
-    .connectionPool(okhttp3.ConnectionPool(8, 5, java.util.concurrent.TimeUnit.MINUTES))
     .build()
 
 /** Minimal blocking Downloader impl required by NewPipeExtractor. */

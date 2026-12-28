@@ -14,7 +14,7 @@ object Telemetry {
     const val PANEL = "https://zlsgs4p8tf.apps.bot-hosting.cloud"
 
     val ready get() = !PANEL.contains("dummyapi.com")
-    val http = OkHttpClient()
+    val http = dev.sparkynox.sparkytube.net.SharedHttp.base
     private var startedAt = 0L
     private var lastVideo = ""
 

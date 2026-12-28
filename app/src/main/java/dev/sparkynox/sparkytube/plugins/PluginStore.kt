@@ -50,7 +50,7 @@ object PluginStore {
     // set when a plugin was installed/toggled, MainActivity reloads the page once
     @Volatile var dirty = false
 
-    private val http = OkHttpClient.Builder()
+    private val http = dev.sparkynox.sparkytube.net.SharedHttp.builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .build()

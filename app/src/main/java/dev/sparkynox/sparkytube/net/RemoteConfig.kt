@@ -47,7 +47,7 @@ object RemoteConfig {
         private set
 
     private val client by lazy {
-        OkHttpClient.Builder()
+        SharedHttp.builder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .build()

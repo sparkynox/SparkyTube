@@ -41,7 +41,7 @@ object AiSlopBlocklist {
     )
 
     private val http by lazy {
-        OkHttpClient.Builder()
+        dev.sparkynox.sparkytube.net.SharedHttp.builder()
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .build()

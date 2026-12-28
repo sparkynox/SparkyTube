@@ -33,7 +33,7 @@ object PoTokenService {
     @Volatile private var token: String? = null
     @Volatile private var until = 0L
 
-    private val http = OkHttpClient.Builder()
+    private val http = dev.sparkynox.sparkytube.net.SharedHttp.builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
@@ -43,6 +43,17 @@ object PoTokenService {
         val v = visitorData
         val t = token
         return if (v != null && t != null && System.currentTimeMillis() < until) v to t else null
+    }
+
+    /** Releases any idle BotGuard WebView/QuickJS engine immediately on memory pressure. */
+    fun trimIdle() {
+        provider?.trimIdle()
+    }
+
+    /** True when QuickJS is marked broken so warming would spin up a second WebView. */
+    fun quickJsUnavailable(context: Context): Boolean {
+        val prefs = context.getSharedPreferences("sparky_potoken", Context.MODE_PRIVATE)
+        return prefs.getLong("quick_broken_until", 0L) > System.currentTimeMillis()
     }
 
     /** Starts the attestation if there is no valid token. Returns right away. */
