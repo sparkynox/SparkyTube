@@ -82,6 +82,7 @@ object SettingsPrefs {
     private const val KEY_HOME_CARD_STYLE = "home_card_style"
     private const val KEY_NAV_BAR_STYLE = "nav_bar_style"
     private const val KEY_LITE_MOTION = "lite_motion"
+    private const val KEY_RESTORE_LAST_SESSION = "restore_last_session"
 
     @Volatile
     private var migrated = false
@@ -678,6 +679,13 @@ object SettingsPrefs {
     fun isLiteMotionEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_LITE_MOTION, false)
     fun setLiteMotionEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_LITE_MOTION, enabled).apply(); UiPrefs.liteMotion = enabled
+    }
+
+    /** Reopen the last watched video/queue/music mode on launch after closing or crashing (default off). */
+    fun isRestoreLastSessionEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_RESTORE_LAST_SESSION, false)
+    fun setRestoreLastSessionEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_RESTORE_LAST_SESSION, enabled).apply()
     }
 }
 

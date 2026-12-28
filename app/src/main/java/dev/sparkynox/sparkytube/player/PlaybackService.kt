@@ -22,6 +22,7 @@ import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -70,6 +71,8 @@ class PlaybackService : MediaSessionService() {
 
         /** Set once if the device refuses a second simultaneous hardware codec (e.g. tight budget SoCs). */
         @Volatile private var dualDecoderBlocked = false
+
+        @Volatile private var codecsWarmed = false
 
         // set by MainActivity, the notification / lock screen Next and Previous buttons end up here
         var onSkipNext: (() -> Unit)? = null
@@ -247,6 +250,26 @@ class PlaybackService : MediaSessionService() {
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this).build()
         )
+        // Warm Android's MediaCodecList + Media3's decoder info cache off the main thread so the first play skips codec lookup delay without keeping unused hardware decoders in RAM.
+        mainHandler.postDelayed({ warmCodecCache() }, 300L)
+    }
+
+    private fun warmCodecCache() {
+        if (codecsWarmed) return
+        codecsWarmed = true
+        Thread({
+            for (mime in arrayOf(
+                MimeTypes.VIDEO_H264,
+                MimeTypes.VIDEO_VP9,
+                MimeTypes.AUDIO_AAC,
+                MimeTypes.AUDIO_OPUS,
+            )) {
+                runCatching { MediaCodecSelector.DEFAULT.getDecoderInfos(mime, false, false) }
+            }
+        }, "exo-codec-warm").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     private fun cancelPendingSwitchInternal() {

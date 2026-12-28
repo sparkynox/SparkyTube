@@ -2608,8 +2608,12 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         requestNotificationPermissionIfNeeded()
         connectMediaController()
 
-        // Restore last active video + MusicMode + position + Up Next + Mix/Playlist after update/force-stop/close.
-        if (composeNav() && nav.watchId == null && intent?.action != Intent.ACTION_VIEW) {
+        // Restore last active video + MusicMode + position + Up Next + Mix/Playlist after update/force-stop/close (opt-in, default off).
+        if (composeNav() &&
+            dev.sparkynox.sparkytube.settings.SettingsPrefs.isRestoreLastSessionEnabled(this) &&
+            nav.watchId == null &&
+            intent?.action != Intent.ACTION_VIEW
+        ) {
             nav.loadLastSession()?.let { saved ->
                 isMusicModeActive = saved.musicMode
                 dev.sparkynox.sparkytube.settings.SettingsPrefs.setMusicModeActive(this, saved.musicMode)
