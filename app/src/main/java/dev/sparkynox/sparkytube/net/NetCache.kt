@@ -251,7 +251,13 @@ object NetCache {
     fun prefetch(stream: StreamExtractor.ResolvedStream) {
         val ctx = appContext ?: return
         if (stream.isHls || stream.isLive) return
-        val urls = listOfNotNull(stream.url, stream.defaultAudioUrl)
+        val musicOnly = dev.sparkynox.sparkytube.settings.SettingsPrefs.isMusicModeActive(ctx)
+        val musicAudio = if (musicOnly) {
+            stream.defaultAudioUrl
+                ?: stream.availableQualities.firstNotNullOfOrNull { q -> q.audioUrl?.takeIf { it.isNotBlank() } }
+                ?: stream.downloadAudios.firstOrNull { it.url.isNotBlank() }?.url
+        } else null
+        val urls = if (musicAudio != null) listOf(musicAudio) else listOfNotNull(stream.url, stream.defaultAudioUrl)
         val bps = NativeNet.bytesPerSecond()
         if (bps in 1..100_000L) {
             for (u in urls) if (u.startsWith("http") && !u.contains(".m3u8")) warm(u)

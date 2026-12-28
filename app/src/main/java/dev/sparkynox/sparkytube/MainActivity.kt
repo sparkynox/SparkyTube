@@ -728,16 +728,17 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                             return
                         }
 
-                        if (failedVideoId != null && isHttpRefusal && failingAudio != null && muxedRescueTriedForId != failedVideoId) {
+                        if (failedVideoId != null && isHttpRefusal && (failingAudio != null || isAudioOnlyStream) && muxedRescueTriedForId != failedVideoId) {
                             val muxed = currentQualities
                                 .filter { it.audioUrl == null && it.url != failingUrl && it.url.isNotBlank() }
                                 .minByOrNull { kotlin.math.abs(it.resolutionValue - 360) }
                             if (muxed != null) {
                                 muxedRescueTriedForId = failedVideoId
-                                dev.sparkynox.sparkytube.logs.LogRecorder.i("Player", "adaptive stream refused, rescuing $failedVideoId with muxed ${muxed.label}")
+                                dev.sparkynox.sparkytube.logs.LogRecorder.i("Player", "adaptive/audio-only stream refused, rescuing $failedVideoId with muxed ${muxed.label}")
                                 rememberSpot(failedVideoId)
                                 currentQualityLabel = muxed.label
-                                playOnController(muxed.url, failedTitle, isHls = false, startPositionMs = bestPosition(), audioUrl = null, videoId = failedVideoId)
+                                updateWatchSourceLabel("Progressive (muxed)")
+                                playOnController(muxed.url, failedTitle, isHls = false, startPositionMs = bestPosition(), audioUrl = null, videoId = failedVideoId, audioOnly = false)
                                 return
                             }
                         }
@@ -792,7 +793,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 // Flush anything that was requested before we got here.
                 pendingPlay?.let { pending ->
                     pendingPlay = null
-                    playOnController(pending.streamUrl, pending.title, pending.isHls, pending.startPositionMs, pending.audioUrl, pending.videoId)
+                    playOnController(pending.streamUrl, pending.title, pending.isHls, pending.startPositionMs, pending.audioUrl, pending.videoId, audioOnly = pending.audioOnly)
                 }
             } catch (e: Exception) {
                 // Controller connection failed (service crashed on start, etc.)
@@ -867,6 +868,170 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
      * surface is visible on screen.
      */
     private var isMusicModeActive = false
+    private var isAudioOnlyStream = false
+
+    private fun updateWatchSourceLabel(streamKind: String) {
+        val extractorLabel = dev.sparkynox.sparkytube.settings.SettingsPrefs.getExtractorMethod(this).name
+        nav.watchSourceLabel = listOf(extractorLabel, StreamExtractor.formatQualityLabel(currentQualityLabel), streamKind)
+            .filter { it.isNotBlank() }.joinToString(" • ")
+    }
+
+    private fun musicOnlyAudioUrl(
+        fallbackAudioUrl: String? = null,
+        qualities: List<StreamExtractor.QualityOption> = currentQualities,
+        audioTracks: List<StreamExtractor.AudioTrackOption> = currentAudioTracks,
+        preferredAudioLabel: String = currentAudioTrackLabel,
+        downloadAudios: List<StreamExtractor.DownloadAudioOption> = currentDownloadAudios,
+    ): String? {
+        val preferred = audioTracks.firstOrNull {
+            preferredAudioLabel.isNotBlank() && it.label == preferredAudioLabel && it.url.isNotBlank()
+        }?.url
+        if (preferred != null) return preferred
+        if (!fallbackAudioUrl.isNullOrBlank()) return fallbackAudioUrl
+        qualities.firstNotNullOfOrNull { q -> q.audioUrl?.takeIf { it.isNotBlank() } }?.let { return it }
+        val bps = dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond()
+        val slow = bps in 1..200_000L
+        val dl = downloadAudios.filter { it.url.isNotBlank() }
+        return (if (slow) dl.minByOrNull { it.kbps } else dl.maxByOrNull { it.kbps })?.url
+    }
+
+    private fun musicModeTargetVideoQuality(): StreamExtractor.QualityOption? {
+        return currentQualities.firstOrNull { it.label == currentQualityLabel && it.url.isNotBlank() }
+            ?: dev.sparkynox.sparkytube.extractor.StreamExtractor.pickSmartQuality(
+                currentQualities,
+                dev.sparkynox.sparkytube.settings.SettingsPrefs.isDataSaverEnabled(this),
+            )?.takeIf { it.url.isNotBlank() }
+            ?: currentQualities.firstOrNull { it.url.isNotBlank() }
+    }
+
+    private fun syncStreamForMusicMode(): Boolean {
+        val c = mediaController
+        val targetVideoId = lastResolvedVideoId
+        if (c == null || !isNativePlaybackActive || isLiveStream || targetVideoId == null) return false
+
+        val curItem = c.currentMediaItem
+        val curUri = curItem?.localConfiguration?.uri?.toString()
+        val curAudio = curItem?.requestMetadata?.extras?.getString(dev.sparkynox.sparkytube.player.PlaybackService.EXTRA_AUDIO_URL)
+        val currentTitle = c.mediaMetadata.title?.toString() ?: ""
+        val isActivelyPlaying = c.playbackState == Player.STATE_READY && c.isPlaying
+
+        if (isMusicModeActive) {
+            if (isAudioOnlyStream) {
+                // Cancel any in-flight switch back to video if user toggled Music Mode ON again quickly.
+                qualitySwitchSeq++
+                dev.sparkynox.sparkytube.player.PlaybackService.cancelPendingSwitch()
+                return false
+            }
+            val audioOnlyUrl = musicOnlyAudioUrl(fallbackAudioUrl = curAudio) ?: return false
+            if (curUri == audioOnlyUrl && curAudio == null) {
+                isAudioOnlyStream = true
+                updateWatchSourceLabel("Audio-only (Music)")
+                return false
+            }
+            val seq = ++qualitySwitchSeq
+            if (!isActivelyPlaying) {
+                playOnController(
+                    streamUrl = audioOnlyUrl,
+                    title = currentTitle,
+                    isHls = false,
+                    startPositionMs = bestPosition(),
+                    audioUrl = null,
+                    videoId = targetVideoId,
+                    audioOnly = true,
+                )
+                updateWatchSourceLabel("Audio-only (Music)")
+                return true
+            }
+            val nextItem = buildMediaItem(audioOnlyUrl, currentTitle, isHls = false, audioUrl = null, videoId = targetVideoId)
+            dev.sparkynox.sparkytube.player.PlaybackService.switchQualitySeamless(
+                mediaItem = nextItem,
+                allowRestartFallback = true,
+                onSwitched = {
+                    if (seq != qualitySwitchSeq || lastResolvedVideoId != targetVideoId) return@switchQualitySeamless
+                    isAudioOnlyStream = true
+                    consecutivePlayerErrorCount = 0
+                    updateWatchSourceLabel("Audio-only (Music)")
+                },
+                onFallback = {
+                    if (seq != qualitySwitchSeq || lastResolvedVideoId != targetVideoId || !isNativePlaybackActive) return@switchQualitySeamless
+                    fallbackWarmAndSwap(
+                        seq, targetVideoId, audioOnlyUrl, null, curAudio,
+                        currentTitle, null, "audio-only", fromSmartAuto = false,
+                        audioOnly = true,
+                    ) {
+                        if (seq == qualitySwitchSeq && lastResolvedVideoId == targetVideoId) {
+                            updateWatchSourceLabel("Audio-only (Music)")
+                        }
+                    }
+                },
+                onFailed = { code ->
+                    if (seq != qualitySwitchSeq || lastResolvedVideoId != targetVideoId) return@switchQualitySeamless
+                    dev.sparkynox.sparkytube.logs.LogRecorder.w("MusicMode", "audio-only swap refused (code=$code), keeping video track disabled")
+                },
+            )
+            return true
+        } else {
+            if (!isAudioOnlyStream) {
+                qualitySwitchSeq++
+                dev.sparkynox.sparkytube.player.PlaybackService.cancelPendingSwitch()
+                return false
+            }
+            val targetVideo = musicModeTargetVideoQuality() ?: return false
+            val preferredTrackUrl = currentAudioTracks.firstOrNull {
+                currentAudioTrackLabel.isNotBlank() && it.label == currentAudioTrackLabel && it.url.isNotBlank()
+            }?.url
+            val targetAudio = if (targetVideo.audioUrl != null) (preferredTrackUrl ?: targetVideo.audioUrl) else null
+            val displayLabel = StreamExtractor.formatQualityLabel(targetVideo.label, targetVideo.resolutionValue)
+            val streamKind = if (targetAudio != null) "Adaptive (video+audio)" else "Progressive (muxed)"
+            val seq = ++qualitySwitchSeq
+            if (!isActivelyPlaying) {
+                currentQualityLabel = targetVideo.label
+                playOnController(
+                    streamUrl = targetVideo.url,
+                    title = currentTitle,
+                    isHls = false,
+                    startPositionMs = bestPosition(),
+                    audioUrl = targetAudio,
+                    videoId = targetVideoId,
+                    audioOnly = false,
+                )
+                updateWatchSourceLabel(streamKind)
+                armMusicRevealFallback()
+                return true
+            }
+            val nextItem = buildMediaItem(targetVideo.url, currentTitle, isHls = false, audioUrl = targetAudio, videoId = targetVideoId)
+            dev.sparkynox.sparkytube.player.PlaybackService.switchQualitySeamless(
+                mediaItem = nextItem,
+                allowRestartFallback = true,
+                onSwitched = {
+                    if (seq != qualitySwitchSeq || lastResolvedVideoId != targetVideoId) return@switchQualitySeamless
+                    isAudioOnlyStream = false
+                    currentQualityLabel = targetVideo.label
+                    consecutivePlayerErrorCount = 0
+                    updateWatchSourceLabel(streamKind)
+                    armMusicRevealFallback()
+                },
+                onFallback = {
+                    if (seq != qualitySwitchSeq || lastResolvedVideoId != targetVideoId || !isNativePlaybackActive) return@switchQualitySeamless
+                    fallbackWarmAndSwap(
+                        seq, targetVideoId, targetVideo.url, targetAudio, curAudio,
+                        currentTitle, targetVideo.label, displayLabel, fromSmartAuto = false,
+                        audioOnly = false,
+                    ) {
+                        if (seq == qualitySwitchSeq && lastResolvedVideoId == targetVideoId) {
+                            updateWatchSourceLabel(streamKind)
+                            armMusicRevealFallback()
+                        }
+                    }
+                },
+                onFailed = {
+                    if (seq != qualitySwitchSeq || lastResolvedVideoId != targetVideoId) return@switchQualitySeamless
+                    android.widget.Toast.makeText(this, "Couldn't switch to $displayLabel (keeping audio-only)", android.widget.Toast.LENGTH_SHORT).show()
+                },
+            )
+            return true
+        }
+    }
 
     private fun toggleMusicMode() {
         isMusicModeActive = !isMusicModeActive
@@ -879,9 +1044,12 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         val id = controllerVideoId
         val posBefore = if (c != null && c.duration > 0 && c.currentPosition > 0) c.currentPosition
             else if (lastGoodPosId == id) lastGoodPos else 0L
-        applyMusicModeVisual()
+        val willSwapToVideo = !isMusicModeActive && isAudioOnlyStream && !isLiveStream &&
+            isNativePlaybackActive && musicModeTargetVideoQuality() != null
+        applyMusicModeVisual(deferVideoRevealSeek = willSwapToVideo)
+        val swapped = syncStreamForMusicMode()
         // flipping the video track can make a stale / slow stream reload, make sure it comes back to the same spot
-        if (c != null && id != null && posBefore > 5_000) {
+        if (!swapped && c != null && id != null && posBefore > 5_000) {
             for (delay in longArrayOf(1500L, 4000L, 8000L)) {
                 pollHandler.postDelayed({
                     val cc = mediaController ?: return@postDelayed
@@ -925,7 +1093,22 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     private var musicVisualWasOn = false
 
-    private fun applyMusicModeVisual() {
+    private fun armMusicRevealFallback() {
+        val contentFrame = binding.exoPlayerView.findViewById<View>(
+            androidx.media3.ui.R.id.exo_content_frame
+        )
+        musicRevealFallbackRunnable?.let { pollHandler.removeCallbacks(it) }
+        val fb = Runnable {
+            if (!isMusicModeActive && isNativePlaybackActive) {
+                contentFrame?.visibility = View.VISIBLE
+                binding.musicModeThumbnail.visibility = View.GONE
+            }
+        }
+        musicRevealFallbackRunnable = fb
+        pollHandler.postDelayed(fb, 1200L)
+    }
+
+    private fun applyMusicModeVisual(deferVideoRevealSeek: Boolean = false) {
         val controller = mediaController
 
         if (isMusicModeActive) {
@@ -979,17 +1162,13 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             if (musicVisualWasOn && isNativePlaybackActive) {
                 // Keep album art visible until ExoPlayer paints the decoded keyframe (zero black flash).
                 musicRevealFallbackRunnable?.let { pollHandler.removeCallbacks(it) }
-                val fb = Runnable {
-                    if (!isMusicModeActive && isNativePlaybackActive) {
-                        contentFrame?.visibility = View.VISIBLE
-                        binding.musicModeThumbnail.visibility = View.GONE
+                musicRevealFallbackRunnable = null
+                if (!deferVideoRevealSeek) {
+                    armMusicRevealFallback()
+                    binding.exoPlayerView.post {
+                        val c = mediaController ?: return@post
+                        c.seekTo(c.currentPosition)
                     }
-                }
-                musicRevealFallbackRunnable = fb
-                pollHandler.postDelayed(fb, 1200L)
-                binding.exoPlayerView.post {
-                    val c = mediaController ?: return@post
-                    c.seekTo(c.currentPosition)
                 }
             } else {
                 contentFrame?.visibility = View.VISIBLE
@@ -3223,6 +3402,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         targetQualityLabel: String?,
         displayLabel: String,
         fromSmartAuto: Boolean,
+        audioOnly: Boolean = false,
+        onSwitchedCb: (() -> Unit)? = null,
     ) {
         val audioToWarm = audioUrl?.takeIf { it != curAudio }
         lifecycleScope.launch {
@@ -3248,7 +3429,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 startPositionMs = livePos,
                 audioUrl = audioUrl,
                 videoId = targetVideoId,
+                audioOnly = audioOnly,
             )
+            onSwitchedCb?.invoke()
         }
     }
 
@@ -3261,6 +3444,16 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         val curItem = c?.currentMediaItem
         val curUri = curItem?.localConfiguration?.uri?.toString()
         val curAudio = curItem?.requestMetadata?.extras?.getString(dev.sparkynox.sparkytube.player.PlaybackService.EXTRA_AUDIO_URL)
+
+        // While Music Mode streams pure audio-only, remember the chosen resolution for video mode without loading video bytes.
+        if (isMusicModeActive && isAudioOnlyStream) {
+            if (fromSmartAuto) return
+            currentQualityLabel = chosen.label
+            userPickedQuality = true
+            val displayLabel = StreamExtractor.formatQualityLabel(chosen.label, chosen.resolutionValue)
+            android.widget.Toast.makeText(this, "Saved $displayLabel for video mode", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
 
         // Already playing this exact stream/audio pair: no reset needed.
         if (curUri == chosen.url && curAudio == chosen.audioUrl) {
@@ -3300,6 +3493,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 startPositionMs = bestPosition(),
                 audioUrl = chosen.audioUrl,
                 videoId = targetVideoId,
+                audioOnly = false,
             )
             return
         }
@@ -3318,6 +3512,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             allowRestartFallback = !isAutoUpgrade,
             onSwitched = {
                 if (seq != qualitySwitchSeq || lastResolvedVideoId != targetVideoId) return@switchQualitySeamless
+                isAudioOnlyStream = false
                 currentQualityLabel = chosen.label
                 consecutivePlayerErrorCount = 0
                 if (!fromSmartAuto) {
@@ -3329,6 +3524,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 fallbackWarmAndSwap(
                     seq, targetVideoId, chosen.url, chosen.audioUrl, curAudio,
                     currentTitle, chosen.label, displayLabel, fromSmartAuto,
+                    audioOnly = false,
                 )
             },
             onFailed = {
@@ -3345,6 +3541,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     /** Smart Auto: if buffering drags out or measured speed drops below what the current quality needs,
      *  automatically step down (480p -> 360p -> 240p -> 144p, or down from manually picked HD). */
     private fun maybeSmartDowngradeQuality() {
+        if (isAudioOnlyStream) return
         qualityAuto.maybeDowngrade(
             this, mediaController, currentQualities, currentQualityLabel,
             userPickedQuality, isNativePlaybackActive, isLiveStream, isResolving, userInitiatedPause,
@@ -3352,6 +3549,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     }
 
     private fun maybeSmartUpgradeQuality() {
+        if (isAudioOnlyStream) return
         qualityAuto.maybeUpgrade(
             this, mediaController, currentQualities, currentQualityLabel,
             userPickedQuality, isNativePlaybackActive, isLiveStream, isResolving, userInitiatedPause,
@@ -3368,7 +3566,11 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         dev.sparkynox.sparkytube.player.PlayerDialogs.showAudioTrackPicker(
             this, currentAudioTracks, currentAudioTrackLabel,
         ) { chosen ->
-            val currentQuality = currentQualities.firstOrNull { it.label == currentQualityLabel } ?: return@showAudioTrackPicker
+            val currentQuality = currentQualities.firstOrNull { it.label == currentQualityLabel }
+            val keepAudioOnly = isMusicModeActive && !isLiveStream
+            if (!keepAudioOnly && currentQuality == null) return@showAudioTrackPicker
+            val targetUrl = if (keepAudioOnly) chosen.url else currentQuality!!.url
+            val targetAudio = if (keepAudioOnly) null else chosen.url
             val c = mediaController
             val targetVideoId = lastResolvedVideoId
             val currentTitle = c?.mediaMetadata?.title?.toString() ?: ""
@@ -3377,19 +3579,23 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 c.playbackState == Player.STATE_READY && c.isPlaying
             ) {
                 val seq = ++qualitySwitchSeq
-                val nextItem = buildMediaItem(currentQuality.url, currentTitle, isHls = false, audioUrl = chosen.url, videoId = targetVideoId)
+                val nextItem = buildMediaItem(targetUrl, currentTitle, isHls = false, audioUrl = targetAudio, videoId = targetVideoId)
                 dev.sparkynox.sparkytube.player.PlaybackService.switchQualitySeamless(
                     mediaItem = nextItem,
                     allowRestartFallback = true,
                     onSwitched = {
-                        if (seq == qualitySwitchSeq) currentAudioTrackLabel = chosen.label
+                        if (seq == qualitySwitchSeq) {
+                            currentAudioTrackLabel = chosen.label
+                            isAudioOnlyStream = keepAudioOnly
+                        }
                     },
                     onFallback = {
                         if (seq == qualitySwitchSeq) {
                             currentAudioTrackLabel = chosen.label
                             fallbackWarmAndSwap(
-                                seq, targetVideoId, currentQuality.url, chosen.url, curAudio,
+                                seq, targetVideoId, targetUrl, targetAudio, curAudio,
                                 currentTitle, null, chosen.label, fromSmartAuto = false,
+                                audioOnly = keepAudioOnly,
                             )
                         }
                     },
@@ -3402,12 +3608,13 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             } else {
                 currentAudioTrackLabel = chosen.label
                 playOnController(
-                    streamUrl = currentQuality.url,
+                    streamUrl = targetUrl,
                     title = currentTitle,
                     isHls = false,
                     startPositionMs = bestPosition(),
-                    audioUrl = chosen.url,
+                    audioUrl = targetAudio,
                     videoId = targetVideoId,
+                    audioOnly = keepAudioOnly,
                 )
             }
         }
@@ -3418,7 +3625,15 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     // request used to be silently dropped — this is what caused roughly
     // 4/10 plays to just do nothing. Now it's queued and flushed as soon
     // as the controller connects.
-    private data class PendingPlay(val streamUrl: String, val title: String, val isHls: Boolean, val startPositionMs: Long, val audioUrl: String?, val videoId: String? = null)
+    private data class PendingPlay(
+        val streamUrl: String,
+        val title: String,
+        val isHls: Boolean,
+        val startPositionMs: Long,
+        val audioUrl: String?,
+        val videoId: String? = null,
+        val audioOnly: Boolean = false,
+    )
     private var pendingPlay: PendingPlay? = null
 
     /**
@@ -3427,8 +3642,17 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
      * instead of a custom service method so playback goes through the same
      * MediaController that Media3 needs connected for notifications to work.
      */
-    private fun playOnController(streamUrl: String, title: String, isHls: Boolean, startPositionMs: Long = 0L, audioUrl: String? = null, videoId: String? = null) {
+    private fun playOnController(
+        streamUrl: String,
+        title: String,
+        isHls: Boolean,
+        startPositionMs: Long = 0L,
+        audioUrl: String? = null,
+        videoId: String? = null,
+        audioOnly: Boolean = false,
+    ) {
         playStartedAt = android.os.SystemClock.elapsedRealtime()
+        isAudioOnlyStream = audioOnly
         dev.sparkynox.sparkytube.player.PlaybackService.cancelPendingSwitch()
         dev.sparkynox.sparkytube.player.PlaybackService.isWaitingForNextResolve = false
         dev.sparkynox.sparkytube.player.LoadingNotification.clearPendingUpdate()
@@ -3440,7 +3664,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         if (controller == null) {
             // Not connected yet — queue it. connectMediaController's listener
             // flushes this the moment the controller becomes available.
-            pendingPlay = PendingPlay(streamUrl, title, isHls, startPositionMs, audioUrl, videoId)
+            pendingPlay = PendingPlay(streamUrl, title, isHls, startPositionMs, audioUrl, videoId, audioOnly)
             return
         }
 
@@ -4877,19 +5101,34 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             val savedPosition = if (isLiveStream) 0L
                 else if (resumeOverride > 0L) resumeOverride
                 else maxOf(localPos, ytPos).takeIf { durMs <= 0 || it < durMs - 15_000 } ?: 0L
-            val streamKind = if (resolved.isHls) "HLS Live"
-                else if ((chosenQuality?.audioUrl ?: resolved.defaultAudioUrl) != null) "Adaptive (video+audio)"
-                else "Progressive (muxed)"
+            val musicAudio = if (isMusicModeActive && !resolved.isHls && !isLiveStream) {
+                musicOnlyAudioUrl(
+                    fallbackAudioUrl = chosenQuality?.audioUrl ?: resolved.defaultAudioUrl,
+                    qualities = currentQualities,
+                    audioTracks = currentAudioTracks,
+                    preferredAudioLabel = currentAudioTrackLabel,
+                    downloadAudios = currentDownloadAudios,
+                )
+            } else null
+            val playStreamUrl = musicAudio ?: chosenQuality?.url ?: resolved.url
+            val playAudioUrl = if (musicAudio != null) null else (chosenQuality?.audioUrl ?: resolved.defaultAudioUrl)
+            val streamKind = when {
+                resolved.isHls -> "HLS Live"
+                musicAudio != null -> "Audio-only (Music)"
+                playAudioUrl != null -> "Adaptive (video+audio)"
+                else -> "Progressive (muxed)"
+            }
             val extractorLabel = dev.sparkynox.sparkytube.settings.SettingsPrefs.getExtractorMethod(this@MainActivity).name
             nav.watchSourceLabel = listOf(extractorLabel, StreamExtractor.formatQualityLabel(currentQualityLabel), streamKind)
                 .filter { it.isNotBlank() }.joinToString(" • ")
             playOnController(
-                streamUrl = chosenQuality?.url ?: resolved.url,
+                streamUrl = playStreamUrl,
                 title = resolved.title.ifBlank { fallbackTitle },
                 isHls = resolved.isHls,
                 startPositionMs = savedPosition,
-                audioUrl = chosenQuality?.audioUrl ?: resolved.defaultAudioUrl,
-                videoId = videoId
+                audioUrl = playAudioUrl,
+                videoId = videoId,
+                audioOnly = musicAudio != null,
             )
             if (savedPosition >= 3_000L && resumeOverride <= 0L) {
                 val totalSec = savedPosition / 1000
@@ -4973,7 +5212,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             if (upgraded.downloadAudios.isNotEmpty()) currentDownloadAudios = upgraded.downloadAudios
             // If Auto started on a higher quality and is still buffering when the upgrade reveals lower
             // options that fit the current target, switch down right away instead of staying stuck at 0:00.
-            if (!userPickedQuality && !isLiveStream) {
+            if (!userPickedQuality && !isLiveStream && !isAudioOnlyStream) {
                 val c = mediaController
                 val curIdx = currentQualities.indexOfFirst { it.label == currentQualityLabel }
                 val curRes = if (curIdx >= 0) currentQualities[curIdx].resolutionValue else {
@@ -5107,6 +5346,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         lyricsUi.active = false
         topQuality = false
         topAudio = false
+        isAudioOnlyStream = false
         isNativePlaybackActive = false
         lastResolvedVideoId = null
         currentQualities = emptyList()
