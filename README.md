@@ -29,7 +29,27 @@ Lightweight Compose UI · ExoPlayer (Media3) · C++ audio & filter engines · Pl
 
 ## 📸 Screenshots
 
-_Coming soon._
+<p align="center">
+  <img src="docs/screenshots/watch.png" width="200" alt="Watch Screen" />
+  <img src="docs/screenshots/player_controls.png" width="200" alt="Player Controls & Music Mode" />
+  <img src="docs/screenshots/player_settings.png" width="200" alt="Compact Player Settings" />
+  <img src="docs/screenshots/quality_picker.png" width="200" alt="Quality Picker" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/stats_monitor.png" width="200" alt="Live RAM, CPU & Storage Monitor" />
+  <img src="docs/screenshots/settings.png" width="200" alt="Settings" />
+  <img src="docs/screenshots/library.png" width="200" alt="Library & Mini Player" />
+  <img src="docs/screenshots/offline_library.png" width="200" alt="Offline Library" />
+</p>
+
+<details>
+<summary>More screenshots</summary>
+<p align="center">
+  <img src="docs/screenshots/download_sheet.png" width="200" alt="Download Options" />
+  <img src="docs/screenshots/comments.png" width="200" alt="Comments" />
+  <img src="docs/screenshots/search.png" width="200" alt="Search" />
+</p>
+</details>
 
 ---
 
