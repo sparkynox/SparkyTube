@@ -86,7 +86,7 @@ class QualityAutoSwitcher {
         val stalledMs = if (c.playbackState == Player.STATE_BUFFERING && bufferingSinceMs > 0L) now - bufferingSinceMs else 0L
         val neededBps = StreamExtractor.minBytesPerSecFor(cur.resolutionValue)
         val tooSlowForRes = bps > 0 && neededBps > 0 && bps < (neededBps * 7 / 10)
-        val stalledTooLong = stalledMs >= (if (cur.resolutionValue >= 720) 3_500L else 4_500L)
+        val stalledTooLong = stalledMs >= (if (cur.resolutionValue >= 720) 3_500L else if (bps <= 0L) 7_500L else 5_000L)
 
         if (!stalledTooLong && !(tooSlowForRes && stalledMs >= 1_500L)) return
 

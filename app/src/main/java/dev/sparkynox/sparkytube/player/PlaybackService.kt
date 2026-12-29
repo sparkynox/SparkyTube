@@ -90,6 +90,17 @@ class PlaybackService : MediaSessionService() {
         var onSkipNext: (() -> Unit)? = null
         var onSkipPrevious: (() -> Unit)? = null
 
+        /** Elapsed realtime of the last SeamlessSwitch handoff (used to spot GPU setOutputSurface rejections). */
+        @Volatile var lastSeamlessSwapAtMs: Long = 0L
+            private set
+
+        fun disableSeamlessSwitchForSession(reason: String) {
+            if (!dualDecoderBlocked) {
+                dualDecoderBlocked = true
+                LogRecorder.w("SeamlessSwitch", "disabled for session: $reason")
+            }
+        }
+
         // set by MainActivity so PlayerView rebinds cleanly onto the newly promoted ExoPlayer instance
         var onPlayerSwapped: (() -> Unit)? = null
 
@@ -484,20 +495,24 @@ class PlaybackService : MediaSessionService() {
                         standby.playWhenReady = keepPlaying
 
                         detachPlayerHooks(active)
+                        active.volume = 0f
+                        active.pause()
+                        // Release active MediaCodec's producer lock on the TextureView Surface BEFORE standby attaches it.
+                        runCatching { active.clearVideoSurface() }
+
                         player = standby
                         currentPlayer = standby
+                        lastSeamlessSwapAtMs = SystemClock.elapsedRealtime()
                         attachPlayerHooks(standby)
                         session.setPlayer(wrapSkipPlayer(standby))
                         onPlayerSwapped?.invoke()
 
-                        active.volume = 0f
-                        active.pause()
                         retiringPlayers.add(active)
                         mainHandler.postDelayed({
                             if (retiringPlayers.remove(active)) {
                                 runCatching { active.stop(); active.release() }
                             }
-                        }, 350L)
+                        }, 200L)
 
                         LogRecorder.i("SeamlessSwitch", "swapped at ${aPos}ms -> ${bPos}ms (ahead=${standbyAhead}ms)")
                         NowPlayingWidget.refresh(this@PlaybackService)

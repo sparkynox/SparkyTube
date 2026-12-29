@@ -402,46 +402,60 @@ object LazyLunoResolver {
      * Fast pass: ANDROID only (the client that works for us), so playback can start in a second or two.
      * If it hands back less than the wanted quality, the caller starts upgrade() in the background.
      */
-    fun resolveFast(ctx: Context, videoId: String): StreamExtractor.ResolvedStream? {
+    fun resolveFast(
+        ctx: Context,
+        videoId: String,
+        isCancelled: () -> Boolean = { false },
+    ): StreamExtractor.ResolvedStream? {
         appContext = ctx.applicationContext
+        if (isCancelled()) return null
         if (videoId in liveIds) {
-            race(ctx, videoId, LIVE_CLIENT_LIST, requireHls = true)?.let { return it }
+            race(ctx, videoId, LIVE_CLIENT_LIST, requireHls = true, isCancelled = isCancelled)?.let { return it }
+            if (isCancelled()) return null
             return resolve(ctx, videoId, "")
         }
         if (isRefused(videoId)) {
-            return if (!isSignedInRefused(videoId) && !isSignedInTried(videoId)) {
-                rescueSignedIn(ctx, videoId)?.let { StreamProbe.verifyOrPromoteMuxed(it).stream }
+            return if (!isSignedInRefused(videoId) && !isSignedInTried(videoId) && !isCancelled()) {
+                rescueSignedIn(ctx, videoId)?.let {
+                    if (isCancelled()) return null
+                    StreamProbe.verifyOrPromoteMuxed(it).stream
+                }
             } else null
         }
         // Rank direct clients by per-network health (plus RemoteConfig order/disabled overrides).
         val baseOrder = if (remoteOrder.isNotEmpty()) remoteOrder else RACE_CLIENTS
         val rankedDirect = ClientHealth.rank(ctx, baseOrder, remoteDisabled)
-        val fast = if (rankedDirect.isNotEmpty()) race(ctx, videoId, rankedDirect) else null
+        val fast = if (rankedDirect.isNotEmpty()) race(ctx, videoId, rankedDirect, isCancelled = isCancelled) else null
         if (fast != null) {
-            PoTokenService.warm(ctx) // no wait, the token is for the upgrade of this or the next video
+            if (!isCancelled()) PoTokenService.warm(ctx) // no wait, the token is for the upgrade of this or the next video
             val dataSaver = SettingsPrefs.isDataSaverEnabled(ctx)
             val best = fast.availableQualities.maxOfOrNull { it.resolutionValue } ?: 0
             val needMore = fastStreams.containsKey(videoId) &&
                 (fast.availableQualities.size <= 1 || best < 360 || (!dataSaver && best < MAX_WANTED))
             return if (needMore) fast.copy(partial = true) else fast
         }
+        if (isCancelled()) return null
         // Direct clients failed (common when YouTube demands login + PO token on a bot-flagged IP).
         // Signed-in users go straight to the account-bound PO token + TV/MWEB path instead of MWEB pot=0.
         if (!isSignedInRefused(videoId)) {
             rescueSignedIn(ctx, videoId)?.let {
+                if (isCancelled()) return null
                 val checked = StreamProbe.verifyOrPromoteMuxed(it)
                 if (checked.stream != null) return checked.stream
             }
             if (isSignedInTried(videoId)) return null
         }
+        if (isCancelled()) return null
         // Anonymous user: try the remaining cascade, then health-ranked rescue clients (TV before MWEB).
         resolve(ctx, videoId, "")?.let {
+            if (isCancelled()) return null
             if (it.isLive) { markLive(videoId); return it }
             val checked = StreamProbe.verifyOrPromoteMuxed(it)
             if (checked.stream != null) return checked.stream
         }
+        if (isCancelled()) return null
         val rankedRescue = ClientHealth.rank(ctx, RESCUE_CLIENTS, remoteDisabled)
-        return if (rankedRescue.isNotEmpty()) race(ctx, videoId, rankedRescue) else null
+        return if (rankedRescue.isNotEmpty()) race(ctx, videoId, rankedRescue, isCancelled = isCancelled) else null
     }
 
     private val RACE_CLIENTS = listOf("ANDROID_APP", "ANDROID_VR")
@@ -459,14 +473,20 @@ object LazyLunoResolver {
         videoId: String,
         clients: List<String>,
         requireHls: Boolean = false,
+        isCancelled: () -> Boolean = { false },
     ): StreamExtractor.ResolvedStream? {
+        if (isCancelled()) return null
         // the queue can't hold null, so every answer (also "nothing") travels as a pair with a list
         val done = java.util.concurrent.LinkedBlockingQueue<Pair<String, List<StreamExtractor.ResolvedStream>>>()
         clients.forEach { c ->
             racePool.execute {
+                if (isCancelled()) {
+                    done.put(c to emptyList())
+                    return@execute
+                }
                 val t0 = System.currentTimeMillis()
                 val r = try { resolve(ctx, videoId, c) } catch (_: Throwable) { null }
-                if (r == null) {
+                if (r == null || isCancelled()) {
                     done.put(c to emptyList())
                     return@execute
                 }
@@ -490,16 +510,17 @@ object LazyLunoResolver {
         val deadline = System.currentTimeMillis() + 8_000
         var left = clients.size
         var nonHls: StreamExtractor.ResolvedStream? = null
-        while (left > 0) {
-            val wait = deadline - System.currentTimeMillis()
+        while (left > 0 && !isCancelled()) {
+            val wait = minOf(deadline - System.currentTimeMillis(), 250L)
             if (wait <= 0) break
-            val (_, r) = done.poll(wait, java.util.concurrent.TimeUnit.MILLISECONDS) ?: break
+            val item = done.poll(wait, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
+            val (_, r) = item
             left--
             if (r.isEmpty()) continue
             if (!requireHls || r[0].isHls) return r[0]
             if (nonHls == null) nonHls = r[0]
         }
-        return nonHls
+        return if (isCancelled()) null else nonHls
     }
 
     // last try for a logged in user: the signed in clients with a fresh PO token, the same path age-restricted videos use
@@ -602,6 +623,7 @@ object LazyLunoResolver {
             val winner = CompletableDeferred<Pair<String, StreamExtractor.ResolvedStream>?>()
             val pending = java.util.concurrent.atomic.AtomicInteger(if (usePipe) 2 else 1)
             val pipeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+            val hedgeCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
             val pipeJob = java.util.concurrent.atomic.AtomicReference<Job?>(null)
 
             fun finishOne(tag: String, res: StreamExtractor.ResolvedStream?) {
@@ -613,7 +635,7 @@ object LazyLunoResolver {
             }
 
             fun startNewPipe() {
-                if (!usePipe || !pipeStarted.compareAndSet(false, true)) return
+                if (!usePipe || hedgeCancelled.get() || !pipeStarted.compareAndSet(false, true)) return
                 pipeJob.set(
                     hedgeScope.launch {
                         val np = try {
@@ -622,6 +644,10 @@ object LazyLunoResolver {
                             throw e
                         } catch (_: Throwable) {
                             null
+                        }
+                        if (hedgeCancelled.get()) {
+                            finishOne("NewPipe", null)
+                            return@launch
                         }
                         val verifiedNp = if (np == null || np.isHls || np.isLive) {
                             np
@@ -641,13 +667,13 @@ object LazyLunoResolver {
 
             val lunoJob = hedgeScope.launch {
                 val own = try {
-                    resolveFast(ctx.applicationContext, videoId)
+                    resolveFast(ctx.applicationContext, videoId) { hedgeCancelled.get() }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (_: Throwable) {
                     null
                 }
-                if (own != null) {
+                if (own != null && !hedgeCancelled.get()) {
                     finishOne("LazyLuno", own)
                 } else {
                     startNewPipe()
@@ -663,7 +689,8 @@ object LazyLunoResolver {
                 }
                 winner.await()
             }
-            // Cancel losing coroutine cleanly without blocking playback start on slow JNI calls.
+            // Cooperatively stop whichever side lost so it stops wasting CPU, bandwidth and BotGuard mints.
+            hedgeCancelled.set(true)
             pipeJob.get()?.cancel()
             lunoJob.cancel()
 

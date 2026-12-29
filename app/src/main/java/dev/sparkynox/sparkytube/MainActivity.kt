@@ -726,6 +726,39 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                         val isHttpRefusal = (refusedBy != null && refusedBy.responseCode in listOf(403, 410, 429)) ||
                             (refusedBy == null && error.errorCodeName == "ERROR_CODE_IO_BAD_HTTP_STATUS")
 
+                        // Some GPU/MediaCodec drivers throw IllegalArgumentException in setOutputSurface() during
+                        // dual-player handoff. Disable SeamlessSwitch for this session and restart cleanly in-place.
+                        val recentSwap = android.os.SystemClock.elapsedRealtime() -
+                            dev.sparkynox.sparkytube.player.PlaybackService.lastSeamlessSwapAtMs < 3_000L
+                        val isSurfaceHandoffError =
+                            error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK &&
+                                (cause is IllegalArgumentException || recentSwap)
+                        if (isSurfaceHandoffError && failedVideoId != null && !failingUrl.isNullOrBlank()) {
+                            dev.sparkynox.sparkytube.player.PlaybackService.disableSeamlessSwitchForSession(
+                                "${cause?.javaClass?.simpleName ?: error.errorCodeName} after swap"
+                            )
+                            val sameErrCount = if (failedVideoId == lastErroredVideoId) ++consecutivePlayerErrorCount else {
+                                lastErroredVideoId = failedVideoId
+                                consecutivePlayerErrorCount = 1
+                                1
+                            }
+                            if (sameErrCount <= 2) {
+                                rememberSpot(failedVideoId)
+                                qualitySwitchSeq++
+                                dev.sparkynox.sparkytube.player.PlaybackService.cancelPendingSwitch()
+                                playOnController(
+                                    streamUrl = failingUrl,
+                                    title = failedTitle,
+                                    isHls = false,
+                                    startPositionMs = bestPosition(),
+                                    audioUrl = failingAudio,
+                                    videoId = failedVideoId,
+                                    audioOnly = isAudioOnlyStream,
+                                )
+                                return
+                            }
+                        }
+
                         if (failedVideoId != null && dev.sparkynox.sparkytube.extractor.LazyAria.failed(failedVideoId, failingUrl, failingAudio)) {
                             rememberSpot(failedVideoId)
                             dev.sparkynox.sparkytube.extractor.StreamExtractor.invalidate(failedVideoId)
@@ -2791,7 +2824,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         dev.sparkynox.sparkytube.homefeed.HiddenVideos.init(this)
         dev.sparkynox.sparkytube.player.PlaybackService.onSkipNext = { runOnUiThread { advanceToNextVideo(force = true) } }
         dev.sparkynox.sparkytube.player.PlaybackService.onSkipPrevious = { runOnUiThread { skipPrevious() } }
-        dev.sparkynox.sparkytube.player.PlaybackService.onPlayerSwapped = { runOnUiThread { bindVideoSurface(forceRebind = true) } }
+        dev.sparkynox.sparkytube.player.PlaybackService.onPlayerSwapped = { runOnUiThread { bindVideoSurface(forceRebind = false) } }
 
         // Always-on native ad/tracker engine — loaded once, lives for the
         // whole app session. No toggle: active from the very first request.
