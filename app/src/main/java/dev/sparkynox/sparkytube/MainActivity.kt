@@ -380,7 +380,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         // watched to the end, nothing left to resume
         lastResolvedVideoId?.let { dev.sparkynox.sparkytube.history.WatchHistoryStore.clearPosition(this@MainActivity, it) }
         bogusEndRetryFor = null
-        if (!composeNav() && isMiniPlayerActive && extractVideoId(webView.url ?: "") != lastResolvedVideoId) {
+        if (!composeNav() && isMiniPlayerActive && ::webView.isInitialized && extractVideoId(webView.url ?: "") != lastResolvedVideoId) {
             // WebView is showing Home/Shorts/Subs/etc,
             // not this video's watch page anymore — the
             // related-videos DOM autoplay-next depends
@@ -566,10 +566,12 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                         }
                         // the hidden web player follows the native one, so history time only
                         // moves while the video is really playing
-                        webView.post {
-                            webView.evaluateJavascript(
-                                "window.__sparkyWebHold&&window.__sparkyWebHold(${!playWhenReady})", null
-                            )
+                        if (::webView.isInitialized) {
+                            webView.post {
+                                webView.evaluateJavascript(
+                                    "window.__sparkyWebHold&&window.__sparkyWebHold(${!playWhenReady})", null
+                                )
+                            }
                         }
                     }
 
@@ -1895,17 +1897,19 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             runOnUiThread { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
         }
         override fun activity(): android.app.Activity = this@MainActivity
-        override fun webView(): WebView = this@MainActivity.webView
+        override fun webView(): WebView = ensureWebView()
         override fun controller(): androidx.media3.session.MediaController? = mediaController
     }
 
     private fun emitPluginEvent(name: String, dataJson: String) {
         val finalJson = dev.sparkynox.sparkytube.plugins.api.PluginHooks.interceptEvent(name, dataJson) ?: return
         dev.sparkynox.sparkytube.plugins.NativePlugins.emit(name, finalJson)
-        webView.post {
-            webView.evaluateJavascript(
-                "window.__sparkyPlugins&&window.__sparkyPlugins.emit(${org.json.JSONObject.quote(name)},$finalJson)", null
-            )
+        if (::webView.isInitialized) {
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.__sparkyPlugins&&window.__sparkyPlugins.emit(${org.json.JSONObject.quote(name)},$finalJson)", null
+                )
+            }
         }
     }
 
@@ -1913,7 +1917,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private fun updatePluginSnapshot() {
         val c = mediaController
         val j = org.json.JSONObject()
-            .put("videoId", lastResolvedVideoId ?: extractVideoId(webView.url ?: "") ?: "")
+            .put("videoId", lastResolvedVideoId ?: (if (::webView.isInitialized) extractVideoId(webView.url ?: "") else null) ?: "")
             .put("title", c?.mediaMetadata?.title?.toString() ?: "")
             .put("position", if (c != null) c.currentPosition / 1000.0 else 0.0)
             .put("duration", if (c != null && c.duration > 0) c.duration / 1000.0 else 0.0)
@@ -2464,6 +2468,10 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
      */
     private suspend fun fetchRelatedVideosViaJs(): List<StreamExtractor.RelatedVideo> =
         kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+            if (!::webView.isInitialized) {
+                if (continuation.isActive) continuation.resume(emptyList()) { _, _, _ -> }
+                return@suspendCancellableCoroutine
+            }
             webView.evaluateJavascript(
                 "(function(){return window.__sparkyGetRelatedVideosJson ? window.__sparkyGetRelatedVideosJson() : '[]';})();"
             ) { rawResult ->
@@ -2718,6 +2726,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             return
         }
         if (attempt == 0) stopNativePlayback()
+        if (!::webView.isInitialized) return
         webView.evaluateJavascript(
             "(function(){return window.__sparkyPlayNext ? window.__sparkyPlayNext() : false;})();"
         ) { rawResult ->
@@ -2786,7 +2795,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         cssPayload = assets.open("injected.css").bufferedReader().use { it.readText() }
         jsPayload = assets.open("injected.js").bufferedReader().use { it.readText() }
 
-        setupWebView()
+        // Native Kotlin plugins work even while WebView stays lazily uninitialized in Compose mode.
+        dev.sparkynox.sparkytube.plugins.NativePlugins.start(this, pluginHost)
+        if (!composeNav()) ensureWebView()
 
         setupConnectionErrorRetry()
         setupBottomNav()
@@ -2823,7 +2834,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (fullscreenVideoView != null) {
-                    webView.webChromeClient?.onHideCustomView()
+                    if (::webView.isInitialized) webView.webChromeClient?.onHideCustomView()
                     return
                 }
                 if (isPlayerFullscreen) {
@@ -2869,7 +2880,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 if (isNativePlaybackActive) {
                     stopNativePlayback()
                 }
-                if (webView.canGoBack()) {
+                if (::webView.isInitialized && webView.canGoBack()) {
                     webView.goBack()
                 } else {
                     isEnabled = false
@@ -2881,7 +2892,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
         dev.sparkynox.sparkytube.settings.YouTubeTheme.apply(this)
         if (!composeNav()) {
-            webView.loadUrl(HOME_URL)
+            ensureWebView().loadUrl(HOME_URL)
         }
         pollHandler.post(urlPollRunnable)
 
@@ -2929,7 +2940,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 openFeedItem(item)
             } else {
                 browseMode = BrowseMode.YOUTUBE
-                webView.loadUrl("https://m.youtube.com/watch?v=$videoId")
+                ensureWebView().loadUrl("https://m.youtube.com/watch?v=$videoId")
                 lastResolvedVideoId = null
                 resolveAndPlayNative(videoId, fallbackTitle = "")
             }
@@ -3342,7 +3353,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                     stopNativePlayback()
                     val searchUrl = "https://m.youtube.com/results?search_query=$encoded"
                     browseMode = BrowseMode.YOUTUBE
-                    webView.loadUrl(searchUrl)
+                    ensureWebView().loadUrl(searchUrl)
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -3830,13 +3841,19 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             .findViewById<View>(R.id.connectionErrorRetryBtn)
         retryBtn.setOnClickListener {
             hideConnectionErrorScreen()
-            webView.reload()
+            if (::webView.isInitialized) webView.reload()
         }
     }
 
     private var lastWebViewRebuild = 0L
 
+    private fun ensureWebView(): dev.sparkynox.sparkytube.webview.AlwaysVisibleWebView {
+        if (!::webView.isInitialized) setupWebView()
+        return webView
+    }
+
     private fun rebuildWebView() {
+        if (!::webView.isInitialized) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastWebViewRebuild < 5_000) return
         lastWebViewRebuild = now
@@ -3904,7 +3921,6 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             dev.sparkynox.sparkytube.plugins.PluginBridge(this, pluginHost),
             "SparkyPlugins"
         )
-        dev.sparkynox.sparkytube.plugins.NativePlugins.start(this, pluginHost)
 
         webView.webChromeClient = object : android.webkit.WebChromeClient() {
             override fun onCreateWindow(
@@ -4288,19 +4304,21 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     private fun showComposeHost() {
         ensureComposeHost()
-        // a Short or channel page may still be playing in the WebView, stop it and free its page memory
-        if (webView.visibility == View.VISIBLE) {
-            webView.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){v.pause()})", null)
-            if (composeNav() && !loginInProgress) {
-                webView.loadUrl("about:blank")
+        if (::webView.isInitialized) {
+            // a Short or channel page may still be playing in the WebView, stop it and free its page memory
+            if (webView.visibility == View.VISIBLE) {
+                webView.evaluateJavascript("document.querySelectorAll('video').forEach(function(v){v.pause()})", null)
+                if (composeNav() && !loginInProgress) {
+                    webView.loadUrl("about:blank")
+                }
+            }
+            webView.visibility = View.INVISIBLE
+            webView.onPause()
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
             }
         }
         binding.nativeHomeFeedCompose.visibility = View.VISIBLE
-        webView.visibility = View.INVISIBLE
-        webView.onPause()
-        if (android.os.Build.VERSION.SDK_INT >= 26) {
-            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_WAIVED, true)
-        }
     }
 
     // Shorts and channel pages are YouTube's own mobile pages (real HTML5 player, subscribe, tabs).
@@ -4654,6 +4672,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private var loginNavTries = 0
 
     private fun checkLoginDone() {
+        if (!::webView.isInitialized) return
         val cm = android.webkit.CookieManager.getInstance()
         val cookie = cm.getCookie(dev.sparkynox.sparkytube.auth.Session.ORIGIN)
         if (cookie == null || !cookie.contains("SAPISID=")) {
@@ -4759,17 +4778,19 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     }
 
     private fun injectYoutubeSkinAssets() {
+        if (!::webView.isInitialized) return
         webView.evaluateJavascript(youtubeSkinJsCache ?: return, null)
     }
 
     private fun hideNativeHomeFeed() {
         binding.nativeHomeFeedCompose.visibility = View.GONE
-        webView.visibility = View.VISIBLE
+        val wv = ensureWebView()
+        wv.visibility = View.VISIBLE
         if (android.os.Build.VERSION.SDK_INT >= 26) {
-            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         }
-        webView.onResume()
-        webView.resumeTimers()
+        wv.onResume()
+        wv.resumeTimers()
     }
 
     /**
@@ -4810,7 +4831,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         currentTime: Double,
         duration: Double
     ) {
-        if (adShowing) return
+        if (adShowing || !::webView.isInitialized) return
 
         val currentUrl = webView.url ?: return
         val videoId = extractVideoId(currentUrl) ?: return
@@ -4825,7 +4846,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     override fun onFeedVideoTapped(videoId: String) {
         runOnUiThread {
             browseMode = BrowseMode.YOUTUBE
-            webView.loadUrl("https://m.youtube.com/watch?v=$videoId")
+            ensureWebView().loadUrl("https://m.youtube.com/watch?v=$videoId")
             lastResolvedVideoId = null
             resolveAndPlayNative(videoId, fallbackTitle = "")
         }
@@ -4834,7 +4855,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     override fun onFeedPlaylistTapped(playlistId: String) {
         runOnUiThread {
             browseMode = BrowseMode.YOUTUBE
-            webView.loadUrl("https://m.youtube.com/playlist?list=$playlistId")
+            ensureWebView().loadUrl("https://m.youtube.com/playlist?list=$playlistId")
         }
     }
 
@@ -4923,6 +4944,10 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     private suspend fun tryFastResolve(videoId: String): StreamExtractor.ResolvedStream? =
         kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+            if (!::webView.isInitialized) {
+                if (continuation.isActive) continuation.resume(null) { _, _, _ -> }
+                return@suspendCancellableCoroutine
+            }
             webView.evaluateJavascript(
                 "(function(){return window.__sparkyGetFastStreamData ? " +
                     "window.__sparkyGetFastStreamData(${org.json.JSONObject.quote(videoId)}) : null;})();"
@@ -5093,10 +5118,12 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
             // web <video> stays muted and keeps playing so youtube counts a real
             // watch for history, it only stops by itself when it ends (see injected.js)
-            webView.evaluateJavascript(
-                "(function(){var v=document.querySelector('video'); if(v){v.muted=true; if(v.paused){v.play().catch(function(){});}} document.body.classList.add('sparkytube-native-active');})();",
-                null
-            )
+            if (::webView.isInitialized && (!composeNav() || webView.visibility == View.VISIBLE)) {
+                webView.evaluateJavascript(
+                    "(function(){var v=document.querySelector('video'); if(v){v.muted=true; if(v.paused){v.play().catch(function(){});}} document.body.classList.add('sparkytube-native-active');})();",
+                    null
+                )
+            }
 
             // a saved spot too close to the end would just end the video again a second after it starts
             val durMs = resolved.durationSeconds * 1000
@@ -5360,10 +5387,12 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         currentAudioTracks = emptyList()
         currentChapters = emptyList()
         binding.exoPlayerView.findViewById<android.widget.TextView>(R.id.exo_chapter_label)?.visibility = View.GONE
-        webView.evaluateJavascript(
-            "(function(){document.body.classList.remove('sparkytube-native-active'); var v=document.querySelector('video'); if(v){v.muted=false;}})();",
-            null
-        )
+        if (::webView.isInitialized) {
+            webView.evaluateJavascript(
+                "(function(){document.body.classList.remove('sparkytube-native-active'); var v=document.querySelector('video'); if(v){v.muted=false;}})();",
+                null
+            )
+        }
     }
 
     /**
@@ -5480,6 +5509,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             }
             return
         }
+        if (!::webView.isInitialized) return
         webView.evaluateJavascript(
             "(function(){return window.__sparkyPredictNextVideoId ? window.__sparkyPredictNextVideoId() : null;})();"
         ) { rawResult ->
@@ -5512,7 +5542,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         // The Compose UI opens videos itself. The one exception is the WebView being shown (channel page):
         // a video tapped there is handed to the native player and the page steps back.
         if (composeNav()) {
-            if (binding.nativeHomeFeedCompose.visibility != View.VISIBLE && !loginInProgress) {
+            if (binding.nativeHomeFeedCompose.visibility != View.VISIBLE && !loginInProgress && ::webView.isInitialized) {
                 val id = webView.url?.let { extractVideoId(it) }
                 if (id != null && id == webPlayId) return
                 if (id == null) webPlayId = null
@@ -5525,6 +5555,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             }
             return
         }
+        if (!::webView.isInitialized) return
         val currentUrl = webView.url ?: return
         val videoId = extractVideoId(currentUrl)
 
@@ -5687,8 +5718,10 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         // current video just looped. As long as native audio is still
         // playing, we deliberately keep resumeTimers() active.
         if (!isNativePlaybackActive) {
-            webView.onPause()
-            webView.pauseTimers()
+            if (::webView.isInitialized) {
+                webView.onPause()
+                webView.pauseTimers()
+            }
         } else {
             // Safety net: some OEM audio-focus implementations can end up
             // pausing the VISIBLE ExoPlayer instead of the muted background
@@ -5739,10 +5772,10 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         dev.sparkynox.sparkytube.logs.CrashNotice.showIfAny(this)
         reopenForcedUpdate()
         super.onResume()
-        val webActive = !composeNav() || webView.visibility == View.VISIBLE
+        val webActive = ::webView.isInitialized && (!composeNav() || webView.visibility == View.VISIBLE)
         if (webActive) webView.onResume()
         // resumeTimers() is global across all WebViews (including BotGuard fallback); keep it running while active.
-        webView.resumeTimers()
+        if (::webView.isInitialized) webView.resumeTimers()
         syncWatchPage()
         // Reconcile player container parent, mini-bar visibility, and watch page if anything drifted.
         ensurePlayerContainerMatchesState()
@@ -5765,8 +5798,10 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         // Activity, so it can't reach into this WebView instance
         // directly) -- same "refresh from prefs on resume" pattern
         // SettingsActivity itself uses for its Local Servers summary line.
-        webView.settings.loadsImagesAutomatically =
-            !dev.sparkynox.sparkytube.settings.SettingsPrefs.isDataSaverEnabled(this)
+        if (::webView.isInitialized) {
+            webView.settings.loadsImagesAutomatically =
+                !dev.sparkynox.sparkytube.settings.SettingsPrefs.isDataSaverEnabled(this)
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -5795,8 +5830,10 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         dev.sparkynox.sparkytube.ui.BarsScroll.onDirection = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         mediaController = null
-        binding.webViewContainer.removeView(webView)
-        webView.destroy()
+        if (::webView.isInitialized) {
+            binding.webViewContainer.removeView(webView)
+            webView.destroy()
+        }
         super.onDestroy()
     }
 }

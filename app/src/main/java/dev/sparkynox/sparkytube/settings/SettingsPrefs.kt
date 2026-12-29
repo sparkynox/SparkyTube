@@ -676,7 +676,31 @@ object SettingsPrefs {
         prefs(context).edit().putString(KEY_NAV_BAR_STYLE, style).apply(); UiPrefs.navBarStyle = style
     }
 
-    fun isLiteMotionEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_LITE_MOTION, false)
+    private const val LOW_RAM_BYTES_THRESHOLD = 2_600L * 1024L * 1024L
+    @Volatile private var cachedLowRam: Boolean? = null
+
+    /** True on Android Go / low-RAM devices or phones with ~2.5 GB usable RAM or less (e.g. 2 GB Redmi 6A). */
+    fun isLowRamHardware(context: Context): Boolean {
+        cachedLowRam?.let { return it }
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+        val low = if (am == null) {
+            false
+        } else if (am.isLowRamDevice) {
+            true
+        } else {
+            val mi = android.app.ActivityManager.MemoryInfo()
+            am.getMemoryInfo(mi)
+            mi.totalMem in 1L..LOW_RAM_BYTES_THRESHOLD
+        }
+        cachedLowRam = low
+        return low
+    }
+
+    fun isLiteMotionEnabled(context: Context): Boolean {
+        val sp = prefs(context)
+        return if (sp.contains(KEY_LITE_MOTION)) sp.getBoolean(KEY_LITE_MOTION, false)
+        else isLowRamHardware(context)
+    }
     fun setLiteMotionEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_LITE_MOTION, enabled).apply(); UiPrefs.liteMotion = enabled
     }

@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.sparkynox.sparkytube.settings.SettingsPrefs
 import dev.sparkynox.sparkytube.ui.SparkyTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -233,18 +234,46 @@ private fun StatsScreen(isActive: Boolean, onBack: () -> Unit) {
     }
 
     val cores = remember { Runtime.getRuntime().availableProcessors().coerceAtLeast(1) }
-    var sample by remember { mutableStateOf(readRamSample(ctx, 0f, cores)) }
-    var ramHistory by remember { mutableStateOf(listOf(sample.totalPssMb)) }
-    var cpuHistory by remember { mutableStateOf(listOf(0f)) }
+    val pollIntervalMs = remember {
+        if (SettingsPrefs.isLowRamHardware(ctx) || SettingsPrefs.isLiteMotionEnabled(ctx)) 2_000L else 1_000L
+    }
+    var sample by remember {
+        mutableStateOf(
+            RamCpuSample(
+                totalPssMb = 0f,
+                javaPssMb = 0f,
+                nativePssMb = 0f,
+                otherPssMb = 0f,
+                javaHeapUsedMb = 0f,
+                javaHeapMaxMb = 1f,
+                nativeHeapMb = 0f,
+                deviceAvailMb = 0f,
+                deviceTotalMb = 1f,
+                lowMemory = false,
+                cpuPct = 0f,
+                cpuCores = cores,
+            )
+        )
+    }
+    var ramHistory by remember { mutableStateOf(emptyList<Float>()) }
+    var cpuHistory by remember { mutableStateOf(emptyList<Float>()) }
     var storage by remember { mutableStateOf<StorageSnapshot?>(null) }
     var storageRefreshTick by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(isActive) {
+    LaunchedEffect(isActive, pollIntervalMs) {
         if (!isActive) return@LaunchedEffect
         var prevCpu = Process.getElapsedCpuTime()
         var prevWall = SystemClock.elapsedRealtime()
+        if (ramHistory.isEmpty()) {
+            val first = withContext(Dispatchers.IO) { readRamSample(ctx, 0f, cores) }
+            sample = first
+            ramHistory = listOf(first.totalPssMb)
+            cpuHistory = listOf(0f)
+            prevCpu = Process.getElapsedCpuTime()
+            prevWall = SystemClock.elapsedRealtime()
+        }
         while (true) {
-            delay(1_000L)
+            delay(pollIntervalMs)
             val nowCpu = Process.getElapsedCpuTime()
             val nowWall = SystemClock.elapsedRealtime()
             val wallDelta = (nowWall - prevWall).coerceAtLeast(1L)
@@ -252,7 +281,7 @@ private fun StatsScreen(isActive: Boolean, onBack: () -> Unit) {
             prevCpu = nowCpu
             prevWall = nowWall
             val cpuPct = ((cpuDelta.toFloat() / wallDelta.toFloat()) / cores.toFloat() * 100f).coerceIn(0f, 100f)
-            val next = readRamSample(ctx, cpuPct, cores)
+            val next = withContext(Dispatchers.IO) { readRamSample(ctx, cpuPct, cores) }
             sample = next
             ramHistory = (ramHistory + next.totalPssMb).takeLast(24)
             cpuHistory = (cpuHistory + cpuPct).takeLast(24)
@@ -336,6 +365,7 @@ private fun StatsScreen(isActive: Boolean, onBack: () -> Unit) {
                 ramHistory = ramHistory,
                 cpuHistory = cpuHistory,
                 storage = storage,
+                pollIntervalMs = pollIntervalMs,
                 onRefreshStorage = { storageRefreshTick++ },
             )
 
@@ -388,6 +418,7 @@ private fun LiveResourceMonitorCard(
     ramHistory: List<Float>,
     cpuHistory: List<Float>,
     storage: StorageSnapshot?,
+    pollIntervalMs: Long,
     onRefreshStorage: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -407,7 +438,7 @@ private fun LiveResourceMonitorCard(
                 Column(Modifier.weight(1f)) {
                     Text("Live Resource Monitor", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Updates every 1s while open",
+                        "Updates every ${pollIntervalMs / 1000L}s while open",
                         style = MaterialTheme.typography.labelSmall,
                         color = cs.onSurfaceVariant,
                     )
