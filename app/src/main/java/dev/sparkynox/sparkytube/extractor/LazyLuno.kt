@@ -36,6 +36,33 @@ object LazyLunoNet {
     }
 }
 
+/**
+ * Pure-Kotlin holder for ed25519-verified RemoteConfig overrides.
+ * Kept separate from LazyLuno so Application startup doesn't load liblazyluno.so prematurely.
+ */
+object LazyLunoConfig {
+    @Volatile var overridesJson: String = ""
+    @Volatile var ejsLibPath: String = ""
+    @Volatile var ejsCorePath: String = ""
+    @Volatile private var listener: (() -> Unit)? = null
+
+    internal fun attach(onChanged: () -> Unit) {
+        listener = onChanged
+        onChanged()
+    }
+
+    fun updateOverrides(json: String) {
+        overridesJson = json
+        listener?.invoke()
+    }
+
+    fun updateEjs(libPath: String, corePath: String) {
+        ejsLibPath = libPath
+        ejsCorePath = corePath
+        listener?.invoke()
+    }
+}
+
 object LazyLuno {
     private val loaded = try {
         System.loadLibrary("lazyluno")
@@ -45,6 +72,17 @@ object LazyLuno {
     }
 
     private external fun nativeResolve(videoId: String, cookie: String, hl: String, gl: String, clients: String, visitorData: String, poToken: String): String
+    private external fun nativeSetOverrides(json: String)
+    private external fun nativeSetEjsOverride(libPath: String, corePath: String)
+
+    init {
+        if (loaded) {
+            LazyLunoConfig.attach {
+                runCatching { nativeSetOverrides(LazyLunoConfig.overridesJson) }
+                runCatching { nativeSetEjsOverride(LazyLunoConfig.ejsLibPath, LazyLunoConfig.ejsCorePath) }
+            }
+        }
+    }
 
     fun available() = loaded
 
@@ -53,5 +91,5 @@ object LazyLuno {
         if (loaded) nativeResolve(videoId, cookie, hl, gl, clients, visitorData, poToken) else null
 
     /** Version of the native extractor, shown in About and the logs. Bump it when the C++ changes. */
-    const val VERSION = "1.3.0"
+    const val VERSION = "1.4.0"
 }

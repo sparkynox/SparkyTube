@@ -19,6 +19,10 @@ std::string signatureTimestamp(const std::string& playerJs);
 
 // where the processed player is kept between app starts (optional, found by itself on Android)
 void setCacheDir(const std::string& dir);
+std::string getCacheDir();
+
+// Optional verified remote EJS solver scripts (empty paths revert to compiled-in kEjsLib/kEjsCore).
+void setEjsOverride(const std::string& libPath, const std::string& corePath);
 
 // solve many at once, one pass over the player instead of one per stream
 void warm(const std::string& playerJs, const std::vector<std::string>& sigs, const std::vector<std::string>& ns);

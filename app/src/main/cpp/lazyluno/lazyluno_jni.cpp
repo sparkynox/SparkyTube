@@ -8,6 +8,8 @@
 #include <nlohmann/json.hpp>
 
 #include "lazyluno/lazyluno.h"
+#include "lazyluno/jsplayer.h"
+#include "lazyluno/spoof.h"
 
 #include <android/log.h>
 
@@ -85,6 +87,16 @@ json streamJson(const Stream& s) {
 } // namespace
 
 namespace lazyluno { namespace innertube { bool ageGateSeen(); } }
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_sparkynox_sparkytube_extractor_LazyLuno_nativeSetOverrides(JNIEnv* env, jobject, jstring jjson) {
+    setProfileOverrides(jstr(env, jjson));
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_sparkynox_sparkytube_extractor_LazyLuno_nativeSetEjsOverride(JNIEnv* env, jobject, jstring jlib, jstring jcore) {
+    jsplayer::setEjsOverride(jstr(env, jlib), jstr(env, jcore));
+}
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_dev_sparkynox_sparkytube_extractor_LazyLuno_nativeResolve(JNIEnv* env, jobject, jstring jvid, jstring jcookie,

@@ -100,13 +100,13 @@ void runBig(const std::function<void()>& fn) {
 }
 
 // the ejs entry, same script yt-dlp feeds to its quickjs runner
-std::string script(const std::string& data) {
+std::string script(const std::string& data, const std::string& ejsLib, const std::string& ejsCore) {
     std::string s;
-    s.reserve(data.size() + 160000);
-    s += kEjsLib;
+    s.reserve(data.size() + ejsLib.size() + ejsCore.size() + 256);
+    s += ejsLib;
     s += "\nfunction require(name){const result=(lib?.lib??lib)[name];if(!result){throw `Missing library: ${name}`;}return result;}\n"
          "if(typeof structuredClone!==\"function\"){function structuredClone(x){return JSON.parse(JSON.stringify(x));}}\n";
-    s += kEjsCore;
+    s += ejsCore;
     s += "\n;JSON.stringify(jsc.default(";
     s += data;
     s += "));";
@@ -122,6 +122,8 @@ std::string dumpJson(const nlohmann::json& j) {
 std::mutex gMu;
 std::string gCacheDir;
 bool gCacheDirTried = false;
+std::string gEjsLibOverride;
+std::string gEjsCoreOverride;
 std::map<std::string, std::string> gPre;                    // player key -> preprocessed solver script
 std::map<std::string, std::string> gSolved;                 // key|type|challenge -> value
 std::map<std::string, std::string> gErr;                    // key|type|challenge -> why not
@@ -211,11 +213,13 @@ void ensure(const std::string& js, const std::vector<std::string>& sigs, const s
         data["preprocessed_player"] = pre;
     }
 
+    const std::string libRef = gEjsLibOverride.empty() ? std::string(kEjsLib) : gEjsLibOverride;
+    const std::string coreRef = gEjsCoreOverride.empty() ? std::string(kEjsCore) : gEjsCoreOverride;
     std::string out, err;
     bool ok = false;
     runBig([&] {
         Run run(fromPlayer ? 640 : 160, fromPlayer ? 120000 : 30000);
-        ok = run.eval(script(dumpJson(data)), out, err);
+        ok = run.eval(script(dumpJson(data), libRef, coreRef), out, err);
     });
 
     auto fail = [&](const std::string& why) {
@@ -276,6 +280,36 @@ Result lookup(const std::string& js, const char* type, const std::string& challe
 void setCacheDir(const std::string& dir) {
     std::lock_guard<std::mutex> l(gMu);
     gCacheDir = dir;
+}
+
+std::string getCacheDir() {
+    std::lock_guard<std::mutex> l(gMu);
+    return findCacheDir();
+}
+
+void setEjsOverride(const std::string& libPath, const std::string& corePath) {
+    auto readFile = [](const std::string& p) -> std::string {
+        if (p.empty()) return {};
+        std::ifstream f(p, std::ios::binary);
+        if (!f) return {};
+        std::stringstream ss;
+        ss << f.rdbuf();
+        return ss.str();
+    };
+    std::string lib = readFile(libPath);
+    std::string core = readFile(corePath);
+    std::lock_guard<std::mutex> l(gMu);
+    if (lib.size() > 100 && core.size() > 100) {
+        gEjsLibOverride = std::move(lib);
+        gEjsCoreOverride = std::move(core);
+        // Reset cached solutions so updated solver takes effect cleanly.
+        gSolved.clear();
+        gErr.clear();
+        gFailed.clear();
+    } else if (libPath.empty() && corePath.empty()) {
+        gEjsLibOverride.clear();
+        gEjsCoreOverride.clear();
+    }
 }
 
 std::string signatureTimestamp(const std::string& js) {

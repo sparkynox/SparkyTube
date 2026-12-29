@@ -7,13 +7,70 @@
 //       using: curl -s https://www.youtube.com | grep -o '"INNERTUBE_CLIENT_VERSION":"[^"]*"'
 
 #include "lazyluno/spoof.h"
+#include <mutex>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
 
 namespace lazyluno {
 
-ClientProfile getClientProfile(ClientType type) {
+namespace {
+
+std::mutex gOverrideMu;
+nlohmann::json gProfileOverrides = nlohmann::json::object();
+
+const char* clientKeyFor(ClientType type) {
+    switch (type) {
+    case ClientType::WEB:            return "WEB";
+    case ClientType::ANDROID_APP:    return "ANDROID_APP";
+    case ClientType::IOS:            return "IOS";
+    case ClientType::TVHTML5:        return "TVHTML5";
+    case ClientType::TV_EMBEDDED:    return "TV_EMBEDDED";
+    case ClientType::TVHTML5_SIMPLY: return "TVHTML5_SIMPLY";
+    case ClientType::MWEB:           return "MWEB";
+    case ClientType::VISIONOS:       return "VISIONOS";
+    case ClientType::WEB_CREATOR:    return "WEB_CREATOR";
+    case ClientType::ANDROID_VR:     return "ANDROID_VR";
+    case ClientType::TV_SAMSUNG:     return "TV_SAMSUNG";
+    case ClientType::TV_DOWNGRADED:  return "TV_DOWNGRADED";
+    }
+    return "";
+}
+
+void applyOverride(ClientProfile& p) {
+    std::lock_guard<std::mutex> lock(gOverrideMu);
+    if (!gProfileOverrides.is_object()) return;
+    const char* key = clientKeyFor(p.type);
+    if (!key[0] || !gProfileOverrides.contains(key)) return;
+    const auto& o = gProfileOverrides[key];
+    if (!o.is_object()) return;
+    if (o.contains("clientVersion") && o["clientVersion"].is_string()) {
+        auto v = o["clientVersion"].get<std::string>();
+        if (!v.empty()) p.clientVersion = v;
+    }
+    if (o.contains("userAgent") && o["userAgent"].is_string()) {
+        auto v = o["userAgent"].get<std::string>();
+        if (!v.empty()) p.userAgent = v;
+    }
+    if (o.contains("osVersion") && o["osVersion"].is_string()) {
+        auto v = o["osVersion"].get<std::string>();
+        if (!v.empty()) p.osVersion = v;
+    }
+    if (o.contains("deviceMake") && o["deviceMake"].is_string()) {
+        auto v = o["deviceMake"].get<std::string>();
+        if (!v.empty()) p.deviceMake = v;
+    }
+    if (o.contains("deviceModel") && o["deviceModel"].is_string()) {
+        auto v = o["deviceModel"].get<std::string>();
+        if (!v.empty()) p.deviceModel = v;
+    }
+    if (o.contains("androidSdkVersion") && o["androidSdkVersion"].is_number_integer()) {
+        int sdk = o["androidSdkVersion"].get<int>();
+        if (sdk > 0 && sdk < 100) p.androidSdkVersion = sdk;
+    }
+}
+
+ClientProfile baseClientProfile(ClientType type) {
     switch (type) {
 
     // ── WEB ──────────────────────────────────────────────────────────────────
@@ -269,6 +326,26 @@ ClientProfile getClientProfile(ClientType type) {
     default:
         throw std::invalid_argument("Unknown ClientType");
     }
+}
+
+} // namespace
+
+void setProfileOverrides(const std::string& json) {
+    std::lock_guard<std::mutex> lock(gOverrideMu);
+    if (json.empty()) {
+        gProfileOverrides = nlohmann::json::object();
+        return;
+    }
+    auto parsed = nlohmann::json::parse(json, nullptr, false);
+    if (!parsed.is_discarded() && parsed.is_object()) {
+        gProfileOverrides = std::move(parsed);
+    }
+}
+
+ClientProfile getClientProfile(ClientType type) {
+    ClientProfile p = baseClientProfile(type);
+    applyOverride(p);
+    return p;
 }
 
 // ── Build InnerTube context JSON ──────────────────────────────────────────────

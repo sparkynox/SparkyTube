@@ -70,13 +70,13 @@ Lightweight Compose UI · ExoPlayer (Media3) · C++ audio & filter engines · Pl
 
 ## ⚙️ Extractors & Architecture
 
-**Main / Default Extractor:** **LazyLuno `v1.3.0`** — custom **C++17** YouTube stream extractor (`liblazyluno.so` + QuickJS) written by **SparkyNox**. Handles direct multi-client InnerTube resolving (`VISIONOS`, `ANDROID_VR`, `ANDROID_APP`), signed-in `TVHTML5` / `TV_EMBEDDED` + account-bound PO token paths for 18+ videos, and HLS for live streams & Shorts. All network calls route through OkHttp (`LazyLunoNet`).
+**Main / Default Extractor:** **LazyLuno `v1.4.0`** — custom **C++17** YouTube stream extractor (`liblazyluno.so` + QuickJS) written by **SparkyNox**. Features adaptive per-network client health ranking (`ClientHealth`), 1-byte `Range: bytes=0-0` pre-flight probing (`StreamProbe` with muxed promotion), hedged parallel `NewPipe` fallback (`1.8s` / instant on `403`), `player.js` disk cache, ed25519-signed `RemoteConfig` client/EJS overrides, signed-in `TVHTML5` / `TV_EMBEDDED` + account-bound PO token paths for 18+ videos, and HLS for live streams & Shorts. All network calls route through OkHttp (`LazyLunoNet`).
 
 | Status | Component | Role |
 |---|---|---|
-| **Primary (Default)** | **LazyLuno** (`C++17` / QuickJS) | Fast native stream resolving & client cascade |
-| **Fallback 1** | **LazyAria** (experimental) | Backup server fallback when local extractors fail |
-| **Fallback 2** | **NewPipe Extractor** | Fallback resolver & `1440p` (`2K`) / `4K` upgrade |
+| **Primary (Default)** | **LazyLuno `v1.4.0`** (`C++17` / QuickJS) | Adaptive health-ranked native resolving + `Range: 0-0` probe |
+| **Hedged / Fallback 1** | **NewPipe Extractor** | Hedged parallel fallback (`>1.8s` / `403`) & `1440p` (`2K`) / `4K` upgrade |
+| **Fallback 2** | **LazyAria** (experimental) | Backup server fallback when local extractors fail |
 | **Experimental** | **LunoViewer** (`C++` / QuickJS shim) | Headless BotGuard PO token engine (`WebView` remains default) |
 | **Retired / Removed** | **Piped fallback** | Retired (removed from Settings) |
 | **Retired / Removed** | **InnerTubeX** (Settings option) | Retired from active extractor picker |

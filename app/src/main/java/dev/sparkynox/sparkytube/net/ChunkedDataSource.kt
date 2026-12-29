@@ -187,6 +187,14 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
     }
 }
 
+@Volatile
+private var clientUaOverrides: Map<String, String> = emptyMap()
+
+/** Updates per-client User-Agent overrides from ed25519-verified RemoteConfig (keys: ANDROID, VISIONOS, ANDROID_VR, etc.). */
+fun setClientUaOverrides(overrides: Map<String, String>) {
+    clientUaOverrides = overrides
+}
+
 /**
  * Strips the internal lzua marker (if present) and returns the matching YouTube client User-Agent
  * header for googlevideo.com URLs so ExoPlayer avoids HTTP 403 refusals.
@@ -203,13 +211,13 @@ fun resolveGoogleVideoRequest(url: String): Pair<String, String?> {
         }
         cleanUrl = b.build().toString()
         if (marker == "tvd") {
-            return cleanUrl to "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+            return cleanUrl to (clientUaOverrides["TV_DOWNGRADED"] ?: "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version")
         }
     }
     val host = uri.host ?: return cleanUrl to null
     if (!host.endsWith("googlevideo.com")) return cleanUrl to null
     val c = uri.getQueryParameter("c") ?: return cleanUrl to null
-    val ua = when (c) {
+    val ua = clientUaOverrides[c] ?: when (c) {
         "ANDROID" -> "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip"
         // without these two the direct links went out with the default UA and got 403
         "VISIONOS" -> "com.google.visionos.youtube/1.04(RealityDevice17,1; U; CPU visionOS 26_6_0 like Mac OS X; US)"

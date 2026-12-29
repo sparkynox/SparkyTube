@@ -5,9 +5,15 @@
 #include "lazyluno/embedded.h"
 #include "lazyluno/jsplayer.h"
 
+#include <dirent.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
+#include <fstream>
 #include <map>
+#include <sstream>
 #include <stdexcept>
 #include <mutex>
 #include <unordered_map>
@@ -20,6 +26,59 @@ namespace {
 const char* kDesktopUa =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/137.0.0.0 Safari/537.36";
+
+std::string playerDiskKey(const std::string& url) {
+    auto p = url.find("/s/player/");
+    if (p == std::string::npos) return {};
+    std::string tail = url.substr(p + 10);
+    std::string safe;
+    safe.reserve(tail.size());
+    for (char ch : tail) {
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')) safe += ch;
+        else safe += '_';
+    }
+    return safe.size() > 80 ? safe.substr(0, 80) : safe;
+}
+
+std::string loadPlayerDisk(const std::string& url) {
+    std::string dir = jsplayer::getCacheDir();
+    std::string key = playerDiskKey(url);
+    if (dir.empty() || key.empty()) return {};
+    std::ifstream f(dir + "/lz_pjs_" + key + ".js", std::ios::binary);
+    if (!f) return {};
+    std::stringstream ss;
+    ss << f.rdbuf();
+    std::string out = ss.str();
+    return out.size() > 10000 ? out : std::string();
+}
+
+void savePlayerDisk(const std::string& url, const std::string& js) {
+    if (js.size() <= 10000) return;
+    std::string dir = jsplayer::getCacheDir();
+    std::string key = playerDiskKey(url);
+    if (dir.empty() || key.empty()) return;
+    std::string keep = "lz_pjs_" + key + ".js";
+    std::vector<std::pair<std::string, std::string>> existing;
+    if (DIR* d = opendir(dir.c_str())) {
+        while (dirent* e = readdir(d)) {
+            std::string n = e->d_name;
+            if (n.rfind("lz_pjs_", 0) == 0 && n != keep) existing.emplace_back(n, dir + "/" + n);
+        }
+        closedir(d);
+    }
+    // Keep at most 1 previous variant on disk (2 total: e.g. base + tcl) so cache stays small.
+    if (existing.size() > 1) {
+        for (size_t i = 0; i + 1 < existing.size(); ++i) unlink(existing[i].second.c_str());
+    }
+    std::string path = dir + "/" + keep;
+    std::string tmp = path + ".tmp";
+    {
+        std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
+        if (!o) return;
+        o << js;
+    }
+    rename(tmp.c_str(), path.c_str());
+}
 
 std::string httpGet(const std::string& url, int connectMs, int timeoutMs, const char* what) {
     http::Request r;
@@ -95,13 +154,17 @@ struct Extractor::Impl {
         if (url.empty())
             url = findPlayerJsUrl(httpGet("https://www.youtube.com", cfg.connectTimeoutMs, cfg.requestTimeoutMs,
                                           "youtube homepage"));
-        // 2 MB over mobile data, give it more time than a normal api call and one more try
-        int slow = cfg.requestTimeoutMs < 25000 ? 25000 : cfg.requestTimeoutMs;
-        std::string js;
-        try {
-            js = httpGet(url, cfg.connectTimeoutMs, slow, "player js");
-        } catch (const std::exception&) {
-            js = httpGet(url, cfg.connectTimeoutMs, slow, "player js");
+        // Check disk cache before downloading ~2 MB over mobile data.
+        std::string js = loadPlayerDisk(url);
+        if (js.empty()) {
+            // 2 MB over mobile data, give it more time than a normal api call and one more try
+            int slow = cfg.requestTimeoutMs < 25000 ? 25000 : cfg.requestTimeoutMs;
+            try {
+                js = httpGet(url, cfg.connectTimeoutMs, slow, "player js");
+            } catch (const std::exception&) {
+                js = httpGet(url, cfg.connectTimeoutMs, slow, "player js");
+            }
+            savePlayerDisk(url, js);
         }
         std::lock_guard<std::mutex> l(pc.mu);
         if (makeCurrent) pc.url = url;

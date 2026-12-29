@@ -127,6 +127,7 @@ object RemoteConfig {
             features = f
             banned = isBanned
             banText = text
+            p.optJSONObject("lazyluno")?.let { applyLazyLunoConfig(c, it) }
             if (store) prefs.edit().putString("raw", raw).putLong("seq", seq).apply()
             LogRecorder.i("RemoteConfig", "config #$seq in use, ${f.size} feature rules, banned=$isBanned")
             // things that are already running pick the change up now
@@ -137,6 +138,100 @@ object RemoteConfig {
             LogRecorder.w("RemoteConfig", "bad config", e)
             return false
         }
+    }
+
+    private fun applyLazyLunoConfig(c: Context, cfg: JSONObject) {
+        try {
+            val order = ArrayList<String>()
+            cfg.optJSONArray("clientOrder")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let { order += it }
+                }
+            }
+            val disabled = HashSet<String>()
+            cfg.optJSONArray("disabledClients")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let { disabled += it }
+                }
+            }
+            dev.sparkynox.sparkytube.extractor.LazyLunoResolver.setRemoteRouting(order, disabled)
+
+            val overrides = cfg.optJSONObject("overrides")
+            if (overrides != null) {
+                dev.sparkynox.sparkytube.extractor.LazyLunoConfig.updateOverrides(overrides.toString())
+                val uaMap = HashMap<String, String>()
+                for (k in overrides.keys()) {
+                    val ua = overrides.optJSONObject(k)?.optString("userAgent")?.trim().orEmpty()
+                    if (ua.isNotEmpty()) {
+                        uaMap[k.uppercase()] = ua
+                        when (k.uppercase()) {
+                            "ANDROID_APP" -> uaMap["ANDROID"] = ua
+                            "TV_EMBEDDED" -> uaMap["TVHTML5_SIMPLY_EMBEDDED_PLAYER"] = ua
+                        }
+                    }
+                }
+                setClientUaOverrides(uaMap)
+            } else {
+                dev.sparkynox.sparkytube.extractor.LazyLunoConfig.updateOverrides("")
+                setClientUaOverrides(emptyMap())
+            }
+
+            val libUrl = cfg.optString("ejsLibUrl").trim()
+            val libSha = cfg.optString("ejsLibSha256").trim().lowercase()
+            val coreUrl = cfg.optString("ejsCoreUrl").trim()
+            val coreSha = cfg.optString("ejsCoreSha256").trim().lowercase()
+            if (libUrl.startsWith("https://") && coreUrl.startsWith("https://") &&
+                libSha.length == 64 && coreSha.length == 64
+            ) {
+                fetchVerifiedEjs(c.applicationContext, libUrl, libSha, coreUrl, coreSha)
+            }
+            LogRecorder.i("RemoteConfig", "LazyLuno routing applied (order=${order.size}, disabled=${disabled.size}, overrides=${overrides?.length() ?: 0})")
+        } catch (e: Exception) {
+            LogRecorder.w("RemoteConfig", "bad lazyluno config", e)
+        }
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String {
+        val dig = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+        val sb = StringBuilder(dig.size * 2)
+        for (b in dig) sb.append("%02x".format(b))
+        return sb.toString()
+    }
+
+    private fun fetchVerifiedEjs(ctx: Context, libUrl: String, libSha: String, coreUrl: String, coreSha: String) {
+        val dir = java.io.File(ctx.filesDir, "lazyluno_ejs").apply { mkdirs() }
+        val libFile = java.io.File(dir, "ejs_lib.js")
+        val coreFile = java.io.File(dir, "ejs_core.js")
+        if (libFile.exists() && coreFile.exists() &&
+            runCatching { sha256Hex(libFile.readBytes()) == libSha && sha256Hex(coreFile.readBytes()) == coreSha }.getOrDefault(false)
+        ) {
+            dev.sparkynox.sparkytube.extractor.LazyLunoConfig.updateEjs(libFile.absolutePath, coreFile.absolutePath)
+            return
+        }
+        Thread {
+            try {
+                fun fetch(url: String, expectSha: String): ByteArray? {
+                    client.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                        if (!r.isSuccessful) return null
+                        val data = r.body?.bytes() ?: return null
+                        if (data.size !in 101..1_500_000) return null
+                        return if (sha256Hex(data) == expectSha) data else null
+                    }
+                }
+                val libBytes = fetch(libUrl, libSha) ?: return@Thread
+                val coreBytes = fetch(coreUrl, coreSha) ?: return@Thread
+                val libTmp = java.io.File(dir, "ejs_lib.js.tmp")
+                val coreTmp = java.io.File(dir, "ejs_core.js.tmp")
+                libTmp.writeBytes(libBytes)
+                coreTmp.writeBytes(coreBytes)
+                if (libTmp.renameTo(libFile) && coreTmp.renameTo(coreFile)) {
+                    dev.sparkynox.sparkytube.extractor.LazyLunoConfig.updateEjs(libFile.absolutePath, coreFile.absolutePath)
+                    LogRecorder.i("RemoteConfig", "verified EJS solver override installed")
+                }
+            } catch (e: Exception) {
+                LogRecorder.w("RemoteConfig", "EJS override fetch failed: ${e.javaClass.simpleName}")
+            }
+        }.start()
     }
 
     fun isEnabled(feature: String): Boolean = !banned && (features[feature]?.enabled ?: true)

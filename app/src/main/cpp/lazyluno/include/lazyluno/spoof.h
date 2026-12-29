@@ -67,6 +67,9 @@ struct SpoofConfig {
     }
 };
 
+// Apply verified RemoteConfig JSON overrides ({ "VISIONOS": { "clientVersion": "...", "userAgent": "..." }, ... }).
+void setProfileOverrides(const std::string& json);
+
 ClientProfile getClientProfile(ClientType type);
 
 std::string buildInnertubeContext(const ClientProfile& p,
