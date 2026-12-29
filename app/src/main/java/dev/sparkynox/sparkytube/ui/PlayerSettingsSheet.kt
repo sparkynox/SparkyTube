@@ -167,6 +167,7 @@ fun PlayerSettingsSheet(
                     }
                     Page.QUALITY -> {
                         val list = h.qualities()
+                        val liveQuality = h.qualityLabel()
                         if (list.isEmpty()) Text(
                             "No quality options yet, try again once playback has started.",
                             Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
@@ -175,7 +176,9 @@ fun PlayerSettingsSheet(
                         )
                         list.forEachIndexed { i, label ->
                             if (i > 0) SheetDivider()
-                            ChoiceRow(label, label == quality) {
+                            val selected = label == quality || label == liveQuality ||
+                                (label == "Auto" && liveQuality.startsWith("Auto"))
+                            ChoiceRow(label, selected) {
                                 quality = label
                                 h.onPickQuality(i)
                                 onDismiss()

@@ -45,16 +45,9 @@ object PoTokenService {
         return if (v != null && t != null && System.currentTimeMillis() < until) v to t else null
     }
 
-    /** Releases any idle BotGuard WebView/QuickJS engine immediately on memory pressure. */
+    /** Releases any idle BotGuard WebView immediately on memory pressure. */
     fun trimIdle() {
         provider?.trimIdle()
-    }
-
-    /** True when QuickJS is disabled (WebView selected) or marked broken so Lite cold start skips spawning an extra WebView. */
-    fun quickJsUnavailable(context: Context): Boolean {
-        if (dev.sparkynox.sparkytube.settings.SettingsPrefs.getPoTokenEngine(context) == "WEBVIEW") return true
-        val prefs = context.getSharedPreferences("sparky_potoken", Context.MODE_PRIVATE)
-        return prefs.getLong("quick_broken_until", 0L) > System.currentTimeMillis()
     }
 
     /** Starts the attestation if there is no valid token. Returns right away. */

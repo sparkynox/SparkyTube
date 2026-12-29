@@ -77,7 +77,7 @@ Lightweight Compose UI · ExoPlayer (Media3) · C++ audio & filter engines · Pl
 | **Primary (Default)** | **LazyLuno `v1.4.0`** (`C++17` / QuickJS) | Adaptive health-ranked native resolving + `Range: 0-0` probe |
 | **Hedged / Fallback 1** | **NewPipe Extractor** | Hedged parallel fallback (`>1.8s` / `403`) & `1440p` (`2K`) / `4K` upgrade |
 | **Fallback 2** | **LazyAria** (experimental) | Backup server fallback when local extractors fail |
-| **Experimental** | **LunoViewer** (`C++` / QuickJS shim) | Headless BotGuard PO token engine (`WebView` remains default) |
+| **Retired / Removed** | **LunoViewer** | Removed (BotGuard uses WebView directly; QuickJS is no longer duplicated) |
 | **Retired / Removed** | **Piped fallback** | Retired (removed from Settings) |
 | **Retired / Removed** | **InnerTubeX** (Settings option) | Retired from active extractor picker |
 | **Retired / Removed** | **LunoPlayer** | Custom player experiment removed in favor of tuned Media3 ExoPlayer |
@@ -89,7 +89,6 @@ Lightweight Compose UI · ExoPlayer (Media3) · C++ audio & filter engines · Pl
 Built with **NDK**, **CMake 3.22.1**, **C++17**, and **C11** (`16 KB` page-size aligned):
 - **`libsparkynet.so`**: `lunofx.cpp` (10-band EQ / 8D / reverb audio engine), `netfilter.cpp` (filter engine), `hostindex.cpp` (`mmap` + binary search blocked hosts), `lunoblur.cpp` (glass blur), `lunoambient.cpp` (ambient glow sampling), `fastio.cpp` (downloader I/O), `nativecrash.cpp` (C++ crash catcher), `rcverify.cpp` + `ed25519/` (signed remote config), `sparkynet.cpp` (speed estimate & DNS warm)
 - **`liblazyluno.so`**: LazyLuno C++17 extractor (`innertube.cpp`, `client_spoof.cpp`, `stream_parser.cpp`, `cipher.cpp`, `jsplayer.cpp`, `embedded.cpp`, `auth.cpp`, `QuickJS`)
-- **`liblunoviewer.so`**: LunoViewer headless QuickJS runtime + browser shim
 
 **Full Tech Stack:** Kotlin · Jetpack Compose · Material 3 · Media3 ExoPlayer · OkHttp · Cronet (HTTP/3 QUIC) · C++17 / C11 (NDK, CMake) · QuickJS · ed25519 · FFmpeg / MediaMuxer
 

@@ -52,7 +52,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:indeterminateTint="@color/accent" />
+            android:indeterminateTint="@color/accent"
+            android:visibility="gone" />
 
         <!-- Music/audio mode background thumbnail: sits BEHIND
              exoPlayerView (declared before it, so it's earlier in

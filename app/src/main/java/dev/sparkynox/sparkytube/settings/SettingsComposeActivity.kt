@@ -306,24 +306,7 @@ class SettingsComposeActivity : AppCompatActivity() {
                 }) { lockDialog = "panic" },
             )),
             Section("youtube", "YouTube", "ext", "Related videos, PO token", listOf(
-                choice("potengine", "PO token engine", "zap",
-                        listOf(
-                            "WEBVIEW" to "WebView (default, recommended)",
-                            "AUTO" to "Auto (try QuickJS, WebView fallback)",
-                            "QUICKJS" to "QuickJS only (experimental)",
-                        ),
-                        { p.getPoTokenEngine(this) },
-                        { eng ->
-                            p.setPoTokenEngine(this, eng)
-                            if (eng != "WEBVIEW") {
-                                getSharedPreferences("sparky_potoken", MODE_PRIVATE).edit().remove("quick_broken_until").apply()
-                            }
-                        },
-                        sub = { cur ->
-                            if (cur == "QUICKJS") "Experimental headless QuickJS; BotGuard may reject non-WebView engines"
-                            else "Who runs BotGuard for the streaming token (WebView is recommended)"
-                        }),
-                link("potest", "Test PO token", "play", { "Makes one token with the engine above, details in Logs" }) {
+                link("potest", "Test PO token", "play", { "Makes one WebView PO token, details in Logs" }) {
                     android.widget.Toast.makeText(this, "Testing, this can take a few seconds", android.widget.Toast.LENGTH_SHORT).show()
                     lifecycleScope.launch {
                         val r = dev.sparkynox.sparkytube.extractor.PoTokenService.diagnose(this@SettingsComposeActivity)

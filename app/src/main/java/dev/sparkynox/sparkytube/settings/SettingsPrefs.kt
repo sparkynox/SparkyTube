@@ -36,7 +36,6 @@ object SettingsPrefs {
     private const val KEY_CUSTOM_CSS = "custom_css"
     private const val KEY_CUSTOM_CSS_ENABLED = "custom_css_enabled"
     private const val KEY_RELATED_VIDEOS_FETCHER = "related_videos_fetcher"
-    private const val KEY_PO_TOKEN_ENGINE = "po_token_engine"
     private const val KEY_EXTRACTOR_METHOD = "extractor_method"
     private const val KEY_PIPED_FALLBACK_ENABLED = "piped_fallback_enabled"
     private const val KEY_RYD_ENABLED = "ryd_enabled"
@@ -261,14 +260,6 @@ object SettingsPrefs {
      * empty — the default, since it gets the JS speed win in the common
      * case without breaking the mini-player scenario.
      */
-    // which engine makes the BotGuard po token: WEBVIEW (default, reliable), AUTO (QuickJS then WebView), or QUICKJS
-    fun getPoTokenEngine(context: Context): String =
-        prefs(context).getString(KEY_PO_TOKEN_ENGINE, "WEBVIEW") ?: "WEBVIEW"
-
-    fun setPoTokenEngine(context: Context, engine: String) {
-        prefs(context).edit().putString(KEY_PO_TOKEN_ENGINE, engine).apply()
-    }
-
     enum class RelatedVideosFetcher { JAVASCRIPT, NEWPIPE, AUTO }
 
     fun getRelatedVideosFetcher(context: Context): RelatedVideosFetcher {

@@ -156,6 +156,38 @@ object PlayerDialogs {
         }
     }
 
+    fun showHlsQualityPicker(
+        context: android.content.Context,
+        options: List<Pair<String, Int>>,
+        currentLabel: String,
+        onPicked: (Int) -> Unit,
+    ) {
+        showComposeSheet(context) { dismiss ->
+            Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp).verticalScroll(rememberScrollState())) {
+                SheetHeader("Video quality")
+                if (options.isEmpty()) {
+                    Text(
+                        "No quality options available for this video yet — try again once playback has started.",
+                        Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    options.forEachIndexed { idx, (label, height) ->
+                        val selected = label == currentLabel || (label == "Auto" && currentLabel.startsWith("Auto"))
+                        SheetChoiceRow(
+                            label = label,
+                            selected = selected,
+                            subtitle = if (height <= 0) "Adaptive HLS" else "HLS stream",
+                        ) {
+                            onPicked(height)
+                            dismiss()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun showAudioTrackPicker(
         context: android.content.Context,
         tracks: List<StreamExtractor.AudioTrackOption>,

@@ -70,11 +70,10 @@ class SparkyTubeApp : Application(), ImageLoaderFactory {
 
         // empty temporary cache folders on start (media_cache + cronet are preserved)
         dev.sparkynox.sparkytube.net.CacheCleaner.start(this)
-        // On Lite devices, avoid spawning a second hidden BotGuard WebView on cold start when QuickJS is broken.
+        // On Lite devices, avoid spawning a second hidden BotGuard WebView on cold start.
         val lite = SettingsPrefs.isLiteMotionEnabled(this)
-        if (!lite || !PoTokenService.quickJsUnavailable(this)) {
-            val prewarmDelay = if (lite) 4500L else 2000L
-            android.os.Handler(mainLooper).postDelayed({ dev.sparkynox.sparkytube.extractor.LazyLunoResolver.prewarm(this) }, prewarmDelay)
+        if (!lite) {
+            android.os.Handler(mainLooper).postDelayed({ dev.sparkynox.sparkytube.extractor.LazyLunoResolver.prewarm(this) }, 2000L)
         }
 
         // YouTube login state (cookie + visitor data), initialized before RemoteConfig reads Session.accountHandle.

@@ -1348,9 +1348,27 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 onAudio = { showAudioTrackPicker() },
                 onMusic = { toggleMusicMode() },
                 onSpeed = { showSpeedPicker() },
-                qualityLabel = { StreamExtractor.formatQualityLabel(currentQualityLabel.ifBlank { "Auto" }) },
-                qualities = { currentQualities.map { StreamExtractor.formatQualityLabel(it.label, it.resolutionValue) } },
-                onPickQuality = { applyQuality(it) },
+                qualityLabel = {
+                    if (currentQualities.isNotEmpty() || hlsTrackOptions().isEmpty()) {
+                        StreamExtractor.formatQualityLabel(currentQualityLabel.ifBlank { "Auto" })
+                    } else {
+                        currentHlsQualityLabel()
+                    }
+                },
+                qualities = {
+                    if (currentQualities.isNotEmpty()) {
+                        currentQualities.map { StreamExtractor.formatQualityLabel(it.label, it.resolutionValue) }
+                    } else {
+                        hlsTrackOptions().map { it.first }
+                    }
+                },
+                onPickQuality = { idx ->
+                    if (currentQualities.isNotEmpty()) {
+                        applyQuality(idx)
+                    } else {
+                        hlsTrackOptions().getOrNull(idx)?.let { applyHlsHeight(it.second) }
+                    }
+                },
                 speed = { currentPlaybackSpeed },
                 speeds = PLAYBACK_SPEEDS.toList(),
                 setSpeed = { f ->
@@ -3617,10 +3635,76 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         ) { idx, fromAuto -> applyQuality(idx, fromAuto, isAutoUpgrade = true) }
     }
 
+    private fun hlsTrackOptions(): List<Pair<String, Int>> {
+        val c = mediaController ?: return emptyList()
+        val heights = linkedSetOf<Int>()
+        for (group in c.currentTracks.groups) {
+            if (group.type != androidx.media3.common.C.TRACK_TYPE_VIDEO) continue
+            for (i in 0 until group.length) {
+                if (!group.isTrackSupported(i)) continue
+                val h = group.getTrackFormat(i).height
+                if (h > 0) heights.add(h)
+            }
+        }
+        if (heights.isEmpty()) return emptyList()
+        return listOf("Auto" to 0) + heights.sortedDescending().map { h ->
+            StreamExtractor.formatQualityLabel("${h}p", h) to h
+        }
+    }
+
+    private fun currentHlsQualityLabel(): String {
+        val c = mediaController ?: return "Auto"
+        val picked = currentQualityLabel
+        if (picked.isNotBlank() && picked != "Auto" && userPickedQuality) {
+            return StreamExtractor.formatQualityLabel(picked)
+        }
+        val activeH = c.videoSize.height.takeIf { it > 0 }
+        return if (activeH != null) "Auto (${activeH}p)" else "Auto"
+    }
+
+    private fun applyHlsHeight(height: Int) {
+        val c = mediaController ?: return
+        val builder = c.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_VIDEO)
+            .clearVideoSizeConstraints()
+        if (height <= 0) {
+            userPickedQuality = false
+            currentQualityLabel = "Auto"
+            c.trackSelectionParameters = builder.build()
+            android.widget.Toast.makeText(this, "Quality: Auto", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        var matched = false
+        for (group in c.currentTracks.groups) {
+            if (group.type != androidx.media3.common.C.TRACK_TYPE_VIDEO) continue
+            val indices = (0 until group.length).filter { i ->
+                group.isTrackSupported(i) && group.getTrackFormat(i).height == height
+            }
+            if (indices.isNotEmpty()) {
+                builder.addOverride(androidx.media3.common.TrackSelectionOverride(group.mediaTrackGroup, indices))
+                matched = true
+            }
+        }
+        if (!matched) {
+            builder.setMaxVideoSize(Int.MAX_VALUE, height)
+        }
+        userPickedQuality = true
+        currentQualityLabel = "${height}p"
+        c.trackSelectionParameters = builder.build()
+        val label = StreamExtractor.formatQualityLabel("${height}p", height)
+        android.widget.Toast.makeText(this, "Quality: $label", android.widget.Toast.LENGTH_SHORT).show()
+    }
+
     private fun showQualityPicker() {
-        dev.sparkynox.sparkytube.player.PlayerDialogs.showQualityPicker(
-            this, currentQualities, currentQualityLabel,
-        ) { applyQuality(it) }
+        if (currentQualities.isNotEmpty()) {
+            dev.sparkynox.sparkytube.player.PlayerDialogs.showQualityPicker(
+                this, currentQualities, currentQualityLabel,
+            ) { applyQuality(it) }
+        } else {
+            dev.sparkynox.sparkytube.player.PlayerDialogs.showHlsQualityPicker(
+                this, hlsTrackOptions(), currentHlsQualityLabel(),
+            ) { applyHlsHeight(it) }
+        }
     }
 
     private fun showAudioTrackPicker() {
@@ -3733,6 +3817,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         // a live master playlist lists every size up to 1080p+, starting at the top one is what made it slow:
         // cap it at the default quality from Settings. Normal videos have their own url per quality, no cap.
         controller.trackSelectionParameters = controller.trackSelectionParameters.buildUpon().apply {
+            clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_VIDEO)
             if (isHls) setMaxVideoSize(Int.MAX_VALUE, maxOf(dev.sparkynox.sparkytube.extractor.StreamExtractor.preferredQualityTarget(), 240))
             else clearVideoSizeConstraints()
         }.build()

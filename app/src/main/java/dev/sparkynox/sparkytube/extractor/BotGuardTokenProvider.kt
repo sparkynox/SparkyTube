@@ -30,18 +30,17 @@ import java.util.concurrent.atomic.AtomicInteger
 
 // PO tokens through BotGuard, same idea as NewPipe's PoTokenWebView:
 //  1. ask youtube for a BotGuard challenge (jnn/v1/Create)
-//  2. run its interpreter and take a snapshot. First choice is LunoJs (QuickJS + a browser shim, no WebView),
-//     if that fails the hidden WebView does it. Settings can force one of them
+//  2. run its interpreter in a hidden WebView and take a snapshot
 //  3. trade the snapshot for an integrity token (jnn/v1/GenerateIT)
 //  4. the integrity token gives a "minter" that signs a content binding (visitorData / videoId) -> PO token
-// the engine is only created when InnerTubeX needs it and is thrown away after 2 idle minutes (RAM).
+// the WebView is only created when needed and is thrown away after idle (RAM).
 // token values are never logged
 class BotGuardTokenProvider(context: Context) : TokenProvider {
 
     override val capabilities: TokenProviderCapabilities
         get() = TokenProviderCapabilities(
             providers = setOf(PoTokenProviderKind.WEB_BOTGUARD),
-            usesWebView = quick == null,
+            usesWebView = true,
         )
 
     private val app = context.applicationContext
@@ -57,12 +56,8 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
     private val minted = ConcurrentHashMap<String, Pair<String, Long>>()
 
     @Volatile private var webView: WebView? = null
-    @Volatile private var quick: LunoJs? = null
-    // QuickJS failed on this phone before: skip it for a few days instead of attesting twice on every start
-    private val qPrefs = app.getSharedPreferences("sparky_potoken", Context.MODE_PRIVATE)
-    @Volatile private var quickBroken = qPrefs.getLong("quick_broken_until", 0L) > System.currentTimeMillis()
 
-    /** which engine made the current attestation: "QuickJS", "WebView" or "none" */
+    /** which engine made the current attestation: "WebView" or "none" */
     @Volatile var engineUsed = "none"
         private set
     @Volatile private var pageLoaded = CompletableDeferred<Unit>()
@@ -79,8 +74,6 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
             try {
                 webView?.destroy()
                 webView = null
-                quick?.close()
-                quick = null
                 minterReady = false
                 LogRecorder.i(TAG, "engine released (idle)")
             } finally {
@@ -173,8 +166,6 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
         minterReady = false
         validUntil = 0
         minted.clear()
-        quick?.close()
-        quick = null
         withContext(Dispatchers.Main) {
             main.removeCallbacks(destroyer)
             webView?.destroy()
@@ -203,35 +194,16 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
     // ---- attestation ----
 
     private suspend fun ensureReady() {
-        if (minterReady && System.currentTimeMillis() < validUntil && (webView != null || quick != null)) return
-        val pref = dev.sparkynox.sparkytube.settings.SettingsPrefs.getPoTokenEngine(app)
-        val tryQuick = pref != "WEBVIEW" && LunoJs.available && !(quickBroken && pref == "AUTO")
-        if (tryQuick) {
-            try {
-                attest(true)
-                return
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                LogRecorder.w(TAG, "QuickJS attestation failed: ${e.javaClass.simpleName} ${e.message?.take(300)}")
-                reset()
-                if (pref == "QUICKJS") throw e
-                quickBroken = true
-                qPrefs.edit().putLong("quick_broken_until", System.currentTimeMillis() + 3 * 24 * 3600_000L).apply()
-                LogRecorder.i(TAG, "falling back to the WebView engine (QuickJS skipped for 3 days)")
-            }
-        } else if (pref == "QUICKJS") {
-            throw IllegalStateException("QuickJS engine isn't available in this build")
-        }
-        attest(false)
+        if (minterReady && System.currentTimeMillis() < validUntil && webView != null) return
+        attest()
     }
 
-    private suspend fun attest(useQuick: Boolean) {
+    private suspend fun attest() {
         val t0 = System.currentTimeMillis()
         minterReady = false
         minted.clear()
-        if (useQuick) startQuick() else startWebView()
-        engineUsed = if (useQuick) "QuickJS" else "WebView"
+        startWebView()
+        engineUsed = "WebView"
 
         LogRecorder.i(TAG, "attestation started")
         val challenge = parseChallenge(post("Create", "[\"$REQUEST_KEY\"]"))
@@ -331,40 +303,7 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
             ?: throw IllegalStateException("webview page didn't load")
     }
 
-    private suspend fun startQuick() {
-        withContext(Dispatchers.Main) { main.removeCallbacks(destroyer) }
-        if (quick != null) return
-        withContext(Dispatchers.IO) {
-            val q = LunoJs(UA)
-            forwardLog(q)
-            if (!q.alive) throw IllegalStateException("QuickJS didn't start (see the log above)")
-            try {
-                q.run(JS_CORE + "\n'ok'", 5_000)
-            } finally {
-                forwardLog(q)
-            }
-            quick = q
-        }
-    }
-
-    // shim output (console.log, "shim miss: ...") goes into the app log, that's what we fix from
-    private fun forwardLog(q: LunoJs) {
-        q.takeLog().lineSequence().filter { it.isNotBlank() }.take(40).forEach { LogRecorder.i(TAG, "qjs: ${it.take(220)}") }
-    }
-
     private suspend fun js(body: String, timeoutMs: Long, step: String = "js"): String {
-        val q = quick
-        if (q != null) {
-            return withContext(Dispatchers.IO) {
-                try {
-                    q.run("(async function(){ $body })()", timeoutMs)
-                } catch (e: IllegalStateException) {
-                    throw IllegalStateException("$step: ${e.message?.take(400)}")
-                } finally {
-                    forwardLog(q)
-                }
-            }
-        }
         val id = ids.incrementAndGet()
         val d = CompletableDeferred<String>()
         pending[id] = d
@@ -385,7 +324,7 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
         main.postDelayed(destroyer, IDLE_MS)
     }
 
-    /** Immediately releases the BotGuard WebView/QuickJS engine if no mint is currently running. */
+    /** Immediately releases the BotGuard WebView if no mint is currently running. */
     fun trimIdle() {
         main.removeCallbacks(destroyer)
         main.post(destroyer)
@@ -399,7 +338,7 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
         const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
             "Chrome/131.0.0.0 Safari/537.36"
 
-        // the vm calls, shared by the WebView page and LunoJs. no dollar signs in here, it's a kotlin raw string
+        // BotGuard VM calls executed inside the hidden WebView page. No dollar signs (Kotlin raw string).
         val JS_CORE = """
 var vmFn = null, snap = null, signalOut = [], minter = null;
 function b64ToU8(s) {
