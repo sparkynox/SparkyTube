@@ -29,27 +29,49 @@ Lightweight Compose UI · ExoPlayer (Media3) · C++ audio & filter engines · Pl
 
 ## 📸 Screenshots
 
-<p align="center">
-  <img src="docs/screenshots/watch.png" width="200" alt="Watch Screen" />
-  <img src="docs/screenshots/player_controls.png" width="200" alt="Player Controls & Music Mode" />
-  <img src="docs/screenshots/player_settings.png" width="200" alt="Compact Player Settings" />
-  <img src="docs/screenshots/quality_picker.png" width="200" alt="Quality Picker" />
-</p>
-<p align="center">
-  <img src="docs/screenshots/stats_monitor.png" width="200" alt="Live RAM, CPU & Storage Monitor" />
-  <img src="docs/screenshots/settings.png" width="200" alt="Settings" />
-  <img src="docs/screenshots/library.png" width="200" alt="Library & Mini Player" />
-  <img src="docs/screenshots/offline_library.png" width="200" alt="Offline Library" />
-</p>
+<table align="center">
+  <tr>
+    <th align="center">Watch Screen<br><sub>RYD dislike bar &amp; description</sub></th>
+    <th align="center">Player Controls<br><sub>Music Mode, speed &amp; download</sub></th>
+    <th align="center">Player Settings<br><sub>Compact YouTube-style sheet</sub></th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/watch.png" width="220" alt="Watch Screen" /></td>
+    <td align="center"><img src="docs/screenshots/player_controls.png" width="220" alt="Player Controls" /></td>
+    <td align="center"><img src="docs/screenshots/player_settings.png" width="220" alt="Player Settings" /></td>
+  </tr>
+  <tr>
+    <th align="center">Video Quality Picker<br><sub>Adaptive 144p–1080p60</sub></th>
+    <th align="center">Download Options<br><sub>Muxed MP4 &amp; HD thumbnail</sub></th>
+    <th align="center">Comments Sheet<br><sub>Top / Newest &amp; replies</sub></th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/quality_picker.png" width="220" alt="Video Quality Picker" /></td>
+    <td align="center"><img src="docs/screenshots/download_sheet.png" width="220" alt="Download Options" /></td>
+    <td align="center"><img src="docs/screenshots/comments.png" width="220" alt="Comments Sheet" /></td>
+  </tr>
+  <tr>
+    <th align="center">Library &amp; Mini Player<br><sub>Playlists, history &amp; glass bar</sub></th>
+    <th align="center">Offline Library<br><sub>Saved MP4 files manager</sub></th>
+    <th align="center">Search &amp; Filters<br><sub>Voice search &amp; recent queries</sub></th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/library.png" width="220" alt="Library &amp; Mini Player" /></td>
+    <td align="center"><img src="docs/screenshots/offline_library.png" width="220" alt="Offline Library" /></td>
+    <td align="center"><img src="docs/screenshots/search.png" width="220" alt="Search &amp; Filters" /></td>
+  </tr>
+</table>
 
-<details>
-<summary>More screenshots</summary>
-<p align="center">
-  <img src="docs/screenshots/download_sheet.png" width="200" alt="Download Options" />
-  <img src="docs/screenshots/comments.png" width="200" alt="Comments" />
-  <img src="docs/screenshots/search.png" width="200" alt="Search" />
-</p>
-</details>
+<table align="center">
+  <tr>
+    <th align="center">Stats &amp; Live Monitor<br><sub>Real-time RAM, CPU, Storage &amp; Impact</sub></th>
+    <th align="center">Settings<br><sub>Searchable Material 3 categories</sub></th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/stats_monitor.png" width="220" alt="Stats &amp; Live Monitor" /></td>
+    <td align="center"><img src="docs/screenshots/settings.png" width="220" alt="Settings" /></td>
+  </tr>
+</table>
 
 ---
 
