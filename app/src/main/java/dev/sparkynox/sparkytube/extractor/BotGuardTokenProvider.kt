@@ -105,6 +105,7 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    if (e.message?.contains("rejected snapshot") == true) throw e
                     // stale minter or dead webview: one clean retry
                     LogRecorder.w(TAG, "mint failed (${e.message}), retrying with a fresh attestation")
                     reset()
@@ -131,6 +132,7 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    if (e.message?.contains("rejected snapshot") == true) throw e
                     LogRecorder.w(TAG, "mint failed (${e.message}), retrying with a fresh attestation")
                     reset()
                     ensureReady()

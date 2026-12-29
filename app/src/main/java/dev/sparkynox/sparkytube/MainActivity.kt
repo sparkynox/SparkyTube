@@ -698,7 +698,14 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                     // playWhenReady (which the notification reflects)
                     // never got corrected either.
                     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                        dev.sparkynox.sparkytube.logs.LogRecorder.w("Player", "error ${error.errorCodeName}: ${error.message}")
+                        val cause = error.cause
+                        val causeDetail = if (cause != null) {
+                            val top = cause.stackTrace.firstOrNull {
+                                it.className.startsWith("dev.sparkynox") || it.className.contains("media3")
+                            } ?: cause.stackTrace.firstOrNull()
+                            " [cause=${cause.javaClass.simpleName}: ${cause.message?.take(120)} @ $top]"
+                        } else ""
+                        dev.sparkynox.sparkytube.logs.LogRecorder.w("Player", "error ${error.errorCodeName}: ${error.message}$causeDetail")
                         // No connection or a slow one is not a broken video: never skip it, stay on it and retry / ask
                         val netVideoId = lastResolvedVideoId
                         if (netVideoId != null && (!networkUp() || isNetworkError(error))) {

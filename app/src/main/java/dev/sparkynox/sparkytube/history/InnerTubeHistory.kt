@@ -32,6 +32,7 @@ class InnerTubeHistory(
     private var lastSentSec = 0L
     private var lastWatchtimeAt = 0L
     @Volatile private var retryAt = 0L
+    @Volatile private var fetchAttempts = 0
 
     @Volatile private var tracking: Api.Tracking? = null
     @Volatile private var started = false
@@ -47,6 +48,7 @@ class InnerTubeHistory(
             finish()
             seenId = id
             playedMs = 0; lastTick = now; lastPosSec = 0; lastSentSec = 0; lastWatchtimeAt = now; retryAt = 0
+            fetchAttempts = 0
             tracking = null; started = false; fetching = false
             return
         }
@@ -54,18 +56,24 @@ class InnerTubeHistory(
         lastTick = now
         lastPosSec = (c.currentPosition / 1000).coerceAtLeast(0)
 
-        if (!started && !fetching && playedMs >= 2_000 && now >= retryAt) {
+        if (!started && !fetching && fetchAttempts < 3 && playedMs >= 2_000 && now >= retryAt) {
             fetching = true
+            val attempt = ++fetchAttempts
             scope.launch {
                 val t = Api.fetch(id)
                 if (t == null) {
-                    LogRecorder.w("History", "InnerTube: no tracking urls for $id, will try again")
-                    retryAt = SystemClock.elapsedRealtime() + 15_000
+                    val backoffMs = when (attempt) { 1 -> 15_000L; 2 -> 45_000L; else -> 120_000L }
+                    if (attempt < 3) {
+                        LogRecorder.w("History", "InnerTube: no tracking urls for $id (try $attempt/3), retrying in ${backoffMs / 1000}s")
+                    } else {
+                        LogRecorder.w("History", "InnerTube: no tracking urls for $id after 3 tries, stopping for this video")
+                    }
+                    retryAt = SystemClock.elapsedRealtime() + backoffMs
                 } else if (seenId == id) {
                     tracking = t
                     val ok = Api.playback(t)
-                    LogRecorder.i("History", "InnerTube: playback ping for $id ok=$ok")
-                    if (ok) started = true else retryAt = SystemClock.elapsedRealtime() + 15_000
+                    LogRecorder.i("History", "InnerTube: playback ping for $id (${t.clientName}) ok=$ok")
+                    if (ok) started = true else retryAt = SystemClock.elapsedRealtime() + 20_000L
                 }
                 fetching = false
             }
@@ -97,33 +105,63 @@ class InnerTubeHistory(
     }
 
     object Api {
-        class Tracking(val playbackUrl: String, val watchtimeUrl: String?, val cpn: String, val lengthSec: Long)
+        data class ClientSpec(val name: String, val id: String, val version: String?, val ua: String?)
+        class Tracking(
+            val playbackUrl: String,
+            val watchtimeUrl: String?,
+            val cpn: String,
+            val lengthSec: Long,
+            val clientName: String = "WEB",
+        )
 
         private const val ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
         private fun cpn() = (1..16).map { ALPHABET.random() }.joinToString("")
 
-        @Volatile private var preferredClient: Pair<String, String> = "MWEB" to "2"
+        private val MWEB = ClientSpec(
+            "MWEB", "2", "2.20260708.05.00",
+            "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Mobile Safari/537.36",
+        )
+        private val WEB = ClientSpec("WEB", "1", null, null)
+        private val TVHTML5 = ClientSpec(
+            "TVHTML5", "7", "7.20260707.07.00",
+            "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)",
+        )
+        private val TV_SIMPLY = ClientSpec(
+            "TVHTML5_SIMPLY", "75", "1.0",
+            "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/6.0 TV Safari/538.1",
+        )
+        private val ALL_CLIENTS = listOf(MWEB, WEB, TVHTML5, TV_SIMPLY)
 
-        /** Blocking. Null when the player response had no tracking urls (logged out, blocked video). */
+        @Volatile private var preferredClient: ClientSpec = MWEB
+
+        /** Blocking. Null when no client returned tracking urls (logged out, blocked, or unplayable video). */
         fun fetch(videoId: String): Tracking? {
             val first = preferredClient
-            val candidates = if (first.first == "WEB") listOf(first, "MWEB" to "2") else listOf(first, "WEB" to "1")
-            for ((client, nameId) in candidates) {
+            val candidates = listOf(first) + ALL_CLIENTS.filterNot { it.name == first.name }
+            for (cs in candidates) {
                 try {
                     val body = JSONObject().put("videoId", videoId).put("contentCheckOk", true).put("racyCheckOk", true)
-                    val root = InnerTubeClient.post("player", body, client, nameId)
+                    val root = InnerTubeClient.post(
+                        "player", body, cs.name, cs.id,
+                        clientVersionOverride = cs.version,
+                        userAgentOverride = cs.ua,
+                    )
                     val pt = root.optJSONObject("playbackTracking")
                     val pb = pt?.optJSONObject("videostatsPlaybackUrl")?.optString("baseUrl")?.takeIf { it.isNotBlank() }
                     if (pb == null) {
-                        LogRecorder.d("History", "$client player response had no playbackTracking (${root.optJSONObject("playabilityStatus")?.optString("status")})")
+                        val ps = root.optJSONObject("playabilityStatus")
+                        val status = ps?.optString("status").orEmpty()
+                        val reason = ps?.optString("reason").orEmpty().take(80)
+                        val detail = if (reason.isNotBlank()) "$status: $reason" else status
+                        LogRecorder.d("History", "${cs.name} player response had no playbackTracking ($detail)")
                         continue
                     }
-                    preferredClient = client to nameId
+                    preferredClient = cs
                     val wt = pt?.optJSONObject("videostatsWatchtimeUrl")?.optString("baseUrl")?.takeIf { it.isNotBlank() }
                     val len = root.optJSONObject("videoDetails")?.optString("lengthSeconds")?.toLongOrNull() ?: 0L
-                    return Tracking(pb, wt, cpn(), len)
+                    return Tracking(pb, wt, cpn(), len, cs.name)
                 } catch (e: Exception) {
-                    LogRecorder.w("History", "$client player request failed: ${e.message}")
+                    LogRecorder.w("History", "${cs.name} player request failed: ${e.message}")
                 }
             }
             return null
@@ -132,13 +170,13 @@ class InnerTubeHistory(
         private fun join(base: String, params: String) = base + (if (base.contains('?')) "&" else "?") + params
 
         fun playback(t: Tracking): Boolean {
-            val code = InnerTubeClient.rawGet(join(t.playbackUrl, "ver=2&cpn=${t.cpn}&cmt=0&c=WEB"))
+            val code = InnerTubeClient.rawGet(join(t.playbackUrl, "ver=2&cpn=${t.cpn}&cmt=0&c=${t.clientName}"))
             return code in 200..299
         }
 
         fun watchtime(t: Tracking, st: Long, et: Long, final: Boolean): Boolean {
             val base = t.watchtimeUrl ?: return false
-            val p = StringBuilder("ver=2&cpn=${t.cpn}&cmt=$et&st=$st&et=$et&state=${if (final) "paused" else "playing"}&hl=en&c=WEB")
+            val p = StringBuilder("ver=2&cpn=${t.cpn}&cmt=$et&st=$st&et=$et&state=${if (final) "paused" else "playing"}&hl=en&c=${t.clientName}")
             if (t.lengthSec > 0) p.append("&len=${t.lengthSec}")
             if (final) p.append("&final=1")
             val code = InnerTubeClient.rawGet(join(base, p.toString()))

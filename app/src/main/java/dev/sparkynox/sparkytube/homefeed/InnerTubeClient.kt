@@ -652,10 +652,14 @@ object InnerTubeClient {
         clientName: String = "WEB",
         clientNameId: String = "1",
         includeOnBehalfOfUser: Boolean = true,
+        clientVersionOverride: String? = null,
+        userAgentOverride: String? = null,
     ): JSONObject {
+        val clientVer = clientVersionOverride ?: Session.clientVersion ?: FALLBACK_CLIENT_VERSION
+        val ua = userAgentOverride ?: UA
         val client = JSONObject()
             .put("clientName", clientName)
-            .put("clientVersion", Session.clientVersion ?: FALLBACK_CLIENT_VERSION)
+            .put("clientVersion", clientVer)
             .put("hl", "en")
             .put("gl", Locale.getDefault().country.ifBlank { "US" })
         Session.visitorData?.let { client.put("visitorData", it) }
@@ -668,13 +672,13 @@ object InnerTubeClient {
         val rb = Request.Builder()
             .url("$BASE_URL/$path?key=$API_KEY&prettyPrint=false")
             .post(body.toString().toRequestBody(jsonType))
-            .header("User-Agent", UA)
+            .header("User-Agent", ua)
             .header("Content-Type", "application/json")
             .header("Origin", ORIGIN)
             .header("X-Origin", ORIGIN)
             .header("Referer", "$ORIGIN/")
             .header("X-YouTube-Client-Name", clientNameId)
-            .header("X-YouTube-Client-Version", Session.clientVersion ?: FALLBACK_CLIENT_VERSION)
+            .header("X-YouTube-Client-Version", clientVer)
         Session.visitorData?.let { rb.header("X-Goog-Visitor-Id", it) }
 
         val cookie = Session.cookie
