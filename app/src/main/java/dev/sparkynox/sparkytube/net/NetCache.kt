@@ -130,6 +130,9 @@ object NetCache {
     fun init(context: Context) {
         if (appContext != null) return
         appContext = context.applicationContext
+        onGoogleVideoRefused = { client, code ->
+            dev.sparkynox.sparkytube.extractor.ClientHealth.recordRefused(appContext, client, code)
+        }
     }
 
     /** Warms CronetEngine and SimpleCache off the main thread so PlaybackService.onCreate() doesn't block first play. */

@@ -531,9 +531,23 @@ object StreamExtractor {
                 // which was causing the wrong language to auto-play.
                 // AudioTrackType.ORIGINAL is NewPipeExtractor's own signal
                 // for "this is the video's native audio track, not a dub."
+                val ctxOrNull = if (::appContextRef.isInitialized) appContextRef else null
+                fun isBlockedOrCooled(url: String): Boolean {
+                    val c = ClientHealth.clientFromUrl(url) ?: return false
+                    return LazyLunoResolver.isClientDisabled(c) || ClientHealth.isCoolingDown(ctxOrNull, c)
+                }
+                fun <T> preferHealthy(list: List<T>, urlOf: (T) -> String): List<T> {
+                    val preferred = list.filterNot {
+                        val c = ClientHealth.clientFromUrl(urlOf(it))
+                        c == "VISIONOS" || (c != null && (LazyLunoResolver.isClientDisabled(c) || ClientHealth.isCoolingDown(ctxOrNull, c)))
+                    }
+                    if (preferred.isNotEmpty()) return preferred
+                    return list.filterNot { isBlockedOrCooled(urlOf(it)) }
+                }
+
                 val allAudioStreams = extractor.audioStreams ?: emptyList()
                 val rawUrlAudioStreams = allAudioStreams.filter { it.isUrl }
-                val urlAudioStreams = rawUrlAudioStreams.filterNot { it.content.contains("c=VISIONOS") }.ifEmpty { rawUrlAudioStreams }
+                val urlAudioStreams = preferHealthy(rawUrlAudioStreams) { it.content }
                 val originalAudioStreams = urlAudioStreams.filter {
                     it.audioTrackType == org.schabi.newpipe.extractor.stream.AudioTrackType.ORIGINAL
                 }
@@ -549,9 +563,7 @@ object StreamExtractor {
                 // streams, which is why 480p-1080p+ never showed up when
                 // only progressive streams were considered.
                 val rawVideoStreams = extractor.videoStreams.filter { it.isUrl }
-                val progressiveOptions = rawVideoStreams
-                    .filterNot { it.content.contains("c=VISIONOS") }
-                    .ifEmpty { rawVideoStreams }
+                val progressiveOptions = preferHealthy(rawVideoStreams) { it.content }
                     .mapNotNull { stream ->
                         val res = stream.getResolution() ?: return@mapNotNull null
                         val resNum = Regex("""^(\d+)p""").find(res)?.groupValues?.get(1)?.toIntOrNull() ?: 0
@@ -566,9 +578,7 @@ object StreamExtractor {
                     // audio" (that's what null means for progressive
                     // streams), silently producing a silent video.
                     val rawVideoOnly = allVideoOnlyStreams.filter { it.isUrl }
-                    rawVideoOnly
-                        .filterNot { it.content.contains("c=VISIONOS") }
-                        .ifEmpty { rawVideoOnly }
+                    preferHealthy(rawVideoOnly) { it.content }
                         .mapNotNull { stream ->
                             val res = stream.getResolution() ?: return@mapNotNull null
                             val resNum = Regex("""^(\d+)p""").find(res)?.groupValues?.get(1)?.toIntOrNull() ?: 0

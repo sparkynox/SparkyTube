@@ -438,8 +438,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         val p = binding.exoPlayerView.player
         binding.exoPlayerView.player = null
         binding.exoPlayerView.player = p
-        if (dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond() > 350_000L) {
-            c.seekTo(c.currentPosition)
+        val pos = c.currentPosition
+        if (tries == 0 && pos >= 4_000L && dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond() > 350_000L) {
+            c.seekTo(pos)
         }
         if (tries < 3) pollHandler.postDelayed({ checkFirstFrame(id, tries + 1, seq) }, 2500L)
     }
@@ -1090,6 +1091,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         val id = controllerVideoId
         val posBefore = if (c != null && c.duration > 0 && c.currentPosition > 0) c.currentPosition
             else if (lastGoodPosId == id) lastGoodPos else 0L
+        dev.sparkynox.sparkytube.logs.LogRecorder.d("MusicMode", "toggle -> music=$isMusicModeActive id=$id pos=${posBefore}ms")
         val willSwapToVideo = !isMusicModeActive && isAudioOnlyStream && !isLiveStream &&
             isNativePlaybackActive && musicModeTargetVideoQuality() != null
         applyMusicModeVisual(deferVideoRevealSeek = willSwapToVideo)
@@ -1213,7 +1215,10 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                     armMusicRevealFallback()
                     binding.exoPlayerView.post {
                         val c = mediaController ?: return@post
-                        c.seekTo(c.currentPosition)
+                        val pos = c.currentPosition
+                        if (pos >= 4_000L && c.playbackState == Player.STATE_READY) {
+                            c.seekTo(pos)
+                        }
                     }
                 }
             } else {
@@ -3559,6 +3564,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             muxedRescueTriedForId = null
             android.widget.Toast.makeText(this, "Switching to $displayLabel…", android.widget.Toast.LENGTH_SHORT).show()
         }
+        dev.sparkynox.sparkytube.logs.LogRecorder.d("Player", "quality switch -> $displayLabel (manual=${!fromSmartAuto}, autoUp=$isAutoUpgrade)")
 
         // Pre-buffer the new quality on a muted standby ExoPlayer while the current quality keeps playing uninterrupted.
         val nextItem = buildMediaItem(chosen.url, currentTitle, isHls = false, audioUrl = chosen.audioUrl, videoId = targetVideoId)

@@ -30,6 +30,9 @@ object LazyLunoResolver {
         remoteDisabled = disabled.map { ClientHealth.normalizeClient(it) }.filter { it.isNotEmpty() }.toSet()
     }
 
+    fun isClientDisabled(client: String): Boolean =
+        ClientHealth.normalizeClient(client) in remoteDisabled
+
     @Volatile
     var lastErrorMessage: String? = null
         private set
@@ -652,11 +655,23 @@ object LazyLunoResolver {
                         val verifiedNp = if (np == null || np.isHls || np.isLive) {
                             np
                         } else {
-                            val check = StreamProbe.verifyOrPromoteMuxed(np)
+                            val riskyClient = listOfNotNull(
+                                ClientHealth.clientFromUrl(np.url),
+                                ClientHealth.clientFromUrl(np.defaultAudioUrl),
+                            ).firstOrNull { isClientDisabled(it) || ClientHealth.isCoolingDown(ctx.applicationContext, it) }
+                            val check = StreamProbe.verifyOrPromoteMuxed(
+                                np,
+                                clientHint = riskyClient,
+                                requireOk = riskyClient != null,
+                            )
                             if (check.stream == null) {
                                 StreamExtractor.invalidate(videoId)
-                                check.refusedClient?.let { ClientHealth.recordRefused(ctx.applicationContext, it, check.refusedCode) }
-                                LogRecorder.i("Resolve", "probe rejected NewPipe stream (${check.refusedClient ?: "unknown"} HTTP ${check.refusedCode}) for $videoId")
+                                if (check.refusedCode > 0) {
+                                    check.refusedClient?.let { ClientHealth.recordRefused(ctx.applicationContext, it, check.refusedCode) }
+                                    LogRecorder.i("Resolve", "probe rejected NewPipe stream (${check.refusedClient ?: "unknown"} HTTP ${check.refusedCode}) for $videoId")
+                                } else {
+                                    LogRecorder.i("Resolve", "probe rejected unverified NewPipe stream (${check.refusedClient ?: riskyClient ?: "unknown"} cooled-down/disabled) for $videoId")
+                                }
                             }
                             check.stream
                         }

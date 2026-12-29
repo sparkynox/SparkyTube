@@ -26,6 +26,7 @@ object ClientHealth {
         var avgMs: Long = 0L,
         var cooldownUntil: Long = 0L,
         var lastCode: Int = 0,
+        var lastRefusedAt: Long = 0L,
     )
 
     private val entries = ConcurrentHashMap<String, Entry>()
@@ -139,14 +140,19 @@ object ClientHealth {
         ensureLoaded(ctx)
         val net = networkKey(ctx)
         val e = entry(net, c)
+        val now = System.currentTimeMillis()
         val cdMs: Long
         val streak: Int
         synchronized(e) {
+            if (e.lastRefusedAt > 0L && now - e.lastRefusedAt < 10_000L && now < e.cooldownUntil) {
+                return
+            }
+            e.lastRefusedAt = now
             e.fail = (e.fail + 1).coerceAtMost(500)
             e.streakFail = (e.streakFail + 1).coerceAtMost(20)
             streak = e.streakFail
             cdMs = COOLDOWNS_MS[(streak - 1).coerceIn(0, COOLDOWNS_MS.lastIndex)]
-            e.cooldownUntil = System.currentTimeMillis() + cdMs
+            e.cooldownUntil = now + cdMs
             e.lastCode = httpCode
         }
         LogRecorder.i(TAG, "$c refused on $net (HTTP $httpCode, streak=$streak), cooldown ${cdMs / 60_000L}m")

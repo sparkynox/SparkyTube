@@ -18,9 +18,9 @@ object StreamProbe {
     private const val TAG = "StreamProbe"
 
     private val client = SharedHttp.builder()
-        .connectTimeout(900, TimeUnit.MILLISECONDS)
-        .readTimeout(900, TimeUnit.MILLISECONDS)
-        .callTimeout(1_500, TimeUnit.MILLISECONDS)
+        .connectTimeout(1_200, TimeUnit.MILLISECONDS)
+        .readTimeout(1_200, TimeUnit.MILLISECONDS)
+        .callTimeout(2_000, TimeUnit.MILLISECONDS)
         .followRedirects(true)
         .build()
 
@@ -32,15 +32,40 @@ object StreamProbe {
         data object Unknown : ProbeResult()
     }
 
+    private fun buildProbeTarget(cleanUrl: String): Pair<String, Boolean> {
+        val uri = android.net.Uri.parse(cleanUrl)
+        val host = uri.host ?: return cleanUrl to false
+        val canChunk = host.endsWith("googlevideo.com") &&
+            uri.getQueryParameter("ratebypass") != "yes" &&
+            uri.getQueryParameter("clen") != null &&
+            uri.getQueryParameter("range") == null
+        if (!canChunk) return cleanUrl to false
+        // Match ChunkedDataSource's ?range=...&rn=1 shape so googlevideo evaluates the same request path ExoPlayer uses.
+        val b = android.net.Uri.Builder()
+            .scheme(uri.scheme)
+            .encodedAuthority(uri.encodedAuthority)
+            .encodedPath(uri.encodedPath)
+        for (name in uri.queryParameterNames) {
+            if (name == "range" || name == "rn") continue
+            for (v in uri.getQueryParameters(name)) b.appendQueryParameter(name, v)
+        }
+        b.appendQueryParameter("range", "0-1023")
+        b.appendQueryParameter("rn", "1")
+        return b.build().toString() to true
+    }
+
     fun probeUrl(rawUrl: String): ProbeResult {
         if (rawUrl.isBlank()) return ProbeResult.Unknown
         val (cleanUrl, ua) = resolveGoogleVideoRequest(rawUrl)
         val clientName = ClientHealth.clientFromUrl(cleanUrl)
+        val (targetUrl, hasRangeQuery) = buildProbeTarget(cleanUrl)
         val t0 = System.currentTimeMillis()
         val req = Request.Builder()
-            .url(cleanUrl)
-            .header("Range", "bytes=0-0")
-            .apply { if (!ua.isNullOrBlank()) header("User-Agent", ua) }
+            .url(targetUrl)
+            .apply {
+                if (!hasRangeQuery) header("Range", "bytes=0-0")
+                if (!ua.isNullOrBlank()) header("User-Agent", ua)
+            }
             .build()
         return try {
             client.newCall(req).execute().use { resp ->
@@ -65,10 +90,16 @@ object StreamProbe {
     )
 
     /**
-     * Checks the chosen default stream (video + audio concurrently if adaptive) with a 1-byte Range GET.
-     * Skips HLS live streams. If adaptive gets HTTP 403/410/429 but a muxed option passes, promotes muxed.
+     * Checks the chosen default stream (video + audio concurrently if adaptive) with a tiny pre-flight GET.
+     * Skips HLS live streams. When [requireOk] is true (e.g. disabled or cooling-down clients such as VISIONOS),
+     * timeouts/Unknown responses are rejected instead of accepted. If adaptive fails but a muxed option passes,
+     * promotes muxed.
      */
-    fun verifyOrPromoteMuxed(stream: StreamExtractor.ResolvedStream, clientHint: String? = null): VerifyOutcome {
+    fun verifyOrPromoteMuxed(
+        stream: StreamExtractor.ResolvedStream,
+        clientHint: String? = null,
+        requireOk: Boolean = false,
+    ): VerifyOutcome {
         if (stream.isHls || stream.isLive) return VerifyOutcome(stream)
         val vUrl = stream.url
         val aUrl = stream.defaultAudioUrl
@@ -87,22 +118,23 @@ object StreamProbe {
             val latch = CountDownLatch(2)
             probePool.execute { try { vRef.set(probeUrl(vUrl)) } finally { latch.countDown() } }
             probePool.execute { try { aRef.set(probeUrl(aUrl)) } finally { latch.countDown() } }
-            latch.await(1_800, TimeUnit.MILLISECONDS)
+            latch.await(2_200, TimeUnit.MILLISECONDS)
             vRes = vRef.get()
             aRes = aRef.get()
         }
 
         val refused = (vRes as? ProbeResult.Refused) ?: (aRes as? ProbeResult.Refused)
-        if (refused == null) {
+        val bothOk = vRes is ProbeResult.Ok && aRes is ProbeResult.Ok
+        if (refused == null && (!requireOk || bothOk)) {
             val rtt = maxOf((vRes as? ProbeResult.Ok)?.rttMs ?: 0L, (aRes as? ProbeResult.Ok)?.rttMs ?: 0L)
             return VerifyOutcome(stream, rttMs = rtt)
         }
 
-        // If adaptive failed but a progressive muxed option exists, test it before discarding the client answer.
+        // If adaptive failed (or a risky client timed out) but a progressive muxed option passes, promote muxed.
         val muxedOnly = stream.availableQualities.filter { it.audioUrl == null && it.url.isNotBlank() && it.url != vUrl }
         val muxedCandidate = muxedOnly.minByOrNull { kotlin.math.abs(it.resolutionValue - 360) }
         if (muxedCandidate != null && probeUrl(muxedCandidate.url) is ProbeResult.Ok) {
-            LogRecorder.i(TAG, "adaptive refused (${refused.code}), promoted muxed ${muxedCandidate.label}")
+            LogRecorder.i(TAG, "adaptive rejected (${refused?.code ?: 0}), promoted muxed ${muxedCandidate.label}")
             return VerifyOutcome(
                 stream = stream.copy(
                     url = muxedCandidate.url,
@@ -113,10 +145,14 @@ object StreamProbe {
             )
         }
 
+        val inferredClient = refused?.client
+            ?: ClientHealth.clientFromUrl(vUrl)
+            ?: ClientHealth.clientFromUrl(aUrl)
+            ?: clientHint
         return VerifyOutcome(
             stream = null,
-            refusedCode = refused.code,
-            refusedClient = refused.client ?: clientHint,
+            refusedCode = refused?.code ?: 0,
+            refusedClient = inferredClient,
         )
     }
 }

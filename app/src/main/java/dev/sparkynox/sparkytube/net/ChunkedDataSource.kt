@@ -98,11 +98,15 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
             upstreamNeedsClose = false
             val u = s.uri
             if (u.host?.endsWith("googlevideo.com") == true) {
+                val cParam = u.getQueryParameter("c")
                 val ua = s.httpRequestHeaders.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: "default"
                 dev.sparkynox.sparkytube.logs.LogRecorder.w("GVideo",
-                    "HTTP ${e.responseCode} c=${u.getQueryParameter("c")} itag=${u.getQueryParameter("itag")} " +
+                    "HTTP ${e.responseCode} c=$cParam itag=${u.getQueryParameter("itag")} " +
                         "pot=${u.getQueryParameter("pot")?.length ?: 0} n=${u.getQueryParameter("n")} " +
                         "sig=${u.getQueryParameter("sig") != null} ratebypass=${u.getQueryParameter("ratebypass")} ua=${ua.take(40)}")
+                if (e.responseCode in intArrayOf(403, 410, 429) && !cParam.isNullOrBlank()) {
+                    onGoogleVideoRefused?.invoke(cParam, e.responseCode)
+                }
             }
             throw e
         } catch (t: Throwable) {
@@ -189,6 +193,9 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
 
 @Volatile
 private var clientUaOverrides: Map<String, String> = emptyMap()
+
+@Volatile
+internal var onGoogleVideoRefused: ((client: String, code: Int) -> Unit)? = null
 
 /** Updates per-client User-Agent overrides from ed25519-verified RemoteConfig (keys: ANDROID, VISIONOS, ANDROID_VR, etc.). */
 fun setClientUaOverrides(overrides: Map<String, String>) {

@@ -23,7 +23,7 @@ object RemoteConfig {
 
     private const val URL = "https://raw.githubusercontent.com/sparkynox/SparkyTube/main/remote_config.json"
     private const val PREFS = "remote_config"
-    private const val STALE_MS = 6 * 60 * 60 * 1000L
+    private const val STALE_MS = 60 * 60 * 1000L
 
     private val libOk = try {
         System.loadLibrary("sparkynet")
