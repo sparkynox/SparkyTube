@@ -702,11 +702,83 @@ object InnerTubeClient {
         }
     }
 
+    /**
+     * Flexible InnerTube POST that lets callers supply their own API key (or null to omit ?key=),
+     * extra context.client fields, clientScreen / embedUrl, and optional poToken, while reusing
+     * SparkyTube's single OkHttp client and signed-in SAPISIDHASH cookies.
+     */
+    internal fun postCustom(
+        path: String,
+        body: JSONObject,
+        clientName: String,
+        clientNameId: String,
+        clientVersion: String,
+        userAgent: String,
+        apiKey: String? = API_KEY,
+        extraClientFields: Map<String, Any> = emptyMap(),
+        embedUrl: String? = null,
+        clientScreen: String? = null,
+        poToken: String? = null,
+    ): JSONObject {
+        val client = JSONObject()
+            .put("clientName", clientName)
+            .put("clientVersion", clientVersion)
+            .put("hl", "en")
+            .put("gl", Locale.getDefault().country.ifBlank { "US" })
+        for ((k, v) in extraClientFields) client.put(k, v)
+        if (!clientScreen.isNullOrBlank()) client.put("clientScreen", clientScreen)
+        Session.visitorData?.let { client.put("visitorData", it) }
+
+        val ctx = JSONObject().put("client", client)
+        if (!embedUrl.isNullOrBlank()) {
+            ctx.put("thirdParty", JSONObject().put("embedUrl", embedUrl))
+        }
+        if (Session.loggedIn) Session.dataSyncId?.let { ctx.put("user", JSONObject().put("onBehalfOfUser", it)) }
+        body.put("context", ctx)
+        if (!poToken.isNullOrBlank()) {
+            body.put("serviceIntegrityDimensions", JSONObject().put("poToken", poToken))
+        }
+
+        val url = if (!apiKey.isNullOrBlank()) "$BASE_URL/$path?key=$apiKey&prettyPrint=false"
+        else "$BASE_URL/$path?prettyPrint=false"
+        val rb = Request.Builder()
+            .url(url)
+            .post(body.toString().toRequestBody(jsonType))
+            .header("User-Agent", userAgent)
+            .header("Content-Type", "application/json")
+            .header("Origin", ORIGIN)
+            .header("X-Origin", ORIGIN)
+            .header("Referer", "$ORIGIN/")
+            .header("X-YouTube-Client-Name", clientNameId)
+            .header("X-YouTube-Client-Version", clientVersion)
+        Session.visitorData?.let { rb.header("X-Goog-Visitor-Id", it) }
+
+        val cookie = Session.cookie
+        val sapisid = Session.sapisidOfCookie(cookie)
+        if (cookie != null && sapisid != null) {
+            rb.header("Cookie", cookie)
+            rb.header("X-Goog-AuthUser", Session.authUser)
+            rb.header("Authorization", sapisidHash(sapisid))
+        }
+
+        val t0 = SystemClock.elapsedRealtime()
+        http.newCall(rb.build()).execute().use { r ->
+            val text = r.body?.string() ?: ""
+            val ms = SystemClock.elapsedRealtime() - t0
+            if (!r.isSuccessful) {
+                LogRecorder.e(TAG, "$path ($clientName) -> HTTP ${r.code} in ${ms}ms (auth=${Session.loggedIn}) body=${text.take(220)}")
+                throw IOException("YouTube answered ${r.code}")
+            }
+            LogRecorder.d(TAG, "$path ($clientName) -> ${r.code} in ${ms}ms, ${text.length} bytes")
+            return JSONObject(text)
+        }
+    }
+
     /** Plain GET with the signed in session attached. Returns the HTTP code, -1 on a network error. */
-    internal fun rawGet(url: String): Int {
+    internal fun rawGet(url: String, userAgentOverride: String? = null): Int {
         return try {
             val rb = Request.Builder().url(url).get()
-                .header("User-Agent", UA)
+                .header("User-Agent", userAgentOverride ?: UA)
                 .header("Origin", ORIGIN)
                 .header("Referer", "$ORIGIN/")
             val cookie = Session.cookie

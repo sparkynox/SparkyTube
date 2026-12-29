@@ -441,6 +441,7 @@ object LazyLunoResolver {
         // Direct clients failed (common when YouTube demands login + PO token on a bot-flagged IP).
         // Signed-in users go straight to the account-bound PO token + TV/MWEB path instead of MWEB pot=0.
         if (!isSignedInRefused(videoId)) {
+            if (isCancelled()) return null
             rescueSignedIn(ctx, videoId)?.let {
                 if (isCancelled()) return null
                 val checked = StreamProbe.verifyOrPromoteMuxed(it)
@@ -467,7 +468,7 @@ object LazyLunoResolver {
     private val hedgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
-     * One thread per client (blocking, at most 8 s). Runs a 1-byte Range pre-flight probe on each
+     * One thread per client (blocking, at most 4.5 s). Runs a 1-byte Range pre-flight probe on each
      * candidate before accepting it, records health metrics per network, and returns the first
      * playable stream immediately.
      */
@@ -489,28 +490,39 @@ object LazyLunoResolver {
                 }
                 val t0 = System.currentTimeMillis()
                 val r = try { resolve(ctx, videoId, c) } catch (_: Throwable) { null }
-                if (r == null || isCancelled()) {
+                val resolveMs = System.currentTimeMillis() - t0
+                if (r == null) {
+                    if (!isCancelled()) {
+                        LogRecorder.d(TAG, "race $c returned null in $resolveMs ms ($videoId): ${lastErrorMessage ?: "empty"}")
+                    }
+                    done.put(c to emptyList())
+                    return@execute
+                }
+                if (isCancelled()) {
                     done.put(c to emptyList())
                     return@execute
                 }
                 if (requireHls || r.isHls || r.isLive) {
-                    ClientHealth.recordOk(ctx, c, System.currentTimeMillis() - t0)
+                    ClientHealth.recordOk(ctx, c, resolveMs)
                     done.put(c to listOf(r))
                     return@execute
                 }
+                val p0 = System.currentTimeMillis()
                 val check = StreamProbe.verifyOrPromoteMuxed(r, c)
+                val probeMs = System.currentTimeMillis() - p0
                 if (check.stream != null) {
-                    ClientHealth.recordOk(ctx, c, System.currentTimeMillis() - t0)
+                    ClientHealth.recordOk(ctx, c, resolveMs + probeMs)
+                    if (probeMs > 400) LogRecorder.d(TAG, "probe ok for $c in $probeMs ms ($videoId)")
                     done.put(c to listOf(check.stream))
                 } else {
                     val badClient = check.refusedClient ?: c
                     ClientHealth.recordRefused(ctx, badClient, check.refusedCode)
-                    LogRecorder.i(TAG, "probe rejected $badClient (HTTP ${check.refusedCode}) for $videoId, trying next client")
+                    LogRecorder.i(TAG, "probe rejected $badClient (HTTP ${check.refusedCode}) in $probeMs ms for $videoId, trying next client")
                     done.put(c to emptyList())
                 }
             }
         }
-        val deadline = System.currentTimeMillis() + 8_000
+        val deadline = System.currentTimeMillis() + 4_500
         var left = clients.size
         var nonHls: StreamExtractor.ResolvedStream? = null
         while (left > 0 && !isCancelled()) {

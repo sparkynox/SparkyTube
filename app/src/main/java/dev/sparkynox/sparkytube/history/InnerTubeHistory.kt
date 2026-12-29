@@ -105,46 +105,109 @@ class InnerTubeHistory(
     }
 
     object Api {
-        data class ClientSpec(val name: String, val id: String, val version: String?, val ua: String?)
+        data class ClientSpec(
+            val name: String,
+            val id: String,
+            val version: String,
+            val ua: String,
+            val apiKey: String?,
+            val extraClientFields: Map<String, Any> = emptyMap(),
+            val embedUrl: String? = null,
+            val clientScreen: String? = null,
+            val usePoToken: Boolean = false,
+        )
         class Tracking(
             val playbackUrl: String,
             val watchtimeUrl: String?,
             val cpn: String,
             val lengthSec: Long,
-            val clientName: String = "WEB",
+            val clientName: String = "ANDROID",
+            val ua: String? = null,
         )
 
         private const val ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
         private fun cpn() = (1..16).map { ALPHABET.random() }.joinToString("")
 
-        private val MWEB = ClientSpec(
-            "MWEB", "2", "2.20260708.05.00",
-            "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Mobile Safari/537.36",
+        private val ANDROID = ClientSpec(
+            name = "ANDROID",
+            id = "3",
+            version = "21.26.364",
+            ua = "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip",
+            apiKey = "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w",
+            extraClientFields = mapOf("osName" to "Android", "osVersion" to "11", "platform" to "MOBILE", "androidSdkVersion" to 30),
         )
-        private val WEB = ClientSpec("WEB", "1", null, null)
+        private val IOS = ClientSpec(
+            name = "IOS",
+            id = "5",
+            version = "21.26.4",
+            ua = "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            apiKey = "AIzaSyB-63vPrdThhKuerbB2N_l7Kwwcxj6yUAc",
+            extraClientFields = mapOf("osName" to "iOS", "osVersion" to "18.3.2.22D82", "deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "platform" to "MOBILE"),
+        )
+        private val TV_EMBEDDED = ClientSpec(
+            name = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+            id = "85",
+            version = "2.0",
+            ua = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/6.0 TV Safari/538.1",
+            apiKey = null,
+            extraClientFields = mapOf("platform" to "TV"),
+            embedUrl = "https://www.google.com",
+            clientScreen = "EMBED",
+        )
+        private val WEB_EMBEDDED = ClientSpec(
+            name = "WEB_EMBEDDED_PLAYER",
+            id = "56",
+            version = "1.20260708.01.00",
+            ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
+            apiKey = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8",
+            extraClientFields = mapOf("platform" to "DESKTOP"),
+            embedUrl = "https://www.google.com",
+            clientScreen = "EMBED",
+            usePoToken = true,
+        )
         private val TVHTML5 = ClientSpec(
-            "TVHTML5", "7", "7.20260707.07.00",
-            "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)",
+            name = "TVHTML5",
+            id = "7",
+            version = "7.20260707.07.00",
+            ua = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)",
+            apiKey = null,
+            extraClientFields = mapOf("platform" to "TV"),
+            usePoToken = true,
         )
-        private val TV_SIMPLY = ClientSpec(
-            "TVHTML5_SIMPLY", "75", "1.0",
-            "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/6.0 TV Safari/538.1",
+        private val MWEB = ClientSpec(
+            name = "MWEB",
+            id = "2",
+            version = "2.20260708.05.00",
+            ua = "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Mobile Safari/537.36",
+            apiKey = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8",
+            extraClientFields = mapOf("platform" to "MOBILE"),
+            usePoToken = true,
         )
-        private val ALL_CLIENTS = listOf(MWEB, WEB, TVHTML5, TV_SIMPLY)
+        private val ALL_CLIENTS = listOf(ANDROID, TV_EMBEDDED, WEB_EMBEDDED, IOS, TVHTML5, MWEB)
 
-        @Volatile private var preferredClient: ClientSpec = MWEB
+        @Volatile private var preferredClient: ClientSpec = ANDROID
 
         /** Blocking. Null when no client returned tracking urls (logged out, blocked, or unplayable video). */
         fun fetch(videoId: String): Tracking? {
             val first = preferredClient
             val candidates = listOf(first) + ALL_CLIENTS.filterNot { it.name == first.name }
+            val warmPot = dev.sparkynox.sparkytube.extractor.PoTokenService.ready()?.second
             for (cs in candidates) {
                 try {
                     val body = JSONObject().put("videoId", videoId).put("contentCheckOk", true).put("racyCheckOk", true)
-                    val root = InnerTubeClient.post(
-                        "player", body, cs.name, cs.id,
-                        clientVersionOverride = cs.version,
-                        userAgentOverride = cs.ua,
+                    val pot = if (cs.usePoToken) warmPot else null
+                    val root = InnerTubeClient.postCustom(
+                        path = "player",
+                        body = body,
+                        clientName = cs.name,
+                        clientNameId = cs.id,
+                        clientVersion = cs.version,
+                        userAgent = cs.ua,
+                        apiKey = cs.apiKey,
+                        extraClientFields = cs.extraClientFields,
+                        embedUrl = cs.embedUrl,
+                        clientScreen = cs.clientScreen,
+                        poToken = pot,
                     )
                     val pt = root.optJSONObject("playbackTracking")
                     val pb = pt?.optJSONObject("videostatsPlaybackUrl")?.optString("baseUrl")?.takeIf { it.isNotBlank() }
@@ -159,7 +222,7 @@ class InnerTubeHistory(
                     preferredClient = cs
                     val wt = pt?.optJSONObject("videostatsWatchtimeUrl")?.optString("baseUrl")?.takeIf { it.isNotBlank() }
                     val len = root.optJSONObject("videoDetails")?.optString("lengthSeconds")?.toLongOrNull() ?: 0L
-                    return Tracking(pb, wt, cpn(), len, cs.name)
+                    return Tracking(pb, wt, cpn(), len, cs.name, cs.ua)
                 } catch (e: Exception) {
                     LogRecorder.w("History", "${cs.name} player request failed: ${e.message}")
                 }
@@ -170,7 +233,7 @@ class InnerTubeHistory(
         private fun join(base: String, params: String) = base + (if (base.contains('?')) "&" else "?") + params
 
         fun playback(t: Tracking): Boolean {
-            val code = InnerTubeClient.rawGet(join(t.playbackUrl, "ver=2&cpn=${t.cpn}&cmt=0&c=${t.clientName}"))
+            val code = InnerTubeClient.rawGet(join(t.playbackUrl, "ver=2&cpn=${t.cpn}&cmt=0&c=${t.clientName}"), t.ua)
             return code in 200..299
         }
 
@@ -179,7 +242,7 @@ class InnerTubeHistory(
             val p = StringBuilder("ver=2&cpn=${t.cpn}&cmt=$et&st=$st&et=$et&state=${if (final) "paused" else "playing"}&hl=en&c=${t.clientName}")
             if (t.lengthSec > 0) p.append("&len=${t.lengthSec}")
             if (final) p.append("&final=1")
-            val code = InnerTubeClient.rawGet(join(base, p.toString()))
+            val code = InnerTubeClient.rawGet(join(base, p.toString()), t.ua)
             LogRecorder.d("History", "InnerTube watchtime $st-$et final=$final -> $code")
             return code in 200..299
         }
