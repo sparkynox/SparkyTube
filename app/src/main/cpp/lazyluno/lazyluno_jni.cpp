@@ -174,6 +174,8 @@ Java_dev_sparkynox_sparkytube_extractor_LazyLuno_nativeResolve(JNIEnv* env, jobj
         out["age"] = lazyluno::innertube::ageGateSeen();
         out["description"] = info.description;
         if (info.hlsManifestUrl) out["hls"] = *info.hlsManifestUrl;
+        if (!info.playbackUrl.empty()) out["pb"] = info.playbackUrl;
+        if (!info.watchtimeUrl.empty()) out["wt"] = info.watchtimeUrl;
         out["streams"] = json::array();
         for (auto& s : info.adaptiveStreams) out["streams"].push_back(streamJson(s));
         for (auto& s : info.muxedStreams) out["streams"].push_back(streamJson(s));

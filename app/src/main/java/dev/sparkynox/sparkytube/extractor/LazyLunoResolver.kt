@@ -174,6 +174,16 @@ object LazyLunoResolver {
             return null
         }
         val clientName = o.optString("client")
+        val pbUrl = o.optString("pb")
+        if (pbUrl.isNotEmpty() && cookie.isNotEmpty()) {
+            dev.sparkynox.sparkytube.history.InnerTubeHistory.seedTracking(
+                videoId = videoId,
+                playbackUrl = pbUrl,
+                watchtimeUrl = o.optString("wt").takeIf { it.isNotBlank() },
+                lengthSec = o.optLong("durationMs") / 1000L,
+                clientName = clientName.ifBlank { "TVHTML5" },
+            )
+        }
         // Never recycle a refused direct client (e.g. VISIONOS returning 403) during retry/rescue,
         // even when a PO token was minted for AGE: bail out so fallback jumps straight to LazyAria / NewPipe.
         if (isRefused(videoId) && clientName in listOf("VISIONOS", "ANDROID_VR", "ANDROID_APP")) {

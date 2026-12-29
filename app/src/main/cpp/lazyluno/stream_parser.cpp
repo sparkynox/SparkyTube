@@ -154,6 +154,15 @@ VideoInfo parsePlayerResponse(const std::string& body) {
                 if (!tr.url.empty()) info.subtitles.push_back(tr);
             }
     }
+    if (doc.contains("playbackTracking") && doc["playbackTracking"].is_object()) {
+        const json& pt = doc["playbackTracking"];
+        if (pt.contains("videostatsPlaybackUrl") && pt["videostatsPlaybackUrl"].is_object()) {
+            info.playbackUrl = str(pt["videostatsPlaybackUrl"], "baseUrl");
+        }
+        if (pt.contains("videostatsWatchtimeUrl") && pt["videostatsWatchtimeUrl"].is_object()) {
+            info.watchtimeUrl = str(pt["videostatsWatchtimeUrl"], "baseUrl");
+        }
+    }
     return info;
 }
 

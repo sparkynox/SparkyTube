@@ -30,11 +30,12 @@ object PluginStore {
         val description: String,
         val permissions: List<String>,
         val enabled: Boolean,
-        val kind: String = "js"
+        val kind: String = "js",
+        val icon: String = "",
     )
 
     // a native plugin (dex/jar) was picked, the user has to confirm first
-    class NativeConsent(val bytes: ByteArray, val name: String?) : Exception("Native plugin needs confirmation")
+    class NativeConsent(val bytes: ByteArray, val name: String?, val iconUrl: String = "") : Exception("Native plugin needs confirmation")
 
     class Parsed(
         val id: String,
@@ -71,6 +72,8 @@ object PluginStore {
                 val perms = ArrayList<String>()
                 val arr = m.optJSONArray("permissions") ?: JSONArray()
                 for (i in 0 until arr.length()) perms.add(arr.getString(i))
+                val localIcon = File(d, "icon.img").takeIf { it.exists() && it.length() > 0L }?.absolutePath
+                val remoteIcon = m.optString("icon", "").trim().takeIf { it.startsWith("https://") }
                 out.add(
                     Plugin(
                         id = d.name,
@@ -80,7 +83,8 @@ object PluginStore {
                         description = m.optString("description", ""),
                         permissions = perms,
                         enabled = prefs(c).getBoolean("on_" + d.name, true),
-                        kind = m.optString("kind", "js")
+                        kind = m.optString("kind", "js"),
+                        icon = localIcon ?: remoteIcon.orEmpty(),
                     )
                 )
             } catch (e: Exception) {
@@ -240,17 +244,17 @@ object PluginStore {
         return Plugin(p.id, p.name, p.version, p.author, p.description, p.permissions, prefs(c).getBoolean("on_${p.id}", true))
     }
 
-    fun installAuto(c: Context, bytes: ByteArray, name: String? = null, allowNative: Boolean = false): Plugin {
+    fun installAuto(c: Context, bytes: ByteArray, name: String? = null, allowNative: Boolean = false, iconUrl: String = ""): Plugin {
         if (NativePlugins.looksNative(bytes)) {
-            if (!allowNative) throw NativeConsent(bytes, name)
-            return installNative(c, NativePlugins.parse(bytes, name))
+            if (!allowNative) throw NativeConsent(bytes, name, iconUrl)
+            return installNative(c, NativePlugins.parse(bytes, name), iconUrl)
         }
         val isZip = bytes.size > 3 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()
         val parsed = if (isZip) parseBundle(bytes) else parseUserscript(String(bytes, Charsets.UTF_8))
         return install(c, parsed)
     }
 
-    fun installNative(c: Context, n: NativePlugins.Parsed): Plugin {
+    fun installNative(c: Context, n: NativePlugins.Parsed, fallbackIconUrl: String = ""): Plugin {
         if (!dev.sparkynox.sparkytube.net.RemoteConfig.isEnabled("native_plugins")) throw IllegalArgumentException("Native plugins are disabled by the admin")
         if (!idRegex.matches(n.id)) throw IllegalArgumentException("Bad id \"${n.id}\", use 3 to 40 chars of a-z 0-9 . _ -")
         val unknown = n.permissions.filter { it !in PERMISSIONS }
@@ -279,18 +283,28 @@ object PluginStore {
         File(d, "main.js").delete()
         File(d, "style.css").delete()
 
+        val iconFile = File(d, "icon.img")
+        if (n.iconBytes != null && n.iconBytes.isNotEmpty()) {
+            iconFile.writeBytes(n.iconBytes)
+        } else {
+            iconFile.delete()
+        }
+        val remoteIcon = n.iconUrl.ifBlank { fallbackIconUrl }.trim().takeIf { it.startsWith("https://") }.orEmpty()
+
         val meta = JSONObject()
             .put("id", n.id).put("name", n.name).put("version", n.version)
             .put("author", n.author).put("description", n.description)
             .put("permissions", JSONArray(n.permissions))
             .put("kind", "native").put("main", n.main)
+            .apply { if (remoteIcon.isNotEmpty()) put("icon", remoteIcon) }
         File(d, "meta.json").writeText(meta.toString())
         tokenFor(c, n.id)
         dirty = true
-        return Plugin(n.id, n.name, n.version, n.author, n.description, n.permissions, prefs(c).getBoolean("on_${n.id}", true), "native")
+        val savedIcon = if (iconFile.exists()) iconFile.absolutePath else remoteIcon
+        return Plugin(n.id, n.name, n.version, n.author, n.description, n.permissions, prefs(c).getBoolean("on_${n.id}", true), "native", savedIcon)
     }
 
-    fun installFromUrl(c: Context, url: String): Plugin {
+    fun installFromUrl(c: Context, url: String, iconUrl: String = ""): Plugin {
         if (!url.startsWith("https://")) throw IllegalArgumentException("The link must start with https://")
         http.newCall(Request.Builder().url(url).build()).execute().use { r ->
             if (!r.isSuccessful) throw IllegalStateException("Server said ${r.code}")
@@ -298,7 +312,7 @@ object PluginStore {
             if (body.contentLength() > 8 * 1024 * 1024) throw IllegalArgumentException("File is too big")
             val bytes = body.byteStream().readCapped(8 * 1024 * 1024)
             if (bytes.size > 8 * 1024 * 1024) throw IllegalArgumentException("File is too big")
-            return installAuto(c, bytes, url.substringBefore('?').substringAfterLast('/'))
+            return installAuto(c, bytes, url.substringBefore('?').substringAfterLast('/'), iconUrl = iconUrl)
         }
     }
 

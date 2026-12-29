@@ -22,6 +22,7 @@ class InnerTubeHistory(
     private val videoId: () -> String?,
     private val resolving: () -> Boolean,
     private val enabled: () -> Boolean,
+    private val context: (() -> Context)? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -56,11 +57,32 @@ class InnerTubeHistory(
         lastTick = now
         lastPosSec = (c.currentPosition / 1000).coerceAtLeast(0)
 
+        // If LazyLuno already returned signed-in playbackTracking URLs for this video, use them immediately (0 extra HTTP calls).
+        if (!started && !fetching && playedMs >= 2_000) {
+            val seeded = takeSeeded(id)
+            if (seeded != null) {
+                fetching = true
+                scope.launch {
+                    val ok = Api.playback(seeded)
+                    LogRecorder.i("History", "InnerTube: seeded playback ping for $id (${seeded.clientName}) ok=$ok")
+                    if (seenId == id && ok) {
+                        tracking = seeded
+                        started = true
+                    } else if (seenId == id) {
+                        retryAt = SystemClock.elapsedRealtime() + 15_000L
+                    }
+                    fetching = false
+                }
+                return
+            }
+        }
+
         if (!started && !fetching && fetchAttempts < 3 && playedMs >= 2_000 && now >= retryAt) {
             fetching = true
             val attempt = ++fetchAttempts
+            val ctx = context?.invoke()?.applicationContext
             scope.launch {
-                val t = Api.fetch(id)
+                val t = takeSeeded(id) ?: Api.fetch(id, ctx)
                 if (t == null) {
                     val backoffMs = when (attempt) { 1 -> 15_000L; 2 -> 45_000L; else -> 120_000L }
                     if (attempt < 3) {
@@ -121,50 +143,13 @@ class InnerTubeHistory(
             val watchtimeUrl: String?,
             val cpn: String,
             val lengthSec: Long,
-            val clientName: String = "ANDROID",
+            val clientName: String = "TVHTML5",
             val ua: String? = null,
         )
 
         private const val ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
-        private fun cpn() = (1..16).map { ALPHABET.random() }.joinToString("")
+        fun newCpn() = (1..16).map { ALPHABET.random() }.joinToString("")
 
-        private val ANDROID = ClientSpec(
-            name = "ANDROID",
-            id = "3",
-            version = "21.26.364",
-            ua = "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip",
-            apiKey = "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w",
-            extraClientFields = mapOf("osName" to "Android", "osVersion" to "11", "platform" to "MOBILE", "androidSdkVersion" to 30),
-        )
-        private val IOS = ClientSpec(
-            name = "IOS",
-            id = "5",
-            version = "21.26.4",
-            ua = "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-            apiKey = "AIzaSyB-63vPrdThhKuerbB2N_l7Kwwcxj6yUAc",
-            extraClientFields = mapOf("osName" to "iOS", "osVersion" to "18.3.2.22D82", "deviceMake" to "Apple", "deviceModel" to "iPhone16,2", "platform" to "MOBILE"),
-        )
-        private val TV_EMBEDDED = ClientSpec(
-            name = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-            id = "85",
-            version = "2.0",
-            ua = "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/6.0 TV Safari/538.1",
-            apiKey = null,
-            extraClientFields = mapOf("platform" to "TV"),
-            embedUrl = "https://www.google.com",
-            clientScreen = "EMBED",
-        )
-        private val WEB_EMBEDDED = ClientSpec(
-            name = "WEB_EMBEDDED_PLAYER",
-            id = "56",
-            version = "1.20260708.01.00",
-            ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
-            apiKey = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8",
-            extraClientFields = mapOf("platform" to "DESKTOP"),
-            embedUrl = "https://www.google.com",
-            clientScreen = "EMBED",
-            usePoToken = true,
-        )
         private val TVHTML5 = ClientSpec(
             name = "TVHTML5",
             id = "7",
@@ -183,19 +168,49 @@ class InnerTubeHistory(
             extraClientFields = mapOf("platform" to "MOBILE"),
             usePoToken = true,
         )
-        private val ALL_CLIENTS = listOf(ANDROID, TV_EMBEDDED, WEB_EMBEDDED, IOS, TVHTML5, MWEB)
+        private val WEB = ClientSpec(
+            name = "WEB",
+            id = "1",
+            version = "2.20260805.01.00",
+            ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
+            apiKey = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8",
+            extraClientFields = mapOf("platform" to "DESKTOP"),
+            usePoToken = true,
+        )
+        private val WEB_EMBEDDED = ClientSpec(
+            name = "WEB_EMBEDDED_PLAYER",
+            id = "56",
+            version = "1.20260708.01.00",
+            ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
+            apiKey = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8",
+            extraClientFields = mapOf("platform" to "DESKTOP"),
+            embedUrl = "https://www.google.com",
+            clientScreen = "EMBED",
+            usePoToken = true,
+        )
+        // ANDROID/IOS reject browser Cookie/SAPISIDHASH auth with HTTP 400; TV_SIMPLY_EMBEDDED returns 403.
+        private val ALL_CLIENTS = listOf(TVHTML5, MWEB, WEB, WEB_EMBEDDED)
 
-        @Volatile private var preferredClient: ClientSpec = ANDROID
+        @Volatile private var preferredClient: ClientSpec = TVHTML5
 
         /** Blocking. Null when no client returned tracking urls (logged out, blocked, or unplayable video). */
-        fun fetch(videoId: String): Tracking? {
+        fun fetch(videoId: String, ctx: Context? = null): Tracking? {
             val first = preferredClient
             val candidates = listOf(first) + ALL_CLIENTS.filterNot { it.name == first.name }
-            val warmPot = dev.sparkynox.sparkytube.extractor.PoTokenService.ready()?.second
+            // Signed-in requests require the account-bound player PO token (NOT the anonymous visitor GVS token).
+            val accountId = Session.dataSyncId?.substringBefore("||")?.takeIf { it.isNotBlank() }
+            val playerPot = if (ctx != null && Session.loggedIn) {
+                try {
+                    dev.sparkynox.sparkytube.extractor.PoTokenService.forVideo(ctx, videoId, accountId)?.second
+                } catch (_: Throwable) {
+                    null
+                }
+            } else null
+
             for (cs in candidates) {
                 try {
                     val body = JSONObject().put("videoId", videoId).put("contentCheckOk", true).put("racyCheckOk", true)
-                    val pot = if (cs.usePoToken) warmPot else null
+                    val pot = if (cs.usePoToken) playerPot else null
                     val root = InnerTubeClient.postCustom(
                         path = "player",
                         body = body,
@@ -222,7 +237,7 @@ class InnerTubeHistory(
                     preferredClient = cs
                     val wt = pt?.optJSONObject("videostatsWatchtimeUrl")?.optString("baseUrl")?.takeIf { it.isNotBlank() }
                     val len = root.optJSONObject("videoDetails")?.optString("lengthSeconds")?.toLongOrNull() ?: 0L
-                    return Tracking(pb, wt, cpn(), len, cs.name, cs.ua)
+                    return Tracking(pb, wt, newCpn(), len, cs.name, cs.ua)
                 } catch (e: Exception) {
                     LogRecorder.w("History", "${cs.name} player request failed: ${e.message}")
                 }
@@ -249,8 +264,18 @@ class InnerTubeHistory(
     }
 
     companion object {
+        private val seededTracking = java.util.concurrent.ConcurrentHashMap<String, Api.Tracking>()
         private val shortsDone = LinkedHashSet<String>()
         private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        /** Called by LazyLunoResolver when a signed-in /player response already included playbackTracking URLs. */
+        fun seedTracking(videoId: String, playbackUrl: String, watchtimeUrl: String?, lengthSec: Long, clientName: String) {
+            if (videoId.isBlank() || playbackUrl.isBlank()) return
+            if (seededTracking.size > 12) seededTracking.clear()
+            seededTracking[videoId] = Api.Tracking(playbackUrl, watchtimeUrl, Api.newCpn(), lengthSec, clientName)
+        }
+
+        private fun takeSeeded(videoId: String): Api.Tracking? = seededTracking.remove(videoId)
 
         /** A Short that stayed on screen for a moment: add it to the history (once per Short per session). */
         fun markShort(ctx: Context, videoId: String) {
@@ -260,7 +285,7 @@ class InnerTubeHistory(
                 if (shortsDone.size > 300) shortsDone.remove(shortsDone.first())
             }
             ioScope.launch {
-                val t = Api.fetch(videoId)
+                val t = takeSeeded(videoId) ?: Api.fetch(videoId, ctx.applicationContext)
                 val ok = t?.let { Api.playback(it) } ?: false
                 LogRecorder.i("History", "InnerTube: short $videoId marked watched ok=$ok")
             }

@@ -32,7 +32,9 @@ object NativePlugins {
         val description: String,
         val permissions: List<String>,
         val main: String,
-        val jar: ByteArray
+        val jar: ByteArray,
+        val iconUrl: String = "",
+        val iconBytes: ByteArray? = null,
     )
 
     // kotlin.* comes from the plugin's own dex first. the app's copy is shrunk by R8,
@@ -98,17 +100,22 @@ object NativePlugins {
         }
 
         var manifest: String? = null
+        var iconBytes: ByteArray? = null
         var hasDex = false
         var n = 0
         ZipInputStream(ByteArrayInputStream(bytes)).use { z ->
             while (n++ < 5000) {
                 val e = z.nextEntry ?: break
                 if (e.isDirectory) continue
+                val base = e.name.substringAfterLast('/').lowercase()
                 if (e.name == "classes.dex") hasDex = true
                 if (e.name == "plugin.json") {
                     val d = z.readBytes()
                     if (d.size > 64 * 1024) throw IllegalArgumentException("plugin.json is too big")
                     manifest = String(d, Charsets.UTF_8)
+                } else if (iconBytes == null && base in setOf("icon.png", "icon.webp", "icon.jpg", "icon.jpeg")) {
+                    val d = z.readBytes()
+                    if (d.size in 1..(512 * 1024)) iconBytes = d
                 }
             }
         }
@@ -119,6 +126,8 @@ object NativePlugins {
         val arr = m?.optJSONArray("permissions") ?: JSONArray()
         for (i in 0 until arr.length()) perms.add(arr.getString(i))
         val id = m?.optString("id").orEmpty().ifBlank { idFromName(fileName) }
+        val iconUrl = m?.optString("iconUrl").orEmpty().ifBlank { m?.optString("icon").orEmpty() }
+            .trim().takeIf { it.startsWith("https://") }.orEmpty()
         return Parsed(
             id = id,
             name = m?.optString("name").orEmpty().ifBlank { id },
@@ -127,7 +136,9 @@ object NativePlugins {
             description = m?.optString("description", "") ?: "",
             permissions = perms,
             main = m?.optString("main").orEmpty().ifBlank { DEFAULT_MAIN },
-            jar = bytes
+            jar = bytes,
+            iconUrl = iconUrl,
+            iconBytes = iconBytes,
         )
     }
 

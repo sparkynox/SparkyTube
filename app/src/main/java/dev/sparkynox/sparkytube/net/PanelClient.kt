@@ -43,6 +43,8 @@ object PanelClient {
         val description: String,
         val url: String,
         val permissions: List<String>,
+        val iconUrl: String = "",
+        val kind: String = "dex",
     )
 
     private val http by lazy {
@@ -152,6 +154,9 @@ object PanelClient {
                             }
                         }
                     }
+                    val icon = p.optString("iconUrl").trim().ifEmpty { p.optString("icon").trim() }
+                        .takeIf { it.startsWith("https://") }.orEmpty()
+                    val kind = p.optString("kind", "dex").trim().ifEmpty { "dex" }
                     add(
                         StorePlugin(
                             id = p.optString("id"),
@@ -161,6 +166,8 @@ object PanelClient {
                             description = p.optString("description"),
                             url = url,
                             permissions = perms,
+                            iconUrl = icon,
+                            kind = kind,
                         ),
                     )
                 }

@@ -367,6 +367,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             videoId = { lastResolvedVideoId },
             resolving = { isResolving },
             enabled = { dev.sparkynox.sparkytube.settings.SettingsPrefs.isInnerTubeHistoryEnabled(this) },
+            context = { this },
         )
     }
 

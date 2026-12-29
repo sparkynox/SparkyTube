@@ -56,6 +56,10 @@ struct VideoInfo {
     // HLS (live streams)
     std::optional<std::string> hlsManifestUrl;
 
+    // Watch-history tracking URLs from InnerTube /player (when signed in)
+    std::string playbackUrl;
+    std::string watchtimeUrl;
+
     // Best stream helpers
     const Stream* bestVideo(int maxHeight = 0) const;
     const Stream* bestAudio() const;
