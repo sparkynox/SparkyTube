@@ -1,5 +1,5 @@
 {
-  "seq": 3,
+  "seq": 4,
   "exp": 0,
   "features": {
     "audio_fx": {
@@ -23,6 +23,17 @@
     "clientOrder": ["ANDROID_APP", "ANDROID_VR"],
     "disabledClients": ["VISIONOS"],
     "overrides": {}
+  },
+  "lazyaria": {
+    "defaultKey": "SparkyNoxFans",
+    "servers": [
+      { "id": "1", "label": "Server 1", "url": "https://wgy8j6oy9b32.ramnaymcloud.com/" },
+      { "id": "2", "label": "Server 2", "url": "https://hp3jhv0wazoq.ramnaymcloud.com/" },
+      { "id": "3", "label": "Server 3", "url": "https://bydz0j2eox7r.ramnaymcloud.com/" },
+      { "id": "4", "label": "Server 4", "url": "https://7uv1w1qxb2va.ramnaymcloud.com/" },
+      { "id": "5", "label": "Server 5", "url": "https://20n84pck7muh.ramnaymcloud.com/" },
+      { "id": "6", "label": "Server 6", "url": "https://kjar6mehxgzr.ramnaymcloud.com/" }
+    ]
   },
   "banned": {
     "message": "You have been banned from SparkyTube.",

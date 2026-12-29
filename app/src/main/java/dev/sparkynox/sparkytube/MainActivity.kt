@@ -2848,7 +2848,19 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         dev.sparkynox.sparkytube.homefeed.HiddenVideos.init(this)
         dev.sparkynox.sparkytube.player.PlaybackService.onSkipNext = { runOnUiThread { advanceToNextVideo(force = true) } }
         dev.sparkynox.sparkytube.player.PlaybackService.onSkipPrevious = { runOnUiThread { skipPrevious() } }
-        dev.sparkynox.sparkytube.player.PlaybackService.onPlayerSwapped = { runOnUiThread { bindVideoSurface(forceRebind = false) } }
+        dev.sparkynox.sparkytube.player.PlaybackService.onPlayerSwapped = {
+            runOnUiThread {
+                bindVideoSurface(forceRebind = true)
+                if (!isMusicModeActive && !isAudioOnlyStream && isNativePlaybackActive) {
+                    val vid = lastResolvedVideoId
+                    val seq = playSeq
+                    firstFrameSeen = false
+                    if (!vid.isNullOrBlank()) {
+                        pollHandler.postDelayed({ checkFirstFrame(vid, 0, seq) }, 2_000L)
+                    }
+                }
+            }
+        }
 
         // Always-on native ad/tracker engine — loaded once, lives for the
         // whole app session. No toggle: active from the very first request.

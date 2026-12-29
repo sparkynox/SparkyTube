@@ -28,12 +28,28 @@ object LazyAria {
         "https://kjar6mehxgzr.ramnaymcloud.com/" to "SparkyNoxFans",
     )
 
-    fun backupServers(): List<BackupServer> = SERVERS
-        .filter { it.first.startsWith("http") }
+    @Volatile private var remoteServers: List<BackupServer>? = null
+
+    private fun defaultServers(): List<BackupServer> = SERVERS
+        .filter { it.first.startsWith("https://") || it.first.startsWith("http://") }
         .mapIndexed { idx, (url, key) ->
             val id = (idx + 1).toString()
             BackupServer(id = id, label = "Server $id", baseUrl = url.trimEnd('/'), key = key)
         }
+
+    fun setRemoteServers(servers: List<BackupServer>) {
+        val clean = servers
+            .map { it.copy(baseUrl = it.baseUrl.trim().trimEnd('/')) }
+            .filter { it.baseUrl.startsWith("https://") || it.baseUrl.startsWith("http://") }
+        remoteServers = clean.takeIf { it.isNotEmpty() }
+    }
+
+    fun clearRemoteServers() {
+        remoteServers = null
+    }
+
+    fun backupServers(): List<BackupServer> =
+        remoteServers?.takeIf { it.isNotEmpty() } ?: defaultServers()
 
     fun backupOptions(): List<Pair<String, String>> =
         listOf("auto" to "Auto (random)") + backupServers().map { it.id to it.label }

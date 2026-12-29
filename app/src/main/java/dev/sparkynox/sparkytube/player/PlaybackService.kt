@@ -492,7 +492,6 @@ class PlaybackService : MediaSessionService() {
                         standby.trackSelectionParameters = active.trackSelectionParameters
                         standby.setAudioAttributes(AUDIO_ATTRS, true)
                         standby.volume = targetVol
-                        standby.playWhenReady = keepPlaying
 
                         detachPlayerHooks(active)
                         active.volume = 0f
@@ -506,6 +505,7 @@ class PlaybackService : MediaSessionService() {
                         attachPlayerHooks(standby)
                         session.setPlayer(wrapSkipPlayer(standby))
                         onPlayerSwapped?.invoke()
+                        standby.playWhenReady = keepPlaying
 
                         retiringPlayers.add(active)
                         mainHandler.postDelayed({

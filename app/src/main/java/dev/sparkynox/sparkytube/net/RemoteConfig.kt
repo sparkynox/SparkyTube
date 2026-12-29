@@ -130,6 +130,8 @@ object RemoteConfig {
             banned = isBanned
             banText = text
             p.optJSONObject("lazyluno")?.let { applyLazyLunoConfig(c, it) }
+            p.optJSONObject("lazyaria")?.let { applyLazyAriaConfig(it) }
+                ?: dev.sparkynox.sparkytube.extractor.LazyAria.clearRemoteServers()
             if (store) prefs.edit().putString("raw", raw).putLong("seq", seq).apply()
             LogRecorder.i("RemoteConfig", "config #$seq in use, ${f.size} feature rules, banned=$isBanned")
             // things that are already running pick the change up now
@@ -192,6 +194,56 @@ object RemoteConfig {
             LogRecorder.i("RemoteConfig", "LazyLuno routing applied (order=${order.size}, disabled=${disabled.size}, overrides=${overrides?.length() ?: 0})")
         } catch (e: Exception) {
             LogRecorder.w("RemoteConfig", "bad lazyluno config", e)
+        }
+    }
+
+    private fun applyLazyAriaConfig(cfg: JSONObject) {
+        try {
+            val arr = cfg.optJSONArray("servers")
+            if (arr == null) {
+                dev.sparkynox.sparkytube.extractor.LazyAria.clearRemoteServers()
+                return
+            }
+            val defaultKey = cfg.optString("defaultKey", "").trim()
+            val parsed = ArrayList<dev.sparkynox.sparkytube.extractor.LazyAria.BackupServer>()
+            val usedIds = HashSet<String>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i)
+                val rawUrl: String
+                val rawKey: String
+                val rawId: String
+                val rawLabel: String
+                if (obj != null) {
+                    rawUrl = obj.optString("url", "").trim().trimEnd('/')
+                    rawKey = if (obj.has("key") && !obj.isNull("key")) obj.optString("key", "") else defaultKey
+                    rawId = obj.optString("id", "").trim()
+                    rawLabel = obj.optString("label", "").trim()
+                } else {
+                    rawUrl = arr.optString(i, "").trim().trimEnd('/')
+                    rawKey = defaultKey
+                    rawId = ""
+                    rawLabel = ""
+                }
+                if (!rawUrl.startsWith("https://") && !rawUrl.startsWith("http://")) continue
+                val baseId = rawId.ifEmpty { (parsed.size + 1).toString() }
+                var id = baseId
+                var suffix = 2
+                while (!usedIds.add(id)) {
+                    id = "${baseId}_$suffix"
+                    suffix++
+                }
+                val label = rawLabel.ifEmpty { "Server $id" }
+                parsed += dev.sparkynox.sparkytube.extractor.LazyAria.BackupServer(
+                    id = id,
+                    label = label,
+                    baseUrl = rawUrl,
+                    key = rawKey,
+                )
+            }
+            dev.sparkynox.sparkytube.extractor.LazyAria.setRemoteServers(parsed)
+            LogRecorder.i("RemoteConfig", "LazyAria servers updated (count=${parsed.size}, fallback=${parsed.isEmpty()})")
+        } catch (e: Exception) {
+            LogRecorder.w("RemoteConfig", "bad lazyaria config", e)
         }
     }
 

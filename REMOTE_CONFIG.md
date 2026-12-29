@@ -28,6 +28,13 @@ The key pair is already made. The **public** key is in `app/src/main/cpp/rc_pubk
   "features": {
     "audio_fx": { "enabled": false, "message": "Audio FX is down for maintenance." }
   },
+  "lazyaria": {
+    "defaultKey": "your-api-key",
+    "servers": [
+      { "id": "1", "label": "Server 1", "url": "https://example.com/" },
+      { "id": "2", "label": "Server 2", "url": "https://backup.example.com/", "key": "other-key" }
+    ]
+  },
   "banned": {
     "message": "You have been banned from SparkyTube.",
     "install_ids": ["1b9d6bcd-..."],
@@ -39,6 +46,7 @@ The key pair is already made. The **public** key is in `app/src/main/cpp/rc_pubk
 - `seq`: version number, always go up.
 - `exp`: optional unix time in seconds, after that the config is ignored. `0` = never.
 - `features`: switch a feature off with `"enabled": false`. The message is shown in a popup with the "disabled by admin" artwork. Features that exist: `audio_fx`, `video_fx`, `plugins`, `native_plugins`. In code, any screen can check one with `RemoteConfig.gate(activity, "name")`.
+- `lazyaria`: override LazyAria's backup server list without shipping a new APK. Each item in `servers` can be an object (`url`, optional `key`, `label`, `id`) or a plain URL string. Missing `key` falls back to `defaultKey`. Only `https://` / `http://` URLs are accepted; omitting `lazyaria` or sending an empty `servers` list falls back to the built-in defaults.
 - `banned`: matches the install ID (shown in the ban popup and in Settings > Logs at the top of each session) or the signed-in YouTube handle. A banned user gets a popup and the app closes. No match, no effect.
 
 ## What it can and can't do
