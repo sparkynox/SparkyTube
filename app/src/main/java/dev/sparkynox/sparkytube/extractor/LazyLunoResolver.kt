@@ -93,7 +93,13 @@ object LazyLunoResolver {
         if (running == null) {
             try { mine.run() } finally { inFlight.remove(key, mine) }
         }
-        return try { (running ?: mine).get() } catch (_: Exception) { null }
+        return try {
+            val task = running ?: mine
+            if (clients == "AGE") task.get(18L, java.util.concurrent.TimeUnit.SECONDS) else task.get()
+        } catch (e: java.util.concurrent.TimeoutException) {
+            LogRecorder.w(TAG, "resolve($videoId, $clients) timed out after 18s, moving to fallback")
+            null
+        } catch (_: Exception) { null }
     }
 
     private fun resolveNow(ctx: Context, videoId: String, clients: String): StreamExtractor.ResolvedStream? {
@@ -147,10 +153,10 @@ object LazyLunoResolver {
             return null
         }
         val clientName = o.optString("client")
-        // Never recycle a refused direct client (e.g. VISIONOS pot=0 returning 403) during retry/rescue:
-        // bail out immediately so fallback jumps straight to LazyAria / NewPipe instead of looping to "gave up".
-        if (isRefused(videoId) && pot == null && clientName in listOf("VISIONOS", "ANDROID_VR", "ANDROID_APP")) {
-            LogRecorder.i(TAG, "skipping refused direct client $clientName (pot=0) for $videoId")
+        // Never recycle a refused direct client (e.g. VISIONOS returning 403) during retry/rescue,
+        // even when a PO token was minted for AGE: bail out so fallback jumps straight to LazyAria / NewPipe.
+        if (isRefused(videoId) && clientName in listOf("VISIONOS", "ANDROID_VR", "ANDROID_APP")) {
+            LogRecorder.i(TAG, "skipping refused direct client $clientName for $videoId")
             lastErrorMessage = "direct client $clientName was refused for this video"
             return null
         }
@@ -384,7 +390,7 @@ object LazyLunoResolver {
             return resolve(ctx, videoId, "")
         }
         if (isRefused(videoId)) {
-            return if (!isSignedInRefused(videoId)) rescueSignedIn(ctx, videoId) else null
+            return if (!isSignedInRefused(videoId) && !isSignedInTried(videoId)) rescueSignedIn(ctx, videoId) else null
         }
         // the direct clients are asked at the same time, the very first one with a playable quality wins immediately
         val fast = race(ctx, videoId, RACE_CLIENTS)
@@ -446,6 +452,7 @@ object LazyLunoResolver {
 
     // last try for a logged in user: the signed in clients with a fresh PO token, the same path age-restricted videos use
     private fun rescueSignedIn(ctx: Context, videoId: String): StreamExtractor.ResolvedStream? {
+        if (isSignedInTried(videoId) || inFlight.containsKey("$videoId|AGE")) return null
         val cookie = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com") }.getOrNull().orEmpty()
         if (cookie.isEmpty()) return null
         LogRecorder.i(TAG, "rescue: signed in clients with PO token for $videoId")

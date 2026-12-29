@@ -737,13 +737,18 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                         }
 
                         if (failedVideoId != null && isHttpRefusal && (failingAudio != null || isAudioOnlyStream) && muxedRescueTriedForId != failedVideoId) {
-                            val muxed = currentQualities
+                            val muxedOnly = currentQualities
                                 .filter { it.audioUrl == null && it.url != failingUrl && it.url.isNotBlank() }
-                                .minByOrNull { kotlin.math.abs(it.resolutionValue - 360) }
+                            val muxed = muxedOnly.minByOrNull { kotlin.math.abs(it.resolutionValue - 360) }
                             if (muxed != null) {
                                 muxedRescueTriedForId = failedVideoId
                                 dev.sparkynox.sparkytube.logs.LogRecorder.i("Player", "adaptive/audio-only stream refused, rescuing $failedVideoId with muxed ${muxed.label}")
                                 rememberSpot(failedVideoId)
+                                // Drop refused adaptive entries and cancel any standby switch so Auto cannot bounce back to HTTP 403.
+                                qualitySwitchSeq++
+                                dev.sparkynox.sparkytube.player.PlaybackService.cancelPendingSwitch()
+                                currentQualities = muxedOnly
+                                topQuality = currentQualities.size > 1
                                 currentQualityLabel = muxed.label
                                 updateWatchSourceLabel("Progressive (muxed)")
                                 playOnController(muxed.url, failedTitle, isHls = false, startPositionMs = bestPosition(), audioUrl = null, videoId = failedVideoId, audioOnly = false)

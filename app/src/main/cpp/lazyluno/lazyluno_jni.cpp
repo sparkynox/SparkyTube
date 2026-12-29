@@ -131,10 +131,10 @@ Java_dev_sparkynox_sparkytube_extractor_LazyLuno_nativeResolve(JNIEnv* env, jobj
                 else if (n == "AGE") cfg.spoof.authFirst = true;  // age-restricted: signed in clients first
                 i = j + 1;
             }
-            // only "AGE" given: keep the normal order behind the signed in pass
+            // only "AGE" given: avoid re-running kAuthClients twice and skip VISIONOS fallback
             if (cfg.spoof.clientOrder.empty()) {
-                cfg.spoof.clientOrder = SpoofConfig::defaultConfig().clientOrder;
-                cfg.spoof.appendAuthFallback = true;
+                cfg.spoof.clientOrder = SpoofConfig::ageBypassConfig().clientOrder;
+                cfg.spoof.appendAuthFallback = !cfg.spoof.authFirst;
             }
         }
         cfg.visitorData = jstr(env, jvisitor);
