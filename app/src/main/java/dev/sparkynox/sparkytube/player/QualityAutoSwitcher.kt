@@ -13,7 +13,7 @@ import dev.sparkynox.sparkytube.settings.SettingsPrefs
 /**
  * Stateful Smart Auto quality controller extracted from MainActivity.
  * Steps quality down quickly when stalling on slow networks and upgrades smoothly
- * (capped at 480p) only after sustained headroom.
+ * (capped at 360p) only after sustained headroom.
  */
 class QualityAutoSwitcher {
 
@@ -154,7 +154,7 @@ class QualityAutoSwitcher {
         val curIdx = qualities.indexOfFirst { it.label == currentQualityLabel }
         if (curIdx < 0) return
         val cur = qualities[curIdx]
-        if (cur.resolutionValue >= 480) {
+        if (cur.resolutionValue >= 360) {
             stableFastSinceMs = 0L
             stableCandidateRes = 0
             return
@@ -168,7 +168,7 @@ class QualityAutoSwitcher {
         }
 
         val candidate = qualities
-            .filter { it.resolutionValue in (cur.resolutionValue + 1)..480 }
+            .filter { it.resolutionValue in (cur.resolutionValue + 1)..360 }
             .filter { bps >= StreamExtractor.minBytesPerSecFor(it.resolutionValue) * 135 / 100 }
             .maxWithOrNull(compareBy<StreamExtractor.QualityOption> { it.resolutionValue }.thenBy { it.audioUrl == null })
         if (candidate == null) {

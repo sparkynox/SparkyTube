@@ -153,7 +153,8 @@ object LazyAria {
         } catch (e: Exception) {
             // the server host stays out of the log, people share logs
             val pausedNow = recordFailure(base)
-            LogRecorder.w("LazyAria", "$label failed: ${e.javaClass.simpleName}${if (pausedNow) " (skipped 10 min)" else ""}")
+            val detail = e.message?.take(60)?.let { ": $it" } ?: ""
+            LogRecorder.w("LazyAria", "$label failed: ${e.javaClass.simpleName}$detail${if (pausedNow) " (skipped 10 min)" else ""}")
             null
         }
 

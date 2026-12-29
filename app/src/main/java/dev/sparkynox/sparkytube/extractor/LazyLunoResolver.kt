@@ -36,12 +36,12 @@ object LazyLunoResolver {
         fastStreams.remove(videoId)
         val hasPot = failingUrl?.contains("pot=") == true
         val client = failingUrl?.let { Regex("[?&]c=([^&]+)").find(it)?.groupValues?.get(1) } ?: "unknown"
-        if (hasPot || isSignedInTried(videoId)) {
+        if (hasPot || client.startsWith("TV")) {
             signedInRefused[videoId] = until
-            val reason = if (hasPot) "with PO token" else "without PO token (pot=0)"
-            LogRecorder.i(TAG, "googlevideo refused $client stream $reason of $videoId, skipping LazyLuno for 10 min")
+            val reason = if (hasPot) "with PO token" else "signed-in TV stream"
+            LogRecorder.i(TAG, "googlevideo refused $client stream ($reason) of $videoId, skipping LazyLuno for 10 min")
         } else {
-            LogRecorder.i(TAG, "googlevideo refused $client stream of $videoId, direct clients skipped for 10 min")
+            LogRecorder.i(TAG, "googlevideo refused $client stream (pot=0) of $videoId, direct clients skipped for 10 min")
         }
     }
 
@@ -112,11 +112,13 @@ object LazyLunoResolver {
         var vd = ""
         var playerTok = ""
         if (useClients == "AGE") {
-            signedInTried[videoId] = System.currentTimeMillis() + 10 * 60_000
             // signed in: googlevideo ties the streaming token to the account id (the part before "||" of the datasync id),
             // a token made for the visitor gets a 403 on signed-in urls
             val accountId = dev.sparkynox.sparkytube.auth.Session.dataSyncId?.substringBefore("||")?.takeIf { it.isNotBlank() }
-            PoTokenService.forVideo(ctx, videoId, accountId)?.let { (v, pt, gvs) -> vd = v; playerTok = pt; pot = gvs }
+            PoTokenService.forVideo(ctx, videoId, accountId)?.let { (v, pt, gvs) ->
+                vd = v; playerTok = pt; pot = gvs
+                signedInTried[videoId] = System.currentTimeMillis() + 10 * 60_000
+            }
             LogRecorder.i(TAG, "signed-in PO token ${if (pot != null) "ready" else "not available"} for $videoId (${if (accountId != null) "account" else "visitor"} bound)")
         } else if (cookie.isEmpty() && (useClients == "MWEB" || useClients == "WEB" || useClients.isEmpty())) {
             PoTokenService.ready()?.let { (v, gvs) -> vd = v; pot = gvs }

@@ -715,8 +715,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                         val refusedBy = generateSequence<Throwable>(error) { it.cause }
                             .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()
                         val isHttpRefusal = (refusedBy != null && refusedBy.responseCode in listOf(403, 410, 429)) ||
-                            error.errorCodeName == "ERROR_CODE_IO_BAD_HTTP_STATUS" ||
-                            error.errorCodeName == "ERROR_CODE_IO_UNSPECIFIED"
+                            (refusedBy == null && error.errorCodeName == "ERROR_CODE_IO_BAD_HTTP_STATUS")
 
                         if (failedVideoId != null && dev.sparkynox.sparkytube.extractor.LazyAria.failed(failedVideoId, failingUrl, failingAudio)) {
                             rememberSpot(failedVideoId)

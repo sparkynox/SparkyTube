@@ -342,9 +342,9 @@ class SettingsComposeActivity : AppCompatActivity() {
                         })
             )),
             Section("player", "Player", "play", "Speed, gestures, seekbar, audio and data saver", listOf(
-                info("quality", "Video quality", "sliders", { "Smart Auto starts safely (max 480p). Pick 720p–4K manually per video in the player" }),
+                info("quality", "Video quality", "sliders", { "Smart Auto starts safely (max 360p). Pick 480p–4K manually per video in the player" }),
                 toggle("autoquality", "Auto quality switching", "sliders",
-                        "Automatically lowers quality on slow networks and upgrades up to 480p when stable",
+                        "Automatically lowers quality on slow networks and upgrades up to 360p when stable",
                         { p.isAutoQualitySwitchEnabled(this) }, { p.setAutoQualitySwitchEnabled(this, it) }),
                 toggle("restoresession", "Resume last session on launch", "play",
                         "Reopen the video, queue, and music mode you were watching after closing or crashing the app",

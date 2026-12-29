@@ -446,14 +446,14 @@ object StreamExtractor {
 
     fun preferredQualityTarget(): Int {
         if (!::appContextRef.isInitialized) return 360
-        // Smart Auto: real measured throughput wins, capped at 480p so auto-switching never jumps
-        // unexpectedly to 720p/1080p. Users can still pick higher qualities (720p–4K) manually.
+        // Smart Auto: real measured throughput wins, capped at 360p so auto-switching stays smooth
+        // and prefers single-stream progressive mp4 over 480p adaptive streams that stall/403 on slow links.
+        // Users can still pick higher qualities (480p–4K) manually.
         val measured = dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond()
         if (measured > 0) {
             val kbps = measured * 8 / 1000
             return when {
-                kbps >= 2_400 -> 480     // >= 300 KB/s (Smart Auto cap)
-                kbps >= 1_200 -> 360     // >= 150 KB/s
+                kbps >= 1_200 -> 360     // >= 150 KB/s (Smart Auto cap)
                 kbps >= 600 -> 240       // >= 75 KB/s
                 else -> 144              // < 75 KB/s (50 KB/s range)
             }
@@ -467,7 +467,7 @@ object StreamExtractor {
     }
 
     /** Picks the highest quality at or below target (or lowest available if none fit).
-     *  On slow networks or Data Saver, prefers lower resolutions (480 -> 360 -> 240 -> 144p). */
+     *  On slow networks or Data Saver, prefers lower resolutions (360 -> 240 -> 144p). */
     fun pickSmartQuality(qualities: List<QualityOption>, dataSaver: Boolean): QualityOption? {
         if (qualities.isEmpty()) return null
         dev.sparkynox.sparkytube.plugins.api.PluginHooks.pickQuality(qualities, dataSaver)?.let { return it }

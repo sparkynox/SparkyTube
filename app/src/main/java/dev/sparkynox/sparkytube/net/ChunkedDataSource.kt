@@ -22,6 +22,7 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
     private var end = 0L
     private var chunkEnd = 0L
     private var chunkOpen = false
+    private var upstreamNeedsClose = false
     private var counter = 0
     private var cap = CHUNK
     private var chunkFrom = 0L
@@ -32,6 +33,11 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
     }
 
     override fun open(dataSpec: DataSpec): Long {
+        if (upstreamNeedsClose) {
+            runCatching { upstream.close() }
+            upstreamNeedsClose = false
+            chunkOpen = false
+        }
         val dataSpec = withClientUa(dataSpec)
         spec = dataSpec
         counter = 0
@@ -78,9 +84,18 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
 
     // a refusal from googlevideo goes to the log with what the url carried, the status alone says too little
     private fun openUp(s: DataSpec): Long {
+        // DefaultDataSource assigns its internal delegate before calling delegate.open(), so a failed open
+        // leaves it "open" unless we always close it in the catch path (otherwise the next open throws IllegalStateException).
+        if (upstreamNeedsClose) {
+            runCatching { upstream.close() }
+            upstreamNeedsClose = false
+        }
+        upstreamNeedsClose = true
         try {
             return upstream.open(s)
         } catch (e: androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+            runCatching { upstream.close() }
+            upstreamNeedsClose = false
             val u = s.uri
             if (u.host?.endsWith("googlevideo.com") == true) {
                 val ua = s.httpRequestHeaders.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: "default"
@@ -90,6 +105,10 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
                         "sig=${u.getQueryParameter("sig") != null} ratebypass=${u.getQueryParameter("ratebypass")} ua=${ua.take(40)}")
             }
             throw e
+        } catch (t: Throwable) {
+            runCatching { upstream.close() }
+            upstreamNeedsClose = false
+            throw t
         }
     }
 
@@ -142,7 +161,8 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
     }
 
     private fun reopen() {
-        upstream.close()
+        runCatching { upstream.close() }
+        upstreamNeedsClose = false
         chunkOpen = false
         openChunk()
     }
@@ -153,9 +173,11 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
 
     override fun close() {
         try {
-            if (passthrough || chunkOpen) upstream.close()
+            if (passthrough || chunkOpen || upstreamNeedsClose) runCatching { upstream.close() }
         } finally {
+            upstreamNeedsClose = false
             chunkOpen = false
+            passthrough = false
             spec = null
         }
     }

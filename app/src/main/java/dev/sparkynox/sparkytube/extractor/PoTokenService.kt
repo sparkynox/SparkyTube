@@ -108,7 +108,7 @@ object PoTokenService {
         val ctx = context.applicationContext
         val mine = java.util.concurrent.FutureTask {
             kotlinx.coroutines.runBlocking {
-                kotlinx.coroutines.withTimeoutOrNull(7_000) {
+                kotlinx.coroutines.withTimeoutOrNull(10_000) {
                     val p = provider(ctx)
                     val vd = visitorData ?: loadVisitorData(ctx) ?: return@withTimeoutOrNull null
                     p.mintPair(videoId, vd, gvsBinding ?: vd)?.let { (player, gvs) -> Triple(vd, player, gvs) }
