@@ -292,7 +292,16 @@ class SettingsComposeActivity : AppCompatActivity() {
                         .show()
                 },
             )),
-            Section("privacy", "Privacy", "shield", "App lock, panic lock", listOf(
+            Section("privacy", "Privacy", "shield", "Incognito, app lock, panic lock", listOf(
+                toggle(
+                    "incognito", "Incognito mode", "shield",
+                    "No watch/search history or telemetry saved. Auto-resets on restart without deleting real data.",
+                    { dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled },
+                    { on ->
+                        dev.sparkynox.sparkytube.privacy.IncognitoMode.set(on)
+                        tick++
+                    },
+                ),
                 link("applock", "App lock", "shield", {
                     val pv = dev.sparkynox.sparkytube.privacy.Privacy
                     if (pv.lockEnabled(this)) "On · ${pv.mode(this).name.lowercase()}" else "Protect the app with a password, PIN or pattern"
@@ -519,7 +528,7 @@ class SettingsComposeActivity : AppCompatActivity() {
                 link("audiofx", "Audio FX", "sliders", { "Equalizer, reverb, 8D audio, bass boost, volume normalizer" }) {
                         open(dev.sparkynox.sparkytube.fx.AudioFxActivity::class.java)
                     },
-                link("plugins", "Plugins", "layers", { "Beta: install and manage JS plugins" }) {
+                link("plugins", "Plugins", "layers", { "DEX Plugin Store, install and manage plugins" }) {
                         open(dev.sparkynox.sparkytube.plugins.PluginsActivity::class.java)
                     },
                 link("logs", "Logs", "file", {
@@ -527,6 +536,30 @@ class SettingsComposeActivity : AppCompatActivity() {
                         else "Session log + crash reports"
                     }) { open(dev.sparkynox.sparkytube.logs.LogsActivity::class.java) }
             )),
+            *(dev.sparkynox.sparkytube.plugins.api.PluginHooks.pluginSettings().takeIf { it.isNotEmpty() }?.let { list ->
+                arrayOf(
+                    Section(
+                        "plugin_settings",
+                        "Plugin settings",
+                        "layers",
+                        "Added by installed DEX plugins",
+                        list.map { ps ->
+                            when (ps) {
+                                is dev.sparkynox.sparkytube.plugins.api.PluginHooks.PluginSetting.Toggle ->
+                                    toggle("ps_${ps.pluginId}_${ps.id}", ps.title, "layers", ps.subtitle(), ps.get) { v ->
+                                        ps.set(v); tick++
+                                    }
+                                is dev.sparkynox.sparkytube.plugins.api.PluginHooks.PluginSetting.Action ->
+                                    link("ps_${ps.pluginId}_${ps.id}", ps.title, "layers", ps.subtitle) {
+                                        ps.onClick(this); tick++
+                                    }
+                                is dev.sparkynox.sparkytube.plugins.api.PluginHooks.PluginSetting.Info ->
+                                    info("ps_${ps.pluginId}_${ps.id}", ps.title, "layers", ps.subtitle)
+                            }
+                        },
+                    )
+                )
+            } ?: emptyArray()),
             Section("about", "About", "file", "Version, developer and links", listOf(
                 link("about", "About SparkyTube", "file", { "Version ${appVersion()}, credits, links and licenses" }) {
                     open(AboutActivity::class.java)

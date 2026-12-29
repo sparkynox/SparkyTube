@@ -43,10 +43,11 @@ class InnerTubeHistory(
     fun tick() {
         val c = controller() ?: return
         val id = videoId() ?: return
-        if (resolving() || !enabled() || !Session.loggedIn) return
+        if (resolving() || !enabled() || !Session.loggedIn || dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return
         val now = SystemClock.elapsedRealtime()
         if (seenId != id) {
             finish()
+            dev.sparkynox.sparkytube.history.WebViewHistoryFallback.cancel()
             seenId = id
             playedMs = 0; lastTick = now; lastPosSec = 0; lastSentSec = 0; lastWatchtimeAt = now; retryAt = 0
             fetchAttempts = 0
@@ -88,7 +89,10 @@ class InnerTubeHistory(
                     if (attempt < 3) {
                         LogRecorder.w("History", "InnerTube: no tracking urls for $id (try $attempt/3), retrying in ${backoffMs / 1000}s")
                     } else {
-                        LogRecorder.w("History", "InnerTube: no tracking urls for $id after 3 tries, stopping for this video")
+                        LogRecorder.w("History", "InnerTube: no tracking urls for $id after 3 tries, falling back to WebView history")
+                        if (ctx != null && seenId == id && !dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+                            WebViewHistoryFallback.record(ctx, id)
+                        }
                     }
                     retryAt = SystemClock.elapsedRealtime() + backoffMs
                 } else if (seenId == id) {
@@ -279,7 +283,7 @@ class InnerTubeHistory(
 
         /** A Short that stayed on screen for a moment: add it to the history (once per Short per session). */
         fun markShort(ctx: Context, videoId: String) {
-            if (!SettingsPrefs.isInnerTubeHistoryEnabled(ctx) || !Session.loggedIn) return
+            if (!SettingsPrefs.isInnerTubeHistoryEnabled(ctx) || !Session.loggedIn || dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return
             synchronized(shortsDone) {
                 if (!shortsDone.add(videoId)) return
                 if (shortsDone.size > 300) shortsDone.remove(shortsDone.first())

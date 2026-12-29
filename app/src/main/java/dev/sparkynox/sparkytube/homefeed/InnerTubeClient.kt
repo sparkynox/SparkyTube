@@ -669,9 +669,10 @@ object InnerTubeClient {
         if (includeOnBehalfOfUser && Session.loggedIn) Session.dataSyncId?.let { ctx.put("user", JSONObject().put("onBehalfOfUser", it)) }
         body.put("context", ctx)
 
+        val finalBody = dev.sparkynox.sparkytube.plugins.api.PluginHooks.interceptInnerTubeRequest(path, body, clientName)
         val rb = Request.Builder()
             .url("$BASE_URL/$path?key=$API_KEY&prettyPrint=false")
-            .post(body.toString().toRequestBody(jsonType))
+            .post(finalBody.toString().toRequestBody(jsonType))
             .header("User-Agent", ua)
             .header("Content-Type", "application/json")
             .header("Origin", ORIGIN)
@@ -698,7 +699,7 @@ object InnerTubeClient {
                 throw IOException("YouTube answered ${r.code}")
             }
             LogRecorder.d(TAG, "$path -> ${r.code} in ${ms}ms, ${text.length} bytes")
-            return JSONObject(text)
+            return dev.sparkynox.sparkytube.plugins.api.PluginHooks.interceptInnerTubeResponse(path, JSONObject(text), clientName)
         }
     }
 
@@ -739,11 +740,12 @@ object InnerTubeClient {
             body.put("serviceIntegrityDimensions", JSONObject().put("poToken", poToken))
         }
 
+        val finalBody = dev.sparkynox.sparkytube.plugins.api.PluginHooks.interceptInnerTubeRequest(path, body, clientName)
         val url = if (!apiKey.isNullOrBlank()) "$BASE_URL/$path?key=$apiKey&prettyPrint=false"
         else "$BASE_URL/$path?prettyPrint=false"
         val rb = Request.Builder()
             .url(url)
-            .post(body.toString().toRequestBody(jsonType))
+            .post(finalBody.toString().toRequestBody(jsonType))
             .header("User-Agent", userAgent)
             .header("Content-Type", "application/json")
             .header("Origin", ORIGIN)
@@ -770,7 +772,7 @@ object InnerTubeClient {
                 throw IOException("YouTube answered ${r.code}")
             }
             LogRecorder.d(TAG, "$path ($clientName) -> ${r.code} in ${ms}ms, ${text.length} bytes")
-            return JSONObject(text)
+            return dev.sparkynox.sparkytube.plugins.api.PluginHooks.interceptInnerTubeResponse(path, JSONObject(text), clientName)
         }
     }
 

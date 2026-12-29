@@ -128,6 +128,46 @@ fun HomeFeedScreen(
                 }
             }
 
+            // Incognito Mode active banner (session-only; auto-resets on app restart)
+            if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+                item(key = "incognito-banner") {
+                    val cs = MaterialTheme.colorScheme
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        color = cs.surfaceContainerHighest,
+                        contentColor = cs.onSurface,
+                        border = sparkyCardBorder(),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Incognito mode is on", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "History, searches & telemetry are paused until you turn it off or restart.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onSurfaceVariant,
+                                )
+                            }
+                            TextButton(onClick = { dev.sparkynox.sparkytube.privacy.IncognitoMode.set(false) }) {
+                                Text("Turn off")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Native DEX plugin UI slots injected at top of Home feed
+            val homePluginSlots = dev.sparkynox.sparkytube.plugins.api.PluginHooks.uiSlots("home_top")
+            if (homePluginSlots.isNotEmpty()) {
+                items(homePluginSlots, key = { "plugin-home-${it.pluginId}-${it.id}" }) { slot ->
+                    slot.content(LocalContext.current)
+                }
+            }
+
             // live status / announcement banner from SparkyTube Panel v2
             dev.sparkynox.sparkytube.net.PanelClient.banner?.let { b ->
                 item(key = "panel-status-${b.updatedAt}") {

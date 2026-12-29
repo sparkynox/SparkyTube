@@ -38,11 +38,15 @@ object WatchHistoryStore {
 
     fun isWatched(context: Context, videoId: String?): Boolean {
         if (videoId == null) return false
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled &&
+            dev.sparkynox.sparkytube.privacy.IncognitoMode.isTempWatched(videoId)
+        ) return true
         loadWatched(context)
         return synchronized(watched) { videoId in watched }
     }
 
     private fun markWatched(context: Context, videoId: String) {
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return
         loadWatched(context)
         val snapshot = synchronized(watched) {
             if (!watched.add(videoId)) return
@@ -54,15 +58,17 @@ object WatchHistoryStore {
 
     fun savePosition(context: Context, videoId: String, positionMs: Long, durationMs: Long) {
         if (durationMs <= 0) return
-        if (positionMs >= MIN_POSITION_MS) markWatched(context, videoId)
-        // the red line under thumbnails: how far this video got, kept even after the resume point is cleared
         val pct = if (positionMs > durationMs - END_BUFFER_MS) 100 else (positionMs * 100 / durationMs).toInt().coerceIn(0, 100)
+        val clearResume = positionMs < MIN_POSITION_MS || positionMs > durationMs - END_BUFFER_MS
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+            dev.sparkynox.sparkytube.privacy.IncognitoMode.saveTempPosition(
+                videoId, positionMs, durationMs, pct, markWatched = positionMs >= MIN_POSITION_MS, clearResume = clearResume,
+            )
+            return
+        }
+        if (positionMs >= MIN_POSITION_MS) markWatched(context, videoId)
         prefs(context).edit().putInt("pct_$videoId", pct).apply()
-        // Don't bother persisting a save for something that isn't
-        // resumable anyway (too early, or basically done) -- treat it
-        // as "watched to completion" by just clearing any prior entry
-        // instead of storing a stale near-the-end position.
-        if (positionMs < MIN_POSITION_MS || positionMs > durationMs - END_BUFFER_MS) {
+        if (clearResume) {
             clearPosition(context, videoId)
             return
         }
@@ -73,17 +79,30 @@ object WatchHistoryStore {
     }
 
     /** 0-100, how much of the video was watched here (0 = never started). */
-    fun getProgressPercent(context: Context, videoId: String?): Int =
-        if (videoId == null) 0 else prefs(context).getInt("pct_$videoId", 0)
+    fun getProgressPercent(context: Context, videoId: String?): Int {
+        if (videoId == null) return 0
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+            val tmp = dev.sparkynox.sparkytube.privacy.IncognitoMode.getTempProgress(videoId)
+            if (tmp > 0) return tmp
+        }
+        return prefs(context).getInt("pct_$videoId", 0)
+    }
 
     /** Returns the saved position in ms, or null if there's nothing to resume. */
     fun getPosition(context: Context, videoId: String): Long? {
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+            dev.sparkynox.sparkytube.privacy.IncognitoMode.getTempPosition(videoId)?.let { return it }
+        }
         val p = prefs(context)
         val pos = p.getLong("pos_$videoId", -1L)
         return if (pos > 0) pos else null
     }
 
     fun clearPosition(context: Context, videoId: String) {
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+            dev.sparkynox.sparkytube.privacy.IncognitoMode.clearTempPosition(videoId)
+            return
+        }
         prefs(context).edit()
             .remove("pos_$videoId")
             .remove("dur_$videoId")

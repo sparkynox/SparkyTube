@@ -27,11 +27,18 @@ object AgeRestrictedStore {
 
     fun has(ctx: Context, videoId: String?): Boolean {
         if (videoId == null) return false
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled &&
+            dev.sparkynox.sparkytube.privacy.IncognitoMode.hasTempAge(videoId)
+        ) return true
         load(ctx)
         return synchronized(ids) { videoId in ids }
     }
 
     fun mark(ctx: Context, videoId: String) {
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+            dev.sparkynox.sparkytube.privacy.IncognitoMode.markTempAge(videoId)
+            return
+        }
         load(ctx)
         val snapshot = synchronized(ids) {
             if (!ids.add(videoId)) return

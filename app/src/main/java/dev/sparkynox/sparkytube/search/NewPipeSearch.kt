@@ -151,21 +151,37 @@ object NewPipeSearch {
 
     // ---- recent searches
     fun forgetAll(ctx: Context) {
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+            dev.sparkynox.sparkytube.privacy.IncognitoMode.clearTempSearches()
+            return
+        }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove("recent").apply()
     }
 
     private const val PREFS = "sparkytube_search"
 
-    fun recent(ctx: Context): List<String> =
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("recent", "")
+    fun recent(ctx: Context): List<String> {
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+            return dev.sparkynox.sparkytube.privacy.IncognitoMode.recentTempSearches()
+        }
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("recent", "")
             .orEmpty().split("\n").filter { it.isNotBlank() }
+    }
 
     fun remember(ctx: Context, q: String) {
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+            dev.sparkynox.sparkytube.privacy.IncognitoMode.rememberTempSearch(q)
+            return
+        }
         val list = (listOf(q) + recent(ctx).filter { !it.equals(q, true) }).take(15)
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("recent", list.joinToString("\n")).apply()
     }
 
     fun forget(ctx: Context, q: String) {
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+            dev.sparkynox.sparkytube.privacy.IncognitoMode.forgetTempSearch(q)
+            return
+        }
         val list = recent(ctx).filter { it != q }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("recent", list.joinToString("\n")).apply()
     }

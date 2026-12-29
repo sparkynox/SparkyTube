@@ -42,7 +42,7 @@ object Telemetry {
     }
 
     fun count(c: Context, what: String) {
-        if (!allowed(c)) return
+        if (!allowed(c) || dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return
         val p = prefs(c)
         val counts = JSONObject(p.getString("counts", "{}")!!)
         counts.put(what, counts.optInt(what) + 1)
@@ -50,6 +50,7 @@ object Telemetry {
     }
 
     fun video(c: Context, key: String, seconds: Long) {
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return
         if (key == lastVideo) return
         lastVideo = key
         count(c, if (seconds >= 1200) "long_videos" else "videos")
@@ -58,7 +59,7 @@ object Telemetry {
     // the last crash goes up once, on the next launch
     fun sendCrash(c: Context) {
         val file = java.io.File(c.filesDir, "sparky_last_crash.txt")
-        if (!ready || !allowed(c) || !file.exists() || file.lastModified() <= prefs(c).getLong("crash_sent", 0)) return
+        if (!ready || !allowed(c) || dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled || !file.exists() || file.lastModified() <= prefs(c).getLong("crash_sent", 0)) return
         val stamp = file.lastModified()
         Thread {
             try {
@@ -115,7 +116,7 @@ object Telemetry {
     }
 
     private fun sendPresence(c: Context, online: Boolean) {
-        if (!ready || !allowed(c)) return
+        if (!ready || !allowed(c) || (online && dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled)) return
         val body = JSONObject()
             .put("id", id(c))
             .put("online", online)
@@ -143,7 +144,7 @@ object Telemetry {
         val app = c?.applicationContext ?: return
         activeCtx = app
         mainHandler.removeCallbacks(heartbeatRunnable)
-        if (allowed(app)) {
+        if (allowed(app) && !dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
             sendPresence(app, online = true)
             mainHandler.postDelayed(heartbeatRunnable, HEARTBEAT_MS)
         }
@@ -155,6 +156,10 @@ object Telemetry {
         activeCtx = null
         if (startedAt == 0L || !allowed(c)) return
         sendPresence(c, online = false)
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+            startedAt = 0
+            return
+        }
         val p = prefs(c)
         val total = p.getLong("seconds", 0) + (SystemClock.elapsedRealtime() - startedAt) / 1000
         startedAt = 0
