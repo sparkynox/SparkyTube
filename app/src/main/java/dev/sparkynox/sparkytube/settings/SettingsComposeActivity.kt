@@ -307,9 +307,22 @@ class SettingsComposeActivity : AppCompatActivity() {
             )),
             Section("youtube", "YouTube", "ext", "Related videos, PO token", listOf(
                 choice("potengine", "PO token engine", "zap",
-                        listOf("WEBVIEW" to "WebView (default)", "AUTO" to "Auto (QuickJS first, WebView if it fails)", "QUICKJS" to "QuickJS only (experimental)"),
-                        { p.getPoTokenEngine(this) }, { p.setPoTokenEngine(this, it) },
-                        sub = { "Who runs BotGuard for the streaming token" }),
+                        listOf(
+                            "WEBVIEW" to "WebView (default, recommended)",
+                            "AUTO" to "Auto (try QuickJS, WebView fallback)",
+                            "QUICKJS" to "QuickJS only (experimental)",
+                        ),
+                        { p.getPoTokenEngine(this) },
+                        { eng ->
+                            p.setPoTokenEngine(this, eng)
+                            if (eng != "WEBVIEW") {
+                                getSharedPreferences("sparky_potoken", MODE_PRIVATE).edit().remove("quick_broken_until").apply()
+                            }
+                        },
+                        sub = { cur ->
+                            if (cur == "QUICKJS") "Experimental headless QuickJS; BotGuard may reject non-WebView engines"
+                            else "Who runs BotGuard for the streaming token (WebView is recommended)"
+                        }),
                 link("potest", "Test PO token", "play", { "Makes one token with the engine above, details in Logs" }) {
                     android.widget.Toast.makeText(this, "Testing, this can take a few seconds", android.widget.Toast.LENGTH_SHORT).show()
                     lifecycleScope.launch {
@@ -496,7 +509,7 @@ class SettingsComposeActivity : AppCompatActivity() {
                 link("ui_studio_app", "UI Studio (Customize UI/UX)", "spark", {
                     "Switch between Obsidian M3, Glass Pro, Minimal YT, Pastel Anime, card layouts & nav bar"
                 }) { uiStudioOpen = true },
-                link("stats", "Stats & Time Saved", "pulse", { "See sponsor time skipped, ads blocked, and watch history" }) {
+                link("stats", "Stats & Resource Monitor", "pulse", { "Live RAM, CPU, storage, sponsor time skipped & ads blocked" }) {
                         open(dev.sparkynox.sparkytube.lunokit.stats.StatsActivity::class.java)
                     },
                 link("backup_export", "Export settings (JSON)", "download", { "Save all toggles, hidden channels, and filters to a file" }) {
@@ -664,11 +677,18 @@ class SettingsComposeActivity : AppCompatActivity() {
                                 )
                             }
                             if (q.isEmpty()) {
-                                items(shown.size, key = { shown[it].key }) { i -> Stagger(i) { CategoryCard(shown[i]) } }
+                                items(shown.size, key = { shown[it].key }) { i ->
+                                    Stagger(i) {
+                                        Column {
+                                            CategoryCard(shown[i])
+                                            SettingDivider(horizontalPadding = 12.dp, topPadding = 8.dp)
+                                        }
+                                    }
+                                }
                                 item(key = "feedback") {
                                     androidx.compose.material3.FilledTonalButton(
                                         onClick = { startActivity(android.content.Intent(this@SettingsComposeActivity, dev.sparkynox.sparkytube.telemetry.FeedbackActivity::class.java)) },
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                                     ) { Text("Feedback / Report") }
                                 }
                             } else if (matches.isEmpty()) {
@@ -683,13 +703,10 @@ class SettingsComposeActivity : AppCompatActivity() {
                             } else {
                                 item(key = "search_results") {
                                     Surface(shape = RoundedCornerShape(28.dp), color = cs.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-                                        Column {
-                                            matches.forEachIndexed { i, (parentSec, item) ->
-                                                if (i > 0) Box(
-                                                    Modifier.fillMaxWidth().padding(start = 72.dp, end = 16.dp).height(1.dp)
-                                                        .background(cs.outlineVariant.copy(alpha = 0.35f)),
-                                                )
+                                        Column(Modifier.padding(bottom = 6.dp)) {
+                                            matches.forEach { (parentSec, item) ->
                                                 SettingRow(item, parentSec.key)
+                                                SettingDivider(horizontalPadding = 16.dp)
                                             }
                                         }
                                     }
@@ -742,6 +759,15 @@ class SettingsComposeActivity : AppCompatActivity() {
                 onChanged = { tick++ },
             )
         }
+    }
+
+    @Composable
+    private fun SettingDivider(horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp, topPadding: androidx.compose.ui.unit.Dp = 0.dp) {
+        androidx.compose.material3.HorizontalDivider(
+            modifier = Modifier.fillMaxWidth().padding(start = horizontalPadding, end = horizontalPadding, top = topPadding),
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+        )
     }
 
     @Composable
@@ -799,18 +825,15 @@ class SettingsComposeActivity : AppCompatActivity() {
         }
     }
 
-    // all rows of a page in one rounded card, thin lines between them
+    // all rows of a page in one rounded card, crisp divider beneath every row
     @Composable
     private fun SettingGroup(sec: Section) {
         val cs = MaterialTheme.colorScheme
         Surface(shape = RoundedCornerShape(28.dp), color = cs.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-            Column {
-                sec.items.forEachIndexed { i, item ->
-                    if (i > 0) Box(
-                        Modifier.fillMaxWidth().padding(start = 72.dp, end = 16.dp).height(1.dp)
-                            .background(cs.outlineVariant.copy(alpha = 0.35f)),
-                    )
+            Column(Modifier.padding(bottom = 6.dp)) {
+                sec.items.forEach { item ->
                     SettingRow(item, sec.key)
+                    SettingDivider(horizontalPadding = 16.dp)
                 }
             }
         }

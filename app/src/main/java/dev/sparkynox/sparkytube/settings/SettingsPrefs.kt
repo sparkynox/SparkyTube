@@ -261,9 +261,9 @@ object SettingsPrefs {
      * empty — the default, since it gets the JS speed win in the common
      * case without breaking the mini-player scenario.
      */
-    // which engine makes the BotGuard po token: AUTO (QuickJS, WebView if it fails), QUICKJS or WEBVIEW
+    // which engine makes the BotGuard po token: WEBVIEW (default, reliable), AUTO (QuickJS then WebView), or QUICKJS
     fun getPoTokenEngine(context: Context): String =
-        prefs(context).getString(KEY_PO_TOKEN_ENGINE, "AUTO") ?: "AUTO"
+        prefs(context).getString(KEY_PO_TOKEN_ENGINE, "WEBVIEW") ?: "WEBVIEW"
 
     fun setPoTokenEngine(context: Context, engine: String) {
         prefs(context).edit().putString(KEY_PO_TOKEN_ENGINE, engine).apply()

@@ -10,10 +10,12 @@ const char* LUNOJS_SHIM = R"LUNOJS(
 
   // ---- timers
   g.setTimeout = function (fn, ms) {
+    if (typeof fn !== 'function') return 0;
     var a = [].slice.call(arguments, 2);
     return __nativeSetTimer(function () { fn.apply(g, a); }, +ms || 0, false);
   };
   g.setInterval = function (fn, ms) {
+    if (typeof fn !== 'function') return 0;
     var a = [].slice.call(arguments, 2);
     return __nativeSetTimer(function () { fn.apply(g, a); }, +ms || 0, true);
   };
@@ -109,9 +111,40 @@ const char* LUNOJS_SHIM = R"LUNOJS(
   g.CustomEvent = function (type, init) { g.Event.call(this, type, init); this.detail = init ? init.detail : null; };
   g.addEventListener = noop; g.removeEventListener = noop; g.dispatchEvent = function () { return true; };
 
-  // ---- misses get logged once, so the log says what to add next
+  // ---- basic DOM constructors for instanceof checks
+  function Node() {}
+  function Element() {}
+  function HTMLElement() {}
+  function Document() {}
+  function HTMLDocument() {}
+  function Window() {}
+  function HTMLCanvasElement() {}
+  function HTMLIFrameElement() {}
+  function HTMLScriptElement() {}
+  Element.prototype = Object.create(Node.prototype);
+  HTMLElement.prototype = Object.create(Element.prototype);
+  Document.prototype = Object.create(Node.prototype);
+  HTMLDocument.prototype = Object.create(Document.prototype);
+  HTMLCanvasElement.prototype = Object.create(HTMLElement.prototype);
+  HTMLIFrameElement.prototype = Object.create(HTMLElement.prototype);
+  HTMLScriptElement.prototype = Object.create(HTMLElement.prototype);
+  g.Node = Node; g.Element = Element; g.HTMLElement = HTMLElement;
+  g.Document = Document; g.HTMLDocument = HTMLDocument; g.Window = Window;
+  g.HTMLCanvasElement = HTMLCanvasElement; g.HTMLIFrameElement = HTMLIFrameElement; g.HTMLScriptElement = HTMLScriptElement;
+  if (!g.URL) {
+    g.URL = function URL(u) {
+      var s = String(u || '');
+      this.href = s; this.origin = 'https://www.youtube.com'; this.protocol = 'https:';
+      this.host = 'www.youtube.com'; this.hostname = 'www.youtube.com'; this.pathname = '/';
+      this.search = ''; this.hash = ''; this.toString = function () { return this.href; };
+    };
+  }
+
+  // ---- optional miss tracing (off by default to avoid Proxy fingerprints)
+  var trace = !!g.__LUNO_TRACE;
   var seen = {};
   function watch(name, o) {
+    if (!trace) return o;
     return new Proxy(o, {
       get: function (t, k, r) {
         if (typeof k === 'string' && k !== '' && !(k in t) && !seen[name + '.' + k]) { seen[name + '.' + k] = 1; log('shim miss: ' + name + '.' + k); }
@@ -120,30 +153,6 @@ const char* LUNOJS_SHIM = R"LUNOJS(
     });
   }
 
-  // ---- dom, just enough to build elements and read nothing back
-  function el(tag) {
-    var e = new EventTarget();
-    e.tagName = String(tag).toUpperCase(); e.nodeName = e.tagName; e.nodeType = 1;
-    e.style = {}; e.children = []; e.childNodes = []; e.attributes = {}; e.dataset = {}; e.classList = { add: noop, remove: noop, contains: function () { return false; }, toggle: noop };
-    e.innerHTML = ''; e.textContent = ''; e.innerText = ''; e.id = ''; e.className = ''; e.src = ''; e.href = '';
-    e.offsetWidth = 0; e.offsetHeight = 0; e.clientWidth = 0; e.clientHeight = 0; e.scrollWidth = 0; e.scrollHeight = 0;
-    e.parentNode = null;
-    e.setAttribute = function (k, v) { e.attributes[k] = String(v); };
-    e.getAttribute = function (k) { return k in e.attributes ? e.attributes[k] : null; };
-    e.removeAttribute = function (k) { delete e.attributes[k]; };
-    e.appendChild = function (c) { e.children.push(c); e.childNodes.push(c); c.parentNode = e; return c; };
-    e.insertBefore = e.appendChild;
-    e.removeChild = function (c) { var i = e.children.indexOf(c); if (i >= 0) { e.children.splice(i, 1); e.childNodes.splice(i, 1); } return c; };
-    e.remove = noop; e.focus = noop; e.blur = noop; e.click = noop;
-    e.cloneNode = function () { return el(tag); };
-    e.getBoundingClientRect = function () { return { x: 0, y: 0, width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0 }; };
-    e.getContext = function () { return null; };
-    e.toDataURL = function () { return 'data:,'; };
-    e.querySelector = function () { return null; };
-    e.querySelectorAll = function () { return []; };
-    e.getElementsByTagName = function () { return []; };
-    return e;
-  }
   var loc = {
     href: 'https://www.youtube.com/', origin: 'https://www.youtube.com', protocol: 'https:', host: 'www.youtube.com',
     hostname: 'www.youtube.com', pathname: '/', search: '', hash: '', port: '',
@@ -151,6 +160,56 @@ const char* LUNOJS_SHIM = R"LUNOJS(
   };
   g.location = loc;
   var doc = new EventTarget();
+
+  // ---- dom, just enough to build elements and read basic properties back
+  function el(tag) {
+    var lower = String(tag).toLowerCase();
+    var e = new EventTarget();
+    e.tagName = String(tag).toUpperCase(); e.nodeName = e.tagName; e.nodeType = 1;
+    e.style = { setProperty: noop, getPropertyValue: function () { return ''; } };
+    e.children = []; e.childNodes = []; e.attributes = {}; e.dataset = {};
+    e.classList = { add: noop, remove: noop, contains: function () { return false; }, toggle: noop };
+    e.innerHTML = ''; e.textContent = ''; e.innerText = ''; e.id = ''; e.className = ''; e.src = ''; e.href = '';
+    e.offsetWidth = 0; e.offsetHeight = 0; e.clientWidth = 0; e.clientHeight = 0; e.scrollWidth = 0; e.scrollHeight = 0;
+    e.parentNode = null; e.parentElement = null; e.ownerDocument = doc;
+    e.firstChild = null; e.lastChild = null; e.nextSibling = null; e.previousSibling = null;
+    e.setAttribute = function (k, v) { e.attributes[k] = String(v); };
+    e.getAttribute = function (k) { return k in e.attributes ? e.attributes[k] : null; };
+    e.hasAttribute = function (k) { return k in e.attributes; };
+    e.getAttributeNodeNS = function () { return null; };
+    e.removeAttribute = function (k) { delete e.attributes[k]; };
+    e.appendChild = function (c) { e.children.push(c); e.childNodes.push(c); c.parentNode = e; c.parentElement = e; return c; };
+    e.insertBefore = e.appendChild;
+    e.removeChild = function (c) { var i = e.children.indexOf(c); if (i >= 0) { e.children.splice(i, 1); e.childNodes.splice(i, 1); } return c; };
+    e.remove = noop; e.focus = noop; e.blur = noop; e.click = noop;
+    e.cloneNode = function () { return el(tag); };
+    e.getBoundingClientRect = function () { return { x: 0, y: 0, width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0 }; };
+    e.getContext = function (kind) {
+      if (lower === 'canvas' && kind === '2d') {
+        return {
+          canvas: e, fillRect: noop, clearRect: noop, strokeRect: noop, fillText: noop, strokeText: noop,
+          measureText: function (s) { return { width: String(s).length * 6 }; },
+          beginPath: noop, closePath: noop, moveTo: noop, lineTo: noop, arc: noop, fill: noop, stroke: noop,
+          save: noop, restore: noop, translate: noop, rotate: noop, scale: noop, putImageData: noop, drawImage: noop,
+          getImageData: function (x, y, w, h) { return { data: new Uint8ClampedArray(Math.max(0, w * h * 4)), width: w, height: h }; }
+        };
+      }
+      return null;
+    };
+    e.toDataURL = function () { return 'data:,'; };
+    e.querySelector = function () { return null; };
+    e.querySelectorAll = function () { return []; };
+    e.getElementsByTagName = function () { return []; };
+    if (lower === 'iframe') {
+      e.contentWindow = g;
+      e.contentDocument = doc;
+      e.srcdoc = '';
+      e.sandbox = '';
+    }
+    if (lower === 'canvas') { e.width = 300; e.height = 150; }
+    return e;
+  }
+
   doc.createElement = el;
   doc.createElementNS = function (ns, t) { return el(t); };
   doc.createTextNode = function (t) { return { nodeType: 3, nodeValue: String(t), textContent: String(t) }; };
@@ -172,6 +231,7 @@ const char* LUNOJS_SHIM = R"LUNOJS(
     userAgent: UA, appVersion: UA.replace('Mozilla/', ''), appName: 'Netscape', appCodeName: 'Mozilla', product: 'Gecko', productSub: '20030107',
     platform: 'Win32', vendor: 'Google Inc.', vendorSub: '', language: 'en-US', languages: ['en-US', 'en'],
     hardwareConcurrency: 8, deviceMemory: 8, maxTouchPoints: 0, cookieEnabled: true, onLine: true, webdriver: false,
+    userAgentData: { brands: [{ brand: 'Google Chrome', version: '131' }, { brand: 'Chromium', version: '131' }, { brand: 'Not_A Brand', version: '24' }], mobile: false, platform: 'Windows' },
     plugins: [], mimeTypes: [], doNotTrack: null, pdfViewerEnabled: true,
     sendBeacon: function () { return true; }, javaEnabled: function () { return false; }
   });
@@ -202,15 +262,17 @@ const char* LUNOJS_SHIM = R"LUNOJS(
   g.XMLHttpRequest = function () { this.open = noop; this.send = noop; this.setRequestHeader = noop; this.abort = noop; this.readyState = 0; this.status = 0; };
   g.fetch = function () { return Promise.reject(new TypeError('no network in this engine')); };
 
-  // window.xxx misses too (bare globals can't be watched, but window.xxx / self.xxx can). only logs, nothing changes
-  var realWin = g;
-  var winProxy = new Proxy(realWin, {
-    get: function (t, k, r) {
-      if (typeof k === 'string' && k !== '' && !(k in t) && !seen['window.' + k]) { seen['window.' + k] = 1; log('shim miss: window.' + k); }
-      return Reflect.get(t, k, t);
-    }
-  });
-  g.window = winProxy; g.self = winProxy;
+  if (trace) {
+    var winProxy = new Proxy(g, {
+      get: function (t, k) {
+        if (typeof k === 'string' && k !== '' && !(k in t) && !seen['window.' + k]) { seen['window.' + k] = 1; log('shim miss: window.' + k); }
+        return Reflect.get(t, k, t);
+      }
+    });
+    g.window = winProxy; g.self = winProxy;
+  } else {
+    g.window = g; g.self = g;
+  }
   // a few things real pages always have
   if (!g.chrome) g.chrome = { runtime: {}, app: {} };
   if (!g.Notification) g.Notification = { permission: 'default' };

@@ -244,7 +244,8 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
         LogRecorder.i(TAG, "snapshot ok in ${System.currentTimeMillis() - t0} ms")
 
         val it = JSONArray(post("GenerateIT", JSONArray().put(REQUEST_KEY).put(snapshot).toString()))
-        val integrity = it.getString(0)
+        val integrity = it.optString(0).takeIf { s -> s.isNotEmpty() && s != "null" }
+            ?: throw IllegalStateException("BotGuard rejected snapshot (no integrity token, engine=$engineUsed)")
         val ttlSec = it.optLong(1, 3600)
         js("return await setupMinter(${JSONObject.quote(integrity)})", 8_000, "setupMinter")
 

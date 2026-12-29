@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <string.h>
 #include <algorithm>
+#include <cmath>
 
 extern const char* LUNOJS_SHIM;
 
@@ -26,8 +27,8 @@ static JSValue jsLog(JSContext* c, JSValueConst, int argc, JSValueConst* argv) {
 static JSValue jsSetTimer(JSContext* c, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 3 || !JS_IsFunction(c, argv[0])) return JS_NewInt32(c, 0);
     double ms = 0;
-    JS_ToFloat64(c, &ms, argv[1]);
-    int id = self(c)->addTimer(JS_DupValue(c, argv[0]), ms < 0 ? 0 : ms, JS_ToBool(c, argv[2]) > 0);
+    if (JS_ToFloat64(c, &ms, argv[1]) != 0 || !std::isfinite(ms) || ms < 0) ms = 0;
+    int id = self(c)->addTimer(JS_DupValue(c, argv[0]), ms, JS_ToBool(c, argv[2]) > 0);
     return JS_NewInt32(c, id);
 }
 
