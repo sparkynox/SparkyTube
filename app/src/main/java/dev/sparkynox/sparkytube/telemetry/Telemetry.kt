@@ -77,13 +77,84 @@ object Telemetry {
         }.start()
     }
 
-    fun start() {
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    @Volatile private var activeCtx: Context? = null
+    private const val HEARTBEAT_MS = 50_000L
+
+    private val heartbeatRunnable = object : Runnable {
+        override fun run() {
+            val c = activeCtx ?: return
+            if (startedAt == 0L || !allowed(c)) return
+            sendPresence(c, online = true)
+            mainHandler.postDelayed(this, HEARTBEAT_MS)
+        }
+    }
+
+    private fun appVersion(c: Context): String =
+        try { "v" + c.packageManager.getPackageInfo(c.packageName, 0).versionName } catch (_: Exception) { "v?" }
+
+    private fun deviceType(c: Context): String {
+        return try {
+            val uiMode = c.getSystemService(android.app.UiModeManager::class.java)
+            if (uiMode?.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION) {
+                "Android TV"
+            } else if (c.resources.configuration.smallestScreenWidthDp >= 600) {
+                "Android Tablet"
+            } else {
+                "Android Phone"
+            }
+        } catch (_: Exception) {
+            "Android Phone"
+        }
+    }
+
+    private fun deviceName(): String {
+        val mfg = Build.MANUFACTURER.orEmpty().trim()
+        val model = Build.MODEL.orEmpty().trim()
+        return if (model.startsWith(mfg, ignoreCase = true)) model else "$mfg $model".trim()
+    }
+
+    private fun sendPresence(c: Context, online: Boolean) {
+        if (!ready || !allowed(c)) return
+        val body = JSONObject()
+            .put("id", id(c))
+            .put("online", online)
+            .put("platform", "Android")
+            .put("deviceType", deviceType(c))
+            .put("device", deviceName())
+            .put("os", "Android ${Build.VERSION.RELEASE}")
+            .put("app", appVersion(c))
+            .put("country", java.util.Locale.getDefault().country)
+            .toString()
+        Thread {
+            try {
+                val req = Request.Builder()
+                    .url("$PANEL/api/presence")
+                    .post(body.toRequestBody("application/json".toMediaType()))
+                    .build()
+                http.newCall(req).execute().close()
+            } catch (_: Exception) {
+            }
+        }.start()
+    }
+
+    fun start(c: Context? = null) {
         startedAt = SystemClock.elapsedRealtime()
+        val app = c?.applicationContext ?: return
+        activeCtx = app
+        mainHandler.removeCallbacks(heartbeatRunnable)
+        if (allowed(app)) {
+            sendPresence(app, online = true)
+            mainHandler.postDelayed(heartbeatRunnable, HEARTBEAT_MS)
+        }
     }
 
     // totals are sent whole, so a lost request costs nothing
     fun stop(c: Context) {
+        mainHandler.removeCallbacks(heartbeatRunnable)
+        activeCtx = null
         if (startedAt == 0L || !allowed(c)) return
+        sendPresence(c, online = false)
         val p = prefs(c)
         val total = p.getLong("seconds", 0) + (SystemClock.elapsedRealtime() - startedAt) / 1000
         startedAt = 0
@@ -93,6 +164,11 @@ object Telemetry {
         val body = JSONObject()
             .put("id", id(c))
             .put("info", info(c))
+            .put("platform", "Android")
+            .put("deviceType", deviceType(c))
+            .put("device", deviceName())
+            .put("os", "Android ${Build.VERSION.RELEASE}")
+            .put("app", appVersion(c))
             .put("country", java.util.Locale.getDefault().country)
             .put("seconds", total)
             .put("counts", JSONObject(p.getString("counts", "{}")!!))

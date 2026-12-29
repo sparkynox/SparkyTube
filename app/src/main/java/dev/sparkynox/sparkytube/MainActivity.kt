@@ -5871,7 +5871,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     override fun onStart() {
         super.onStart()
-        dev.sparkynox.sparkytube.telemetry.Telemetry.start()
+        dev.sparkynox.sparkytube.telemetry.Telemetry.start(this)
         if (!dev.sparkynox.sparkytube.telemetry.Telemetry.chosen(this) || !dev.sparkynox.sparkytube.telemetry.Telemetry.thanked(this)) startActivity(Intent(this, dev.sparkynox.sparkytube.telemetry.ConsentActivity::class.java))
         else dev.sparkynox.sparkytube.telemetry.Telemetry.sendCrash(this)
         dev.sparkynox.sparkytube.privacy.Privacy.onMainStart(this)
