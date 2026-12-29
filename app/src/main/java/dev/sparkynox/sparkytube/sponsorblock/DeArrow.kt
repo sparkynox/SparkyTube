@@ -44,23 +44,35 @@ object DeArrow {
         cache[videoId]?.let { return if (it === EMPTY) null else it }
         return withContext(Dispatchers.IO) {
             cache[videoId]?.let { return@withContext if (it === EMPTY) null else it }
-            try {
-                val req = Request.Builder()
-                    .url(API + videoId)
-                    .header("User-Agent", "SparkyTube-DeArrow")
-                    .build()
-                val raw = http.newCall(req).execute().use { resp ->
-                    if (resp.code == 404) {
-                        cache[videoId] = EMPTY
-                        return@withContext null
+            val urls = buildList {
+                if (dev.sparkynox.sparkytube.telemetry.Telemetry.ready) {
+                    add("${dev.sparkynox.sparkytube.telemetry.Telemetry.PANEL}/api/proxy/dearrow?videoID=$videoId")
+                }
+                add(API + videoId)
+            }
+            var raw = ""
+            for (u in urls) {
+                try {
+                    val req = Request.Builder()
+                        .url(u)
+                        .header("User-Agent", "SparkyTube-DeArrow")
+                        .build()
+                    val got = http.newCall(req).execute().use { resp ->
+                        if (resp.code == 404) {
+                            cache[videoId] = EMPTY
+                            return@withContext null
+                        }
+                        if (!resp.isSuccessful) null else resp.body?.string().orEmpty()
                     }
-                    if (!resp.isSuccessful) return@withContext null
-                    resp.body?.string().orEmpty()
+                    if (got != null) {
+                        raw = got
+                        break
+                    }
+                } catch (_: Exception) {
                 }
-                if (raw.isBlank()) {
-                    cache[videoId] = EMPTY
-                    return@withContext null
-                }
+            }
+            try {
+                if (raw.isBlank()) return@withContext null
                 val root = JSONObject(raw)
                 val title = pickTitle(root)
                 val thumb = pickThumbnail(videoId, root)

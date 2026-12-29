@@ -80,6 +80,7 @@ class SparkyTubeApp : Application(), ImageLoaderFactory {
         dev.sparkynox.sparkytube.auth.Session.init(this)
         dev.sparkynox.sparkytube.auth.AccountStore.init(this)
         dev.sparkynox.sparkytube.net.RemoteConfig.init(this)
+        dev.sparkynox.sparkytube.net.PanelClient.sync(this)
         dev.sparkynox.sparkytube.net.NetCache.init(this)
         dev.sparkynox.sparkytube.net.NetCache.prewarmEngine(this)
         dev.sparkynox.sparkytube.fx.LunoFx.init(this)

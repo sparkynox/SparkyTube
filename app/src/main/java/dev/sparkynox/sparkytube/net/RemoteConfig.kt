@@ -42,6 +42,8 @@ object RemoteConfig {
     @Volatile private var banText = ""
     @Volatile private var banShown = false
     @Volatile private var inited = false
+    @Volatile var signedOverridesActive = false
+        private set
 
     lateinit var installId: String
         private set
@@ -157,7 +159,8 @@ object RemoteConfig {
             dev.sparkynox.sparkytube.extractor.LazyLunoResolver.setRemoteRouting(order, disabled)
 
             val overrides = cfg.optJSONObject("overrides")
-            if (overrides != null) {
+            if (overrides != null && overrides.length() > 0) {
+                signedOverridesActive = true
                 dev.sparkynox.sparkytube.extractor.LazyLunoConfig.updateOverrides(overrides.toString())
                 val uaMap = HashMap<String, String>()
                 for (k in overrides.keys()) {
@@ -172,6 +175,7 @@ object RemoteConfig {
                 }
                 setClientUaOverrides(uaMap)
             } else {
+                signedOverridesActive = false
                 dev.sparkynox.sparkytube.extractor.LazyLunoConfig.updateOverrides("")
                 setClientUaOverrides(emptyMap())
             }

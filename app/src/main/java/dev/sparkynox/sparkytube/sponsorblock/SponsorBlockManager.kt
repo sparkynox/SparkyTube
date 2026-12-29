@@ -64,26 +64,43 @@ object SponsorBlockManager {
             val hash = sha256Hex(videoId)
             val hashPrefix = hash.substring(0, 4)
             val categoriesParam = enabledCategories.joinToString(",", prefix = "[", postfix = "]") { "\"${it.apiName}\"" }
-            val url = "$API_BASE/skipSegments/$hashPrefix".toHttpUrl().newBuilder()
-                .addQueryParameter("categories", categoriesParam)
-                .build()
-
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) SparkyTube")
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                // 404 just means nobody submitted segments for any video with this hash prefix
-                if (!response.isSuccessful) {
-                    LogRecorder.i("SponsorBlock", "no segments for $videoId (HTTP ${response.code})")
-                    return emptyList()
+            val urls = buildList {
+                if (dev.sparkynox.sparkytube.telemetry.Telemetry.ready) {
+                    add(
+                        "${dev.sparkynox.sparkytube.telemetry.Telemetry.PANEL}/api/proxy/sb/$hashPrefix".toHttpUrl().newBuilder()
+                            .addQueryParameter("categories", categoriesParam)
+                            .build(),
+                    )
                 }
-                val body = response.body?.string() ?: return emptyList()
-                val list = parseHashPrefixResponse(body, videoId)
-                LogRecorder.i("SponsorBlock", "$videoId: ${list.size} segments ${list.joinToString { it.category.apiName }}")
-                list
+                add(
+                    "$API_BASE/skipSegments/$hashPrefix".toHttpUrl().newBuilder()
+                        .addQueryParameter("categories", categoriesParam)
+                        .build(),
+                )
             }
+            for (url in urls) {
+                try {
+                    val request = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) SparkyTube")
+                        .build()
+
+                    client.newCall(request).execute().use { response ->
+                        if (response.code == 404) {
+                            LogRecorder.i("SponsorBlock", "no segments for $videoId (HTTP 404)")
+                            return emptyList()
+                        }
+                        if (!response.isSuccessful) return@use
+                        val body = response.body?.string() ?: return emptyList()
+                        val list = parseHashPrefixResponse(body, videoId)
+                        LogRecorder.i("SponsorBlock", "$videoId: ${list.size} segments ${list.joinToString { it.category.apiName }}")
+                        return list
+                    }
+                } catch (e: Exception) {
+                    LogRecorder.d("SponsorBlock", "fetch failed via ${url.host}: ${e.javaClass.simpleName}")
+                }
+            }
+            emptyList()
         } catch (e: Exception) {
             LogRecorder.w("SponsorBlock", "fetch failed for $videoId: ${e.javaClass.simpleName} ${e.message}")
             emptyList()

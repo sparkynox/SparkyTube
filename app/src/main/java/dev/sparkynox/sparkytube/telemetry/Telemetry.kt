@@ -89,12 +89,14 @@ object Telemetry {
         startedAt = 0
         p.edit().putLong("seconds", total).apply()
         if (!ready) return
+        val clientHealth = dev.sparkynox.sparkytube.extractor.ClientHealth.snapshotForTelemetry(c)
         val body = JSONObject()
             .put("id", id(c))
             .put("info", info(c))
             .put("country", java.util.Locale.getDefault().country)
             .put("seconds", total)
             .put("counts", JSONObject(p.getString("counts", "{}")!!))
+            .apply { if (clientHealth.length() > 0) put("clientHealth", clientHealth) }
             .toString()
         Thread {
             try {

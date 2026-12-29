@@ -25,25 +25,36 @@ object ReturnYouTubeDislike {
     suspend fun get(videoId: String): Votes? {
         synchronized(cache) { cache[videoId]?.let { return it } }
         return withContext(Dispatchers.IO) {
-            try {
-                val req = Request.Builder()
-                    .url("https://returnyoutubedislikeapi.com/votes?videoId=$videoId")
-                    .header("User-Agent", "SparkyTube")
-                    .build()
-                client.newCall(req).execute().use { r ->
-                    if (!r.isSuccessful) {
-                        LogRecorder.i("RYD", "$videoId: HTTP ${r.code}")
-                        return@withContext null
-                    }
-                    val o = JSONObject(r.body?.string() ?: return@withContext null)
-                    val v = Votes(o.optLong("likes", 0), o.optLong("dislikes", 0))
-                    synchronized(cache) { cache[videoId] = v }
-                    v
+            val urls = buildList {
+                if (dev.sparkynox.sparkytube.telemetry.Telemetry.ready) {
+                    add("${dev.sparkynox.sparkytube.telemetry.Telemetry.PANEL}/api/proxy/ryd?videoId=$videoId")
                 }
-            } catch (e: Exception) {
-                LogRecorder.w("RYD", "fetch failed for $videoId: ${e.javaClass.simpleName} ${e.message}")
-                null
+                add("https://returnyoutubedislikeapi.com/votes?videoId=$videoId")
             }
+            for (url in urls) {
+                try {
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", "SparkyTube")
+                        .build()
+                    client.newCall(req).execute().use { r ->
+                        if (r.isSuccessful) {
+                            val body = r.body?.string() ?: return@use
+                            val o = JSONObject(body)
+                            val v = Votes(o.optLong("likes", 0), o.optLong("dislikes", 0))
+                            synchronized(cache) { cache[videoId] = v }
+                            return@withContext v
+                        }
+                        if (r.code == 404) {
+                            LogRecorder.i("RYD", "$videoId: HTTP 404")
+                            return@withContext null
+                        }
+                    }
+                } catch (e: Exception) {
+                    LogRecorder.d("RYD", "fetch failed for $videoId via $url: ${e.javaClass.simpleName}")
+                }
+            }
+            null
         }
     }
 

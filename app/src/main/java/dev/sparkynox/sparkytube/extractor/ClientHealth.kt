@@ -207,4 +207,26 @@ object ClientHealth {
         }
         return listOf(cooled.minByOrNull { it.first }!!.second)
     }
+
+    /** Aggregated per-client totals (ok, fail, avgMs) for opt-in Telemetry /api/usage. */
+    fun snapshotForTelemetry(ctx: Context?): JSONObject {
+        ensureLoaded(ctx)
+        val out = JSONObject()
+        val totals = HashMap<String, Triple<Int, Int, Pair<Long, Int>>>()
+        for ((k, e) in entries) {
+            val client = k.substringAfter('|', "").ifEmpty { continue }
+            synchronized(e) {
+                val cur = totals[client] ?: Triple(0, 0, 0L to 0)
+                val msSum = if (e.avgMs > 0L) cur.third.first + e.avgMs else cur.third.first
+                val msN = if (e.avgMs > 0L) cur.third.second + 1 else cur.third.second
+                totals[client] = Triple(cur.first + e.ok, cur.second + e.fail, msSum to msN)
+            }
+        }
+        for ((client, t) in totals) {
+            if (t.first + t.second == 0) continue
+            val avg = if (t.third.second > 0) t.third.first / t.third.second else 0L
+            out.put(client, JSONObject().put("ok", t.first).put("fail", t.second).put("ms", avg))
+        }
+        return out
+    }
 }

@@ -128,6 +128,53 @@ fun HomeFeedScreen(
                 }
             }
 
+            // live status / announcement banner from SparkyTube Panel v2
+            dev.sparkynox.sparkytube.net.PanelClient.banner?.let { b ->
+                item(key = "panel-status-${b.updatedAt}") {
+                    val ctx = LocalContext.current
+                    val cs = MaterialTheme.colorScheme
+                    val bg = when (b.level) {
+                        "outage" -> cs.errorContainer
+                        "warn" -> cs.tertiaryContainer
+                        else -> cs.secondaryContainer
+                    }
+                    val fg = when (b.level) {
+                        "outage" -> cs.onErrorContainer
+                        "warn" -> cs.onTertiaryContainer
+                        else -> cs.onSecondaryContainer
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).clickable(enabled = b.link.isNotEmpty()) {
+                            runCatching {
+                                ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(b.link)))
+                            }
+                        },
+                        shape = RoundedCornerShape(18.dp),
+                        color = bg,
+                        contentColor = fg,
+                        border = sparkyCardBorder(),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                if (b.title.isNotEmpty()) {
+                                    Text(b.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                }
+                                if (b.message.isNotEmpty()) {
+                                    Text(b.message, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            TextButton(onClick = { dev.sparkynox.sparkytube.net.PanelClient.dismissBanner(ctx) }) {
+                                Text("Dismiss", color = fg)
+                            }
+                        }
+                    }
+                }
+            }
+
             // shimmer placeholders shaped like the real cards instead of a lone spinner
             if (vm.loading && vm.items.isEmpty()) items(3, key = { "skeleton$it" }) { SkeletonVideoCard() }
 
