@@ -53,8 +53,8 @@ struct SpoofConfig {
 
     static SpoofConfig defaultConfig() {
         SpoofConfig c;
-        // ANDROID_VR last: its googlevideo urls are 403 for the current 1.65.10 build (yt-dlp, 2026.08.17)
-        c.clientOrder = {ClientType::VISIONOS, ClientType::ANDROID_APP, ClientType::TV_EMBEDDED, ClientType::TVHTML5,
+        // VISIONOS removed from default order due to widespread HTTP 403 refusals (still usable via RemoteConfig).
+        c.clientOrder = {ClientType::ANDROID_APP, ClientType::TV_EMBEDDED, ClientType::TVHTML5,
                          ClientType::IOS, ClientType::ANDROID_VR};
         return c;
     }

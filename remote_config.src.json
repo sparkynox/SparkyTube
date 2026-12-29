@@ -1,5 +1,5 @@
 {
-  "seq": 2,
+  "seq": 3,
   "exp": 0,
   "features": {
     "audio_fx": {
@@ -20,8 +20,8 @@
     }
   },
   "lazyluno": {
-    "clientOrder": [],
-    "disabledClients": [],
+    "clientOrder": ["ANDROID_APP", "ANDROID_VR"],
+    "disabledClients": ["VISIONOS"],
     "overrides": {}
   },
   "banned": {

@@ -118,7 +118,7 @@ object RemoteConfig {
                 text = b.optString("message", "")
                 val ids = b.optJSONArray("install_ids")
                 for (i in 0 until (ids?.length() ?: 0)) if (ids!!.getString(i).equals(installId, true)) isBanned = true
-                val handle = Session.accountHandle.trim().removePrefix("@").lowercase()
+                val handle = runCatching { Session.accountHandle.trim().removePrefix("@").lowercase() }.getOrDefault("")
                 val hs = b.optJSONArray("handles")
                 if (handle.isNotEmpty()) for (i in 0 until (hs?.length() ?: 0)) {
                     if (hs!!.getString(i).trim().removePrefix("@").lowercase() == handle) isBanned = true

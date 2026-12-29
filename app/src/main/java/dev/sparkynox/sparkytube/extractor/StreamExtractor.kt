@@ -532,7 +532,8 @@ object StreamExtractor {
                 // AudioTrackType.ORIGINAL is NewPipeExtractor's own signal
                 // for "this is the video's native audio track, not a dub."
                 val allAudioStreams = extractor.audioStreams ?: emptyList()
-                val urlAudioStreams = allAudioStreams.filter { it.isUrl }
+                val rawUrlAudioStreams = allAudioStreams.filter { it.isUrl }
+                val urlAudioStreams = rawUrlAudioStreams.filterNot { it.content.contains("c=VISIONOS") }.ifEmpty { rawUrlAudioStreams }
                 val originalAudioStreams = urlAudioStreams.filter {
                     it.audioTrackType == org.schabi.newpipe.extractor.stream.AudioTrackType.ORIGINAL
                 }
@@ -547,8 +548,10 @@ object StreamExtractor {
                 // above that only comes from adaptive/DASH video-only
                 // streams, which is why 480p-1080p+ never showed up when
                 // only progressive streams were considered.
-                val progressiveOptions = extractor.videoStreams
-                    .filter { it.isUrl }
+                val rawVideoStreams = extractor.videoStreams.filter { it.isUrl }
+                val progressiveOptions = rawVideoStreams
+                    .filterNot { it.content.contains("c=VISIONOS") }
+                    .ifEmpty { rawVideoStreams }
                     .mapNotNull { stream ->
                         val res = stream.getResolution() ?: return@mapNotNull null
                         val resNum = Regex("""^(\d+)p""").find(res)?.groupValues?.get(1)?.toIntOrNull() ?: 0
@@ -562,8 +565,10 @@ object StreamExtractor {
                     // audioUrl would get misread downstream as "already has
                     // audio" (that's what null means for progressive
                     // streams), silently producing a silent video.
-                    allVideoOnlyStreams
-                        .filter { it.isUrl }
+                    val rawVideoOnly = allVideoOnlyStreams.filter { it.isUrl }
+                    rawVideoOnly
+                        .filterNot { it.content.contains("c=VISIONOS") }
+                        .ifEmpty { rawVideoOnly }
                         .mapNotNull { stream ->
                             val res = stream.getResolution() ?: return@mapNotNull null
                             val resNum = Regex("""^(\d+)p""").find(res)?.groupValues?.get(1)?.toIntOrNull() ?: 0

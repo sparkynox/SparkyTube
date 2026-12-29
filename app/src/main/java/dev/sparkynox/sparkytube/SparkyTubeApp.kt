@@ -77,14 +77,13 @@ class SparkyTubeApp : Application(), ImageLoaderFactory {
             android.os.Handler(mainLooper).postDelayed({ dev.sparkynox.sparkytube.extractor.LazyLunoResolver.prewarm(this) }, prewarmDelay)
         }
 
+        // YouTube login state (cookie + visitor data), initialized before RemoteConfig reads Session.accountHandle.
+        dev.sparkynox.sparkytube.auth.Session.init(this)
+        dev.sparkynox.sparkytube.auth.AccountStore.init(this)
         dev.sparkynox.sparkytube.net.RemoteConfig.init(this)
         dev.sparkynox.sparkytube.net.NetCache.init(this)
         dev.sparkynox.sparkytube.net.NetCache.prewarmEngine(this)
         dev.sparkynox.sparkytube.fx.LunoFx.init(this)
-
-        // YouTube login state (cookie + visitor data), used by the home feed
-        dev.sparkynox.sparkytube.auth.Session.init(this)
-        dev.sparkynox.sparkytube.auth.AccountStore.init(this)
         dev.sparkynox.sparkytube.homefeed.InnerTubeClient.prewarm()
         dev.sparkynox.sparkytube.homefeed.HiddenVideos.init(this)
         dev.sparkynox.sparkytube.settings.UiPrefs.load(this)

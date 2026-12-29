@@ -38,10 +38,9 @@ object LazyLunoResolver {
     private val fastStreams = java.util.concurrent.ConcurrentHashMap<String, List<S>>()
     private val upgradePool = java.util.concurrent.Executors.newFixedThreadPool(4)
     // the TV clients always answered "no streams" without a PO token in testing, so only IOS is worth a try here
-    // ANDROID_VR needs neither a PO token nor a login and answers with the whole 144p-4K ladder
-    // the direct clients, in EchoMusic's measured order: VISIONOS serves whole files, ANDROID_VR 1.65.10 the full ladder.
-    // IOS is not asked any more: its urls are a ~1 MiB preview that googlevideo cuts with a 403
-    private val UPGRADE_CLIENTS = listOf("VISIONOS", "ANDROID_VR")
+    // VISIONOS is excluded from defaults because googlevideo frequently returns HTTP 403 on it without PO tokens.
+    // ANDROID_APP and ANDROID_VR run without login/PO token and can be reordered or re-enabled via RemoteConfig.
+    private val UPGRADE_CLIENTS = listOf("ANDROID_VR", "ANDROID_APP")
 
     // googlevideo refused the streams of these videos: no direct clients for 10 minutes
     private val refused = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -445,8 +444,8 @@ object LazyLunoResolver {
         return if (rankedRescue.isNotEmpty()) race(ctx, videoId, rankedRescue) else null
     }
 
-    private val RACE_CLIENTS = listOf("ANDROID_APP", "ANDROID_VR", "VISIONOS")
-    private val RESCUE_CLIENTS = listOf("TV_SAMSUNG", "TVHTML5_SIMPLY", "TVHTML5", "IOS", "WEB_CREATOR", "MWEB")
+    private val RACE_CLIENTS = listOf("ANDROID_APP", "ANDROID_VR")
+    private val RESCUE_CLIENTS = listOf("TV_EMBEDDED", "TV_SAMSUNG", "TVHTML5_SIMPLY", "TVHTML5", "IOS", "WEB_CREATOR", "MWEB")
     private val racePool = java.util.concurrent.Executors.newCachedThreadPool()
     private val hedgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -624,7 +623,18 @@ object LazyLunoResolver {
                         } catch (_: Throwable) {
                             null
                         }
-                        finishOne("NewPipe", np)
+                        val verifiedNp = if (np == null || np.isHls || np.isLive) {
+                            np
+                        } else {
+                            val check = StreamProbe.verifyOrPromoteMuxed(np)
+                            if (check.stream == null) {
+                                StreamExtractor.invalidate(videoId)
+                                check.refusedClient?.let { ClientHealth.recordRefused(ctx.applicationContext, it, check.refusedCode) }
+                                LogRecorder.i("Resolve", "probe rejected NewPipe stream (${check.refusedClient ?: "unknown"} HTTP ${check.refusedCode}) for $videoId")
+                            }
+                            check.stream
+                        }
+                        finishOne("NewPipe", verifiedNp)
                     }
                 )
             }
