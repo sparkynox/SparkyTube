@@ -88,18 +88,70 @@ class PlaybackService : MediaSessionService() {
         // True only in the gap before playOnController sets the new MediaItem, preventing stray play() on the finished video.
         @Volatile var isWaitingForNextResolve = false
 
+        // True from the moment playback or resolution starts until stopNativePlayback() explicitly ends the session.
+        // Prevents Android from killing Music Mode / background autoplay during STATE_ENDED, STATE_IDLE, buffering, or slow network retries.
+        @Volatile var keepAlive = false
+            private set
+
+        @Volatile var pendingTitle: String = ""
+        @Volatile var pendingStatus: String = ""
+
+        fun setKeepAlive(alive: Boolean) {
+            keepAlive = alive
+            if (alive) {
+                instance?.let { svc ->
+                    mainHandler.post {
+                        if (svc.shouldStayForeground()) svc.ensureForegroundNotification()
+                    }
+                }
+            }
+        }
+
+        fun notePendingNotification(title: String, status: String) {
+            if (title.isNotBlank()) pendingTitle = title
+            if (status.isNotBlank()) pendingStatus = status
+        }
+
         fun setResolvingNext(resolving: Boolean) {
             isResolvingNext = resolving
-            if (!resolving) {
+            if (resolving) {
+                keepAlive = true
+                instance?.let { svc ->
+                    mainHandler.post { svc.ensureForegroundNotification() }
+                }
+            } else {
                 isWaitingForNextResolve = false
                 instance?.let { svc ->
                     mainHandler.post {
-                        if (!isResolvingNext && !svc.hasActiveMedia(svc.player) && svc.fallbackFgActive) {
+                        val p = svc.player
+                        val session = svc.mediaSession
+                        if (session != null && p != null && svc.hasReadyOrBufferingMedia(p)) {
+                            svc.fallbackFgActive = false
+                            svc.onUpdateNotification(session, true)
+                        } else if (!svc.shouldStayForeground() && svc.fallbackFgActive) {
                             svc.fallbackFgActive = false
                             runCatching { ServiceCompat.stopForeground(svc, ServiceCompat.STOP_FOREGROUND_REMOVE) }
                         }
                     }
                 }
+            }
+        }
+
+        /** Explicitly ends the playback foreground session (only when the user closes playback / panic wipe). */
+        fun stopSession() {
+            keepAlive = false
+            isResolvingNext = false
+            isWaitingForNextResolve = false
+            pendingTitle = ""
+            pendingStatus = ""
+            instance?.let { svc ->
+                val drop = {
+                    if (!svc.shouldStayForeground()) {
+                        svc.fallbackFgActive = false
+                        runCatching { ServiceCompat.stopForeground(svc, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+                    }
+                }
+                if (Looper.myLooper() == Looper.getMainLooper()) drop() else mainHandler.post { drop() }
             }
         }
 
@@ -625,11 +677,18 @@ class PlaybackService : MediaSessionService() {
 
     @Volatile private var fallbackFgActive = false
 
-    private fun hasActiveMedia(p: Player?): Boolean =
+    private fun hasReadyOrBufferingMedia(p: Player?): Boolean =
         p != null &&
             p.currentMediaItem != null &&
-            p.playbackState != Player.STATE_IDLE &&
-            p.playbackState != Player.STATE_ENDED
+            (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_BUFFERING)
+
+    private fun shouldStayForeground(): Boolean {
+        val p = player
+        return keepAlive ||
+            isResolvingNext ||
+            isWaitingForNextResolve ||
+            (p != null && p.currentMediaItem != null && p.playbackState != Player.STATE_IDLE)
+    }
 
     private fun ensureForegroundNotification(): Boolean {
         return try {
@@ -649,12 +708,25 @@ class PlaybackService : MediaSessionService() {
                     .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
+            val metaTitle = player?.mediaMetadata?.title?.toString().orEmpty()
+            val title = pendingTitle.ifBlank { metaTitle }.ifBlank { "SparkyTube" }
+            val text = when {
+                pendingStatus.isNotBlank() -> pendingStatus
+                isResolvingNext || isWaitingForNextResolve -> "Loading next…"
+                player?.playbackState == Player.STATE_BUFFERING -> "Buffering…"
+                player?.playbackState == Player.STATE_ENDED -> "Up next…"
+                player?.playbackState == Player.STATE_IDLE && keepAlive -> "Reconnecting…"
+                else -> "Playing in background"
+            }
+            val ongoing = shouldStayForeground()
             val notification = NotificationCompat.Builder(this, channelId)
                 .setSmallIcon(androidx.media3.session.R.drawable.media3_notification_small_icon)
-                .setContentTitle(if (isResolvingNext) "Loading…" else "SparkyTube")
-                .setOngoing(isResolvingNext)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setOngoing(ongoing)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
+                .setProgress(0, 0, isResolvingNext || player?.playbackState == Player.STATE_BUFFERING)
                 .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setContentIntent(open)
@@ -680,33 +752,42 @@ class PlaybackService : MediaSessionService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val result = super.onStartCommand(intent, flags, startId)
-        // Android 12+ requires startForeground() within seconds of any startForegroundService() call.
-        // If Media3 received a start command while the player is idle/empty/ended, satisfy it cleanly.
-        if (!hasActiveMedia(player)) {
+        val stay = shouldStayForeground()
+        if (!stay) {
+            // App started idle with nothing playing: satisfy Android's 5s startForeground requirement then stop cleanly.
             val promoted = ensureForegroundNotification()
-            if (promoted && !isResolvingNext) {
+            if (promoted && !shouldStayForeground()) {
                 fallbackFgActive = false
                 runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
                 stopSelfResult(startId)
             }
+        } else if (!hasReadyOrBufferingMedia(player) || isResolvingNext || isWaitingForNextResolve) {
+            // Transitioning between songs (STATE_ENDED), retrying (STATE_IDLE), or resolving next: pin foreground directly.
+            ensureForegroundNotification()
         }
         return result
     }
 
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
         val p = player
-        val activeMedia = hasActiveMedia(p)
-        // Keep the playback notification pinned across next-video resolution and buffering,
-        // but never escalate startInForegroundRequired when the player has no active media
-        // (Media3 can call startForegroundService() without promoting an idle/empty player).
-        val keepForeground = activeMedia && (
-            isResolvingNext ||
-                (p != null && p.playWhenReady && (p.playbackState == Player.STATE_BUFFERING || p.playbackState == Player.STATE_READY))
-            )
-        val wantForeground = startInForegroundRequired || keepForeground
-        if (wantForeground && !activeMedia) {
+        val stay = shouldStayForeground()
+        val wantForeground = startInForegroundRequired || stay
+
+        // During song transitions (STATE_ENDED), network retry gaps (STATE_IDLE), or active resolution,
+        // keep our ongoing foreground notification pinned directly so Media3 cannot demote or remove it.
+        val inTransitionGap = isResolvingNext ||
+            isWaitingForNextResolve ||
+            p == null ||
+            p.currentMediaItem == null ||
+            p.playbackState == Player.STATE_ENDED ||
+            p.playbackState == Player.STATE_IDLE
+
+        if (wantForeground && inTransitionGap) {
             ensureForegroundNotification()
-        } else if (activeMedia) {
+            return
+        }
+
+        if (stay && hasReadyOrBufferingMedia(p)) {
             fallbackFgActive = false
         }
         try {
@@ -719,7 +800,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val exoPlayer = player
-        if (exoPlayer == null || (!exoPlayer.isPlaying && !isResolvingNext)) {
+        if (!shouldStayForeground() && (exoPlayer == null || !exoPlayer.isPlaying)) {
             stopSelf()
         }
         super.onTaskRemoved(rootIntent)

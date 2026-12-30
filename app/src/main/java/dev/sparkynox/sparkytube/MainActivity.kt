@@ -149,11 +149,16 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     private fun onNetworkTrouble(videoId: String) {
         retryVideoId = videoId
+        val curTitle = mediaController?.mediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() } ?: nav.watchTitle
+        dev.sparkynox.sparkytube.player.PlaybackService.setKeepAlive(true)
         mediaController?.let { c ->
             if (c.duration > 0 && controllerVideoId == videoId) dev.sparkynox.sparkytube.history.WatchHistoryStore.savePosition(this, videoId, c.currentPosition, c.duration)
         }
         if (!networkUp()) {
             netRetryCount = 0
+            dev.sparkynox.sparkytube.player.LoadingNotification.show(
+                this, curTitle, videoId = videoId, statusOverride = "Connection lost · Waiting…",
+            )
             showRetryBar("Connection lost", true)
             waitForNetwork()
             return
@@ -161,6 +166,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         netRetryCount++
         if (netRetryCount <= 4) {
             dev.sparkynox.sparkytube.logs.LogRecorder.i("Player", "slow connection, retry $netRetryCount of 4 on the same video")
+            dev.sparkynox.sparkytube.player.LoadingNotification.show(
+                this, curTitle, videoId = videoId, statusOverride = "Slow connection · Retrying ($netRetryCount/4)…",
+            )
             showRetryBar("Slow connection, trying again ($netRetryCount/4)", false)
             pollHandler.postDelayed({
                 if (retryVideoId != videoId) return@postDelayed
@@ -175,6 +183,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             }, 1500L * netRetryCount)
         } else {
             netRetryCount = 0
+            dev.sparkynox.sparkytube.player.LoadingNotification.show(
+                this, curTitle, videoId = videoId, statusOverride = "Couldn't load · Tap to retry",
+            )
             showRetryBar("Couldn't load this video", true)
         }
     }
@@ -384,6 +395,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     // the video really finished: remember nothing, then move on to whatever is next
     private fun handleVideoEnd() {
         emitPluginEvent("videoend", "{}")
+        // Pin foreground immediately before bogus-end retry, playlist lookup, or autoplay resolve runs.
+        dev.sparkynox.sparkytube.player.PlaybackService.setResolvingNext(true)
         if (handledBogusEnd()) return
         // watched to the end, nothing left to resume
         lastResolvedVideoId?.let { dev.sparkynox.sparkytube.history.WatchHistoryStore.clearPosition(this@MainActivity, it) }
@@ -647,6 +660,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                     override fun onPlaybackStateChanged(playbackState: Int) {
                         qualityAuto.onBufferingChanged(playbackState == Player.STATE_BUFFERING)
                         if (playbackState == Player.STATE_READY) {
+                            dev.sparkynox.sparkytube.player.PlaybackService.pendingTitle = ""
+                            dev.sparkynox.sparkytube.player.PlaybackService.pendingStatus = ""
+                            dev.sparkynox.sparkytube.player.PlaybackService.setKeepAlive(true)
                             dev.sparkynox.sparkytube.player.PlaybackService.setResolvingNext(false)
                             dev.sparkynox.sparkytube.player.LoadingNotification.clearPendingUpdate()
                             netRetryCount = 0
@@ -2853,6 +2869,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             // a playlist or mix in the queue: start it from its first video
             if (next?.playlistId != null) {
                 advancePendingAt = android.os.SystemClock.elapsedRealtime()
+                dev.sparkynox.sparkytube.player.PlaybackService.setResolvingNext(true)
+                dev.sparkynox.sparkytube.player.LoadingNotification.show(this, next.title, isNext = true)
                 nav.userQueue.remove(next)
                 lifecycleScope.launch {
                     val first = dev.sparkynox.sparkytube.homefeed.InnerTubeClient.fetchPlaylistStart(next.playlistId)
@@ -2873,6 +2891,13 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 return
             }
             val playlistId = nav.watchPlaylistId
+            dev.sparkynox.sparkytube.player.PlaybackService.setResolvingNext(true)
+            dev.sparkynox.sparkytube.player.LoadingNotification.show(
+                this,
+                mediaController?.mediaMetadata?.title?.toString().orEmpty().ifBlank { "Finding next video…" },
+                videoId = id,
+                isNext = true,
+            )
             lifecycleScope.launch {
                 val info = dev.sparkynox.sparkytube.homefeed.InnerTubeClient.fetchWatch(id, playlistId)
                 val n = info.related.firstOrNull { it.videoId != null && it.videoId != id }
@@ -3944,6 +3969,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     ) {
         playStartedAt = android.os.SystemClock.elapsedRealtime()
         isAudioOnlyStream = audioOnly
+        dev.sparkynox.sparkytube.player.PlaybackService.setKeepAlive(true)
         dev.sparkynox.sparkytube.player.PlaybackService.cancelPendingSwitch()
         dev.sparkynox.sparkytube.player.PlaybackService.isWaitingForNextResolve = false
         dev.sparkynox.sparkytube.player.LoadingNotification.clearPendingUpdate()
@@ -5308,8 +5334,12 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             if (myGeneration == resolveGeneration && viaNav && nav.watchId != videoId) {
                 // closed while it was extracting: close means close, nothing starts on screen afterwards
                 dev.sparkynox.sparkytube.logs.LogRecorder.d("Player", "closed during extraction, dropping $videoId")
-                dev.sparkynox.sparkytube.player.PlaybackService.setResolvingNext(false)
-                dev.sparkynox.sparkytube.player.LoadingNotification.cancel(this@MainActivity)
+                if (!isNativePlaybackActive) {
+                    dev.sparkynox.sparkytube.player.PlaybackService.stopSession()
+                    dev.sparkynox.sparkytube.player.LoadingNotification.cancel(this@MainActivity)
+                } else {
+                    dev.sparkynox.sparkytube.player.PlaybackService.setResolvingNext(false)
+                }
                 return@launch
             }
 
@@ -5324,7 +5354,18 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
             if (resolved == null) {
                 dev.sparkynox.sparkytube.player.PlaybackService.setResolvingNext(false)
-                dev.sparkynox.sparkytube.player.LoadingNotification.cancel(this@MainActivity)
+                // Keep foreground notification pinned so slow networks / failed resolves don't kill Music Mode in the background.
+                if (isMusicModeActive || isAdvancing || !networkUp()) {
+                    dev.sparkynox.sparkytube.player.PlaybackService.setKeepAlive(true)
+                    dev.sparkynox.sparkytube.player.LoadingNotification.show(
+                        this@MainActivity,
+                        fallbackTitle.ifBlank { "SparkyTube" },
+                        videoId = videoId,
+                        statusOverride = if (!networkUp()) "Connection lost · Waiting…" else "Couldn't load · Tap to retry",
+                    )
+                } else {
+                    dev.sparkynox.sparkytube.player.LoadingNotification.cancel(this@MainActivity)
+                }
                 // Extraction failed. YouTube's own player is permanently
                 // blocked from loading real stream data (googlevideo.com is
                 // always blocked in AdBlockEngine), so there's no silent
@@ -5701,7 +5742,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             }
         }
         dev.sparkynox.sparkytube.player.PlaybackService.cancelPendingSwitch()
-        dev.sparkynox.sparkytube.player.PlaybackService.setResolvingNext(false)
+        dev.sparkynox.sparkytube.player.PlaybackService.stopSession()
         dev.sparkynox.sparkytube.player.LoadingNotification.cancel(this)
         musicRevealFallbackRunnable?.let { pollHandler.removeCallbacks(it) }
         musicRevealFallbackRunnable = null

@@ -25,11 +25,12 @@ object LoadingNotification {
     private val CHANNEL = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID
     private val seq = AtomicInteger(0)
 
-    fun show(ctx: Context, title: String, videoId: String? = null, isNext: Boolean = false) {
+    fun show(ctx: Context, title: String, videoId: String? = null, isNext: Boolean = false, statusOverride: String? = null) {
         val mySeq = seq.incrementAndGet()
         val app = ctx.applicationContext
         val cleanTitle = title.ifBlank { if (isNext) "Loading next video…" else "SparkyTube" }
-        val status = if (isNext) "Up next · Loading…" else "Loading…"
+        val status = statusOverride?.takeIf { it.isNotBlank() } ?: if (isNext) "Up next · Loading…" else "Loading…"
+        PlaybackService.notePendingNotification(cleanTitle, status)
         post(app, cleanTitle, status, artwork = null)
 
         if (!videoId.isNullOrBlank()) {
@@ -80,8 +81,6 @@ object LoadingNotification {
                 .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setContentIntent(open)
-                // Generous safety net only if the process dies mid-resolve; Media3 replaces this ID with no timeout.
-                .setTimeoutAfter(180_000)
                 .build()
             nm.notify(ID, n)
         } catch (_: SecurityException) {
