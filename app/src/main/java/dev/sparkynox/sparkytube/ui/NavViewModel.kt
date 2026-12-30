@@ -73,6 +73,7 @@ class NavViewModel : ViewModel() {
         pages.clear(); channels.clear(); tab = Tab.HOME
         subs.reset()
         subChannels = emptyList(); subChannelsLoaded = false
+        InnerTubeClient.clearSubChannelsCache()
         shorts = emptyList()
         closeShorts()
     }

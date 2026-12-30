@@ -109,13 +109,20 @@ object LazyLunoResolver {
         val mine = java.util.concurrent.FutureTask { resolveNow(ctx, videoId, clients) }
         val running = inFlight.putIfAbsent(key, mine)
         if (running == null) {
-            try { mine.run() } finally { inFlight.remove(key, mine) }
+            if (clients == "AGE") {
+                // Run off-thread so the timeout actually fires instead of hanging 24s+ synchronously in QuickJS.
+                racePool.execute {
+                    try { mine.run() } finally { inFlight.remove(key, mine) }
+                }
+            } else {
+                try { mine.run() } finally { inFlight.remove(key, mine) }
+            }
         }
         return try {
             val task = running ?: mine
-            if (clients == "AGE") task.get(18L, java.util.concurrent.TimeUnit.SECONDS) else task.get()
+            if (clients == "AGE") task.get(10L, java.util.concurrent.TimeUnit.SECONDS) else task.get()
         } catch (e: java.util.concurrent.TimeoutException) {
-            LogRecorder.w(TAG, "resolve($videoId, $clients) timed out after 18s, moving to fallback")
+            LogRecorder.w(TAG, "resolve($videoId, $clients) timed out after 10s, moving to fallback")
             null
         } catch (_: Exception) { null }
     }
@@ -471,7 +478,8 @@ object LazyLunoResolver {
         // Rank direct clients by per-network health (plus RemoteConfig order/disabled overrides).
         val baseOrder = if (remoteOrder.isNotEmpty()) remoteOrder else RACE_CLIENTS
         val rankedDirect = ClientHealth.rank(ctx, baseOrder, remoteDisabled)
-        val fast = if (rankedDirect.isNotEmpty()) race(ctx, videoId, rankedDirect, isCancelled = isCancelled) else null
+        val lateQueue = java.util.concurrent.LinkedBlockingQueue<Pair<String, List<StreamExtractor.ResolvedStream>>>()
+        val fast = if (rankedDirect.isNotEmpty()) race(ctx, videoId, rankedDirect, isCancelled = isCancelled, sharedOut = lateQueue) else null
         if (fast != null) {
             // Don't waste slow-network bandwidth warming BotGuard WebView right as playback begins.
             if (!isCancelled() && !slowNet) PoTokenService.warm(ctx)
@@ -482,14 +490,49 @@ object LazyLunoResolver {
             return if (needMore) fast.copy(partial = true) else fast
         }
         if (isCancelled()) return null
-        // Direct clients failed (common when YouTube demands login + PO token on a bot-flagged IP).
-        // Signed-in users go straight to the account-bound PO token + TV/MWEB path instead of MWEB pot=0.
+        // Direct clients didn't finish within the fast deadline (often busy solving WEB_EMBEDDED_PLAYER JS).
+        // Race signed-in rescue against the still-running direct calls so whichever succeeds first wins immediately!
         if (!isSignedInRefused(videoId)) {
             if (isCancelled()) return null
-            rescueSignedIn(ctx, videoId)?.let {
-                if (isCancelled()) return null
-                val checked = StreamProbe.verifyOrPromoteMuxed(it)
-                if (checked.stream != null) return checked.stream
+            val hasCookie = activeCookie().isNotEmpty()
+            if (hasCookie && !isSignedInTried(videoId) && !inFlight.containsKey("$videoId|AGE")) {
+                val combined = java.util.concurrent.LinkedBlockingQueue<Pair<String, List<StreamExtractor.ResolvedStream>>>()
+                // Drain any direct result that arrived right after race() returned
+                while (true) {
+                    val already = lateQueue.poll() ?: break
+                    combined.put(already)
+                }
+                val directAlive = java.util.concurrent.atomic.AtomicBoolean(true)
+                racePool.execute {
+                    while (directAlive.get() && !isCancelled()) {
+                        val item = try { lateQueue.poll(250, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: Exception) { null }
+                        if (item != null) combined.put(item)
+                    }
+                }
+                racePool.execute {
+                    val res = try {
+                        rescueSignedIn(ctx, videoId)?.let {
+                            if (isCancelled()) null else StreamProbe.verifyOrPromoteMuxed(it).stream
+                        }
+                    } catch (_: Throwable) { null }
+                    combined.put("AGE" to (if (res != null) listOf(res) else emptyList()))
+                }
+                val rescueDeadline = System.currentTimeMillis() + if (slowNet) 12_000L else 10_000L
+                var ageDone = false
+                try {
+                    while (!isCancelled() && System.currentTimeMillis() < rescueDeadline) {
+                        val wait = minOf(rescueDeadline - System.currentTimeMillis(), 250L)
+                        if (wait <= 0) break
+                        val got = combined.poll(wait, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
+                        if (got.first == "AGE") ageDone = true
+                        if (got.second.isNotEmpty()) {
+                            return got.second[0]
+                        }
+                        if (ageDone && isSignedInTried(videoId)) break
+                    }
+                } finally {
+                    directAlive.set(false)
+                }
             }
             if (isSignedInTried(videoId)) return null
         }
@@ -521,14 +564,22 @@ object LazyLunoResolver {
         clients: List<String>,
         requireHls: Boolean = false,
         isCancelled: () -> Boolean = { false },
+        sharedOut: java.util.concurrent.LinkedBlockingQueue<Pair<String, List<StreamExtractor.ResolvedStream>>>? = null,
     ): StreamExtractor.ResolvedStream? {
         if (isCancelled()) return null
         // the queue can't hold null, so every answer (also "nothing") travels as a pair with a list
         val done = java.util.concurrent.LinkedBlockingQueue<Pair<String, List<StreamExtractor.ResolvedStream>>>()
+        val winnerTaken = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun emit(pair: Pair<String, List<StreamExtractor.ResolvedStream>>) {
+            done.put(pair)
+            if (pair.second.isNotEmpty() && !winnerTaken.get()) {
+                sharedOut?.put(pair)
+            }
+        }
         clients.forEach { c ->
             racePool.execute {
                 if (isCancelled()) {
-                    done.put(c to emptyList())
+                    emit(c to emptyList())
                     return@execute
                 }
                 val t0 = System.currentTimeMillis()
@@ -538,16 +589,16 @@ object LazyLunoResolver {
                     if (!isCancelled()) {
                         LogRecorder.d(TAG, "race $c returned null in $resolveMs ms ($videoId): ${lastErrorMessage ?: "empty"}")
                     }
-                    done.put(c to emptyList())
+                    emit(c to emptyList())
                     return@execute
                 }
                 if (isCancelled()) {
-                    done.put(c to emptyList())
+                    emit(c to emptyList())
                     return@execute
                 }
                 if (requireHls || r.isHls || r.isLive) {
                     ClientHealth.recordOk(ctx, c, resolveMs)
-                    done.put(c to listOf(r))
+                    emit(c to listOf(r))
                     return@execute
                 }
                 val p0 = System.currentTimeMillis()
@@ -556,12 +607,12 @@ object LazyLunoResolver {
                 if (check.stream != null) {
                     ClientHealth.recordOk(ctx, c, resolveMs + probeMs)
                     if (probeMs > 400) LogRecorder.d(TAG, "probe ok for $c in $probeMs ms ($videoId)")
-                    done.put(c to listOf(check.stream))
+                    emit(c to listOf(check.stream))
                 } else {
                     val badClient = check.refusedClient ?: c
                     ClientHealth.recordRefused(ctx, badClient, check.refusedCode)
                     LogRecorder.i(TAG, "probe rejected $badClient (HTTP ${check.refusedCode}) in $probeMs ms for $videoId, trying next client")
-                    done.put(c to emptyList())
+                    emit(c to emptyList())
                 }
             }
         }
@@ -575,10 +626,17 @@ object LazyLunoResolver {
             val (_, r) = item
             left--
             if (r.isEmpty()) continue
-            if (!requireHls || r[0].isHls) return r[0]
+            if (!requireHls || r[0].isHls) {
+                winnerTaken.set(true)
+                return r[0]
+            }
             if (nonHls == null) nonHls = r[0]
         }
-        return if (isCancelled()) null else nonHls
+        if (nonHls != null && !isCancelled()) {
+            winnerTaken.set(true)
+            return nonHls
+        }
+        return null
     }
 
     // last try for a logged in user: the signed in clients with a fresh PO token, the same path age-restricted videos use

@@ -1,5 +1,35 @@
 # SparkyTube Changelog
 
+# v3.0 (build 23)
+
+## Plugins & Channel BlackList
+
+- **Channel BlackList DEX Plugin (Default ON + Store):** Built-in native DEX plugin bundled in `assets/default_plugins/` with custom icon and `Plugins → Store` entry (`Settings → Player → Block Channel`). Shows **Blocked vs Available (Subscribed & Normal)** counts, channel **Name**, **`@handle`**, and circular avatar images. Hides blocked channels and their videos across Home/Feeds and Search, with instant **Unhide** and manual `+ @Handle` blocking.
+- **Expanded DEX Plugin Hooks (`PluginHooks`):**
+  - Section-targeted `PluginSetting` rows (`"player"`, `"appearance"`, `"privacy"`, `"cleanup"`, `"downloads"`, `"overlays"`, `"youtube"`, `"app"`, `"update"`, `"experimental"`, `"plugin_settings"`).
+  - Binary-safe `@JvmStatic` cross-ClassLoader SAM helpers (`addActionSetting`, `addToggleSetting`, `addInfoSetting`, `addChannelFilter`) avoiding `kotlin.Function*` clashes inside `PluginClassLoader`.
+  - `SearchTransformer` (`SearchHit.Channel` now carries `handle`), `WatchInfoTransformer`, and universal `ChannelPredicate` filters across feeds, shorts, posts, Up Next, and Search.
+  - Persistent `ChannelEntry` directory (`knownChannels`, `subscribedChannels`, `normalChannels`, `refreshSubscribedChannelsAsync`).
+  - Reactive `dataRevision` / `notifyDataChanged()` for live Compose UI updates.
+  - Wired `watch_below_player`, `settings_top`, and `library_top` UI slots, `comments`/`shorts` feature flags, and `UiText` keys (`search_placeholder`, `library_title`, `shorts_title`, `settings_title`).
+  - Automatic bundled default plugin installer (`NativePlugins.installBundledDefaults`) that respects user removal.
+
+## Extractors, Downloads & Playback
+
+- **Background NewPipe Extraction for LazyAria Downloads:** When a video is resolved via a LazyAria server, on-device **NewPipe** runs quietly in the background to populate direct video + audio download links (`resolveNewPipeOnly`) with zero extra load on LazyAria servers.
+- **LazyLuno Speed & Contention Fixes:** Fixed synchronous bypass of the `AGE` timeout in `LazyLunoResolver.inFlight` (`10s` cap enforced off-thread), raced late-arriving direct/`WEB_EMBEDDED_PLAYER` results against `rescueSignedIn` instead of discarding them and waiting sequentially, and deduplicated concurrent `FEchannels` requests (preventing 3× 1.75 MB downloads on app startup).
+- **Strict Fallback Chain & Slow-Network Mode:** Enforces `LazyLuno → LazyAria Backups → NewPipe → Error` before showing errors, with single `144p`/`360p` start on slow links and deferred upgrade once stable.
+- **RemoteConfig LazyAria Overrides:** Dynamic backup server list updates via ed25519-signed `remote_config.json`.
+
+## Fullscreen, Privacy & Stability
+
+- **Always Ignore Notch in Fullscreen:** Sets `LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` (Android 11+) / `SHORT_EDGES` (Android 9–10) across native fullscreen, WebView fullscreen, PiP return, and focus changes so video fills the entire physical screen while `displayCutoutPadding()` keeps controls clear of the cutout.
+- **Fullscreen Left-Side `↓` Button Fix:** Tapping `↓` in fullscreen now cleanly exits back to the normal portrait Watch screen instead of dropping to Home Feed in landscape.
+- **Full Incognito Mode Isolation + Quick Actions Toggle:** Isolates cookies, auth, history, likes, dislikes, subscriptions, comments, stats, and session restore, with a quick toggle in Quick Actions.
+- **PlaybackService Crash Fix:** Fixed `ForegroundServiceDidNotStartInTimeException` when idle, empty, or resolving.
+- **Seamless Quality Switch Fix:** Fixed video frame freeze on quality switch (`forceRebind = true`) and stopped repeated fake ~20s Auto Quality Switch toasts.
+- **InnerTube History Seeding Fix:** Restricted playback tracking seeds strictly to authenticated web/TV clients.
+
 # v2.9 (build 22)
 
 ## UI/UX & Personalization

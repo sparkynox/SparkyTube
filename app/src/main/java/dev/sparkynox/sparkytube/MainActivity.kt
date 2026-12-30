@@ -276,6 +276,13 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private var currentAudioTracks: List<StreamExtractor.AudioTrackOption> = emptyList()
     private var currentDownloadAudios: List<StreamExtractor.DownloadAudioOption> = emptyList()
     private var currentAudioTrackLabel: String = ""
+    // When LazyAria resolves playback, NewPipe runs in the background to populate direct download links without server load.
+    private var currentFromLazyAria: Boolean = false
+    private var bgDownloadExtractJob: kotlinx.coroutines.Job? = null
+    private var downloadForVideoId: String? = null
+    private var downloadQualitiesOverride: List<StreamExtractor.QualityOption> = emptyList()
+    private var downloadAudiosOverride: List<StreamExtractor.DownloadAudioOption> = emptyList()
+    private var downloadOpenWhenReady: Boolean = false
 
     // Tracks which video ID we've already fired a pre-cache request for, so
     // we don't call prefetch() repeatedly every poll tick for the same
@@ -1937,11 +1944,75 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
      * qualities that will just fail with the same explanation.
      */
     private fun showDownloadQualityPicker() {
+        val vid = lastResolvedVideoId
         val title = mediaController?.mediaMetadata?.title?.toString() ?: "video"
-        val audios = currentDownloadAudios
+        val useNpOverride = vid != null && downloadForVideoId == vid && downloadQualitiesOverride.isNotEmpty()
+        if (currentFromLazyAria && vid != null && !useNpOverride) {
+            if (bgDownloadExtractJob?.isActive == true) {
+                downloadOpenWhenReady = true
+                android.widget.Toast.makeText(this, "Preparing download links via NewPipe…", android.widget.Toast.LENGTH_SHORT).show()
+                return
+            }
+            if (dev.sparkynox.sparkytube.plugins.api.PluginHooks.isBuiltInEnabled(dev.sparkynox.sparkytube.plugins.api.PluginHooks.EXTRACTOR_NEWPIPE)) {
+                android.widget.Toast.makeText(this, "Fetching download links via NewPipe…", android.widget.Toast.LENGTH_SHORT).show()
+                startBackgroundNewPipeForDownload(vid, openWhenDone = true)
+                return
+            }
+        }
+        val qualities = if (useNpOverride) downloadQualitiesOverride else currentQualities
+        val audios = if (useNpOverride && downloadAudiosOverride.isNotEmpty()) downloadAudiosOverride else currentDownloadAudios
         dev.sparkynox.sparkytube.player.PlayerDialogs.showDownloadQualityPicker(
-            this, currentQualities, audios, title, lastResolvedVideoId,
-        ) { showAudioDownloadPicker(title, lastResolvedVideoId, audios) }
+            this, qualities, audios, title, vid,
+        ) { showAudioDownloadPicker(title, vid, audios) }
+    }
+
+    private fun startBackgroundNewPipeForDownload(videoId: String, openWhenDone: Boolean = false) {
+        if (!dev.sparkynox.sparkytube.plugins.api.PluginHooks.isBuiltInEnabled(dev.sparkynox.sparkytube.plugins.api.PluginHooks.EXTRACTOR_NEWPIPE)) return
+        if (downloadForVideoId == videoId && downloadQualitiesOverride.isNotEmpty()) {
+            if (openWhenDone) showDownloadQualityPicker()
+            return
+        }
+        if (bgDownloadExtractJob?.isActive == true && downloadForVideoId == videoId) {
+            if (openWhenDone) downloadOpenWhenReady = true
+            return
+        }
+        bgDownloadExtractJob?.cancel()
+        downloadForVideoId = videoId
+        downloadQualitiesOverride = emptyList()
+        downloadAudiosOverride = emptyList()
+        downloadOpenWhenReady = openWhenDone
+        dev.sparkynox.sparkytube.logs.LogRecorder.i("Download", "LazyAria video: starting background NewPipe extraction for downloads ($videoId)")
+        bgDownloadExtractJob = lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val np = try {
+                StreamExtractor.resolveNewPipeOnly(videoId)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                if (lastResolvedVideoId != videoId || !isNativePlaybackActive) return@withContext
+                val shouldOpen = downloadOpenWhenReady
+                downloadOpenWhenReady = false
+                if (np != null && np.availableQualities.isNotEmpty()) {
+                    downloadForVideoId = videoId
+                    downloadQualitiesOverride = np.availableQualities
+                    downloadAudiosOverride = np.downloadAudios
+                    StreamExtractor.cacheResolved(videoId, np)
+                    dev.sparkynox.sparkytube.logs.LogRecorder.i(
+                        "Download", "background NewPipe ready for $videoId (${np.availableQualities.size} qualities, ${np.downloadAudios.size} audios)"
+                    )
+                    if (shouldOpen) showDownloadQualityPicker()
+                } else if (shouldOpen) {
+                    // Fallback to whatever qualities are currently on the player if NewPipe couldn't extract.
+                    val title = mediaController?.mediaMetadata?.title?.toString() ?: "video"
+                    val audios = currentDownloadAudios
+                    dev.sparkynox.sparkytube.player.PlayerDialogs.showDownloadQualityPicker(
+                        this@MainActivity, currentQualities, audios, title, videoId,
+                    ) { showAudioDownloadPicker(title, videoId, audios) }
+                }
+            }
+        }
     }
 
     // ---- plugin events + the snapshot plugins read through video.info() ----
@@ -5296,6 +5367,13 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             userPickedQuality = false
             qualityAuto.reset()
             pendingUpgrade = null
+            bgDownloadExtractJob?.cancel()
+            bgDownloadExtractJob = null
+            currentFromLazyAria = resolved.fromLazyAria
+            downloadForVideoId = null
+            downloadQualitiesOverride = emptyList()
+            downloadAudiosOverride = emptyList()
+            downloadOpenWhenReady = false
             currentDurationMs = resolved.durationSeconds * 1000L
             currentQualities = resolved.availableQualities
             dev.sparkynox.sparkytube.telemetry.Telemetry.video(this@MainActivity, resolved.title, resolved.durationSeconds)
@@ -5388,6 +5466,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             nav.saveLastSession(savedPosition, durMs, isMusicModeActive, isMiniPlayerActive)
             ensurePlayerContainerMatchesState()
             binding.exoPlayerView.visibility = View.VISIBLE
+            if (resolved.fromLazyAria && !resolved.isLive) {
+                startBackgroundNewPipeForDownload(videoId, openWhenDone = false)
+            }
             // Defer background ladder/NewPipe upgrades until the first frame renders (or 4s fallback)
             // and wait for a stable network before extracting extra qualities on slow links.
             if (resolved.partial) {
@@ -5637,6 +5718,13 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         isAudioOnlyStream = false
         isNativePlaybackActive = false
         lastResolvedVideoId = null
+        bgDownloadExtractJob?.cancel()
+        bgDownloadExtractJob = null
+        currentFromLazyAria = false
+        downloadForVideoId = null
+        downloadQualitiesOverride = emptyList()
+        downloadAudiosOverride = emptyList()
+        downloadOpenWhenReady = false
         currentQualities = emptyList()
         currentDownloadAudios = emptyList()
         currentAudioTracks = emptyList()

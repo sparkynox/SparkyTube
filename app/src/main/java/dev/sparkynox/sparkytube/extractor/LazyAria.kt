@@ -165,6 +165,7 @@ object LazyAria {
                 defaultAudioUrl = pick.audioUrl,
                 defaultQualityLabel = pick.label,
                 description = json.optString("description", ""),
+                fromLazyAria = true,
             )
         } catch (e: Exception) {
             // the server host stays out of the log, people share logs

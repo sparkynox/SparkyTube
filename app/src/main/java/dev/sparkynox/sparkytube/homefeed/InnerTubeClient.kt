@@ -513,8 +513,37 @@ object InnerTubeClient {
 
     data class ChannelItem(val id: String, val name: String, val avatar: String?, val handle: String? = null)
 
-    suspend fun fetchSubscribedChannels(): List<ChannelItem> = withContext(Dispatchers.IO) {
+    @Volatile private var subChannelsCache: List<ChannelItem> = emptyList()
+    @Volatile private var subChannelsCacheAtMs: Long = 0L
+    private val subChannelsLock = Any()
+    private var subChannelsInFlight: kotlinx.coroutines.CompletableDeferred<List<ChannelItem>>? = null
+
+    fun clearSubChannelsCache() {
+        subChannelsCache = emptyList()
+        subChannelsCacheAtMs = 0L
+    }
+
+    suspend fun fetchSubscribedChannels(force: Boolean = false): List<ChannelItem> = withContext(Dispatchers.IO) {
         if (!Session.loggedIn || dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return@withContext emptyList()
+        val now = System.currentTimeMillis()
+        if (!force && subChannelsCache.isNotEmpty() && now - subChannelsCacheAtMs < 60_000L) {
+            return@withContext subChannelsCache
+        }
+        val waitFor: kotlinx.coroutines.CompletableDeferred<List<ChannelItem>>?
+        val mine: kotlinx.coroutines.CompletableDeferred<List<ChannelItem>>?
+        synchronized(subChannelsLock) {
+            val existing = subChannelsInFlight
+            if (existing != null) {
+                waitFor = existing
+                mine = null
+            } else {
+                val created = kotlinx.coroutines.CompletableDeferred<List<ChannelItem>>()
+                subChannelsInFlight = created
+                waitFor = null
+                mine = created
+            }
+        }
+        if (waitFor != null) return@withContext waitFor.await()
         try {
             val root = post("browse", JSONObject().put("browseId", "FEchannels"))
             val out = LinkedHashMap<String, ChannelItem>()
@@ -541,22 +570,33 @@ object InnerTubeClient {
                 }
             }
             walk(root)
-            dev.sparkynox.sparkytube.plugins.api.PluginHooks.replaceSubscribedChannels(
-                out.values.map {
-                    dev.sparkynox.sparkytube.plugins.api.PluginHooks.ChannelEntry(
-                        id = it.id,
-                        name = it.name,
-                        handle = it.handle.orEmpty(),
-                        avatarUrl = it.avatar.orEmpty(),
-                        subscribed = true,
-                    )
-                },
-            )
-            LogRecorder.d(TAG, "subscribed channels: ${out.size}")
-            out.values.toList()
+            val result = out.values.toList()
+            if (result.isNotEmpty()) {
+                subChannelsCache = result
+                subChannelsCacheAtMs = System.currentTimeMillis()
+                dev.sparkynox.sparkytube.plugins.api.PluginHooks.replaceSubscribedChannels(
+                    result.map {
+                        dev.sparkynox.sparkytube.plugins.api.PluginHooks.ChannelEntry(
+                            id = it.id,
+                            name = it.name,
+                            handle = it.handle.orEmpty(),
+                            avatarUrl = it.avatar.orEmpty(),
+                            subscribed = true,
+                        )
+                    },
+                )
+            }
+            LogRecorder.d(TAG, "subscribed channels: ${result.size}")
+            mine!!.complete(result)
+            result
         } catch (e: Exception) {
             LogRecorder.w(TAG, "channel list failed: ${e.message}")
+            mine!!.complete(emptyList())
             emptyList()
+        } finally {
+            synchronized(subChannelsLock) {
+                if (subChannelsInFlight === mine) subChannelsInFlight = null
+            }
         }
     }
 

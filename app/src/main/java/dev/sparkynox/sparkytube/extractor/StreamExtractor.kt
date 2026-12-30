@@ -166,6 +166,20 @@ object StreamExtractor {
     /** Skips the cache and runs the whole NewPipe chain. Used to get a full quality list when a fast pass only had 360p. */
     suspend fun resolveFresh(videoId: String): ResolvedStream? = withContext(Dispatchers.IO) { doResolve(videoId) }
 
+    /** Runs ONLY on-device NewPipe extraction (zero server load). Used in the background when LazyAria resolved playback. */
+    suspend fun resolveNewPipeOnly(videoId: String): ResolvedStream? = withContext(Dispatchers.IO) {
+        if (newPipeBreaker.open) return@withContext null
+        val t0 = System.currentTimeMillis()
+        val res = tryNewPipe(videoId, maxAttempts = 2)
+        if (res != null) {
+            newPipeBreaker.ok()
+            xlog("NewPipe (download) ok in ${System.currentTimeMillis() - t0} ms ($videoId)")
+        } else {
+            xlog("NewPipe (download) failed after ${System.currentTimeMillis() - t0} ms ($videoId): $lastNewPipeError")
+        }
+        res
+    }
+
     fun cached(videoId: String): ResolvedStream? {
         val entry = cache[videoId] ?: return null
         return if (System.currentTimeMillis() - entry.first < CACHE_TTL_MS) {
@@ -733,6 +747,8 @@ object StreamExtractor {
         val downloadAudios: List<DownloadAudioOption> = emptyList(),
         // true when a fast first pass was returned and better qualities may still arrive (LazyLuno)
         val partial: Boolean = false,
+        // true when resolved via a LazyAria server so MainActivity can fetch direct NewPipe links in background for downloads
+        val fromLazyAria: Boolean = false,
     )
 
     data class QualityOption(

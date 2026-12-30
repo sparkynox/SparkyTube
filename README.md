@@ -75,7 +75,7 @@ Lightweight Compose UI · ExoPlayer (Media3) · C++ audio & filter engines · Pl
 
 ---
 
-## ✨ Features (v2.9)
+## ✨ Features (v3.0)
 
 - **Ad-free & cleaner feeds:** 60k+ ad/tracker domains + C++ filter engine, **SponsorBlock**, **DeArrow**, **AiSList** AI-slop filter, muted words, and hide Shorts / Music / Movies / Mixes / Live / Members-only / Comments
 - **Fast native playback:** Media3 ExoPlayer with HTTP/3 (Cronet), ranged chunking, **384 MB media cache** (`160 MB` in Lite mode), seamless quality switching (`2K`/`4K` labels), **Smart Auto** capped at `360p` (manual `480p`–`4K`), PiP, background play, sleep timer, and **true audio-only Music Mode**
