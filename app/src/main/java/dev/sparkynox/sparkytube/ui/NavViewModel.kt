@@ -289,12 +289,14 @@ class NavViewModel : ViewModel() {
         viewModelScope.launch {
             androidx.compose.runtime.snapshotFlow { userQueue.toList() }.collect { list ->
                 if (first) { first = false; return@collect }
+                if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return@collect
                 sp.edit().putString("items", listToJsonArray(list, 100).toString()).apply()
             }
         }
     }
 
     fun saveLastSession(positionMs: Long, durationMs: Long, musicMode: Boolean, isMini: Boolean) {
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return
         val sp = sessionPrefs ?: return
         val vid = watchId ?: return
         if (vid.isBlank()) return

@@ -15,6 +15,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 object IncognitoMode {
     private const val TAG = "Incognito"
+    const val BLOCKED_TOAST = "Disabled in Incognito mode"
 
     var enabled by mutableStateOf(false)
         private set
@@ -34,11 +35,11 @@ object IncognitoMode {
     fun set(on: Boolean) {
         if (enabled == on) return
         enabled = on
+        dev.sparkynox.sparkytube.history.WebViewHistoryFallback.cancel()
+        dev.sparkynox.sparkytube.history.InnerTubeHistory.clearSeeded()
         if (!on) {
             clearSessionData()
-            dev.sparkynox.sparkytube.history.WebViewHistoryFallback.cancel()
         } else {
-            dev.sparkynox.sparkytube.history.WebViewHistoryFallback.cancel()
             LogRecorder.i(TAG, "Incognito mode ON (session-only; real data untouched)")
         }
     }

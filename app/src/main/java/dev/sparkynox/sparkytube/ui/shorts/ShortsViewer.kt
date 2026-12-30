@@ -255,6 +255,10 @@ private fun ShortPage(
     // like from the button (toggles) or from a double tap (only ever likes, the heart pops either way)
     var heartTick by remember(id) { mutableIntStateOf(0) }
     fun setLike(wantLiked: Boolean) {
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+            Toast.makeText(ctx, dev.sparkynox.sparkytube.privacy.IncognitoMode.BLOCKED_TOAST, Toast.LENGTH_SHORT).show()
+            return
+        }
         if (!Session.loggedIn) {
             Toast.makeText(ctx, "Sign in first (Home tab)", Toast.LENGTH_SHORT).show()
             return

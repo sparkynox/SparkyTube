@@ -64,6 +64,10 @@ class CommentsState(
     val liked = mutableStateMapOf<String, Boolean>()
 
     fun like(c: Comment, onResult: (String) -> Unit) {
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+            onResult(dev.sparkynox.sparkytube.privacy.IncognitoMode.BLOCKED_TOAST)
+            return
+        }
         val act = c.likeAction
         if (!dev.sparkynox.sparkytube.auth.Session.loggedIn) { onResult("Sign in to like comments"); return }
         if (act == null) { onResult("Can't like this comment"); return }
@@ -75,6 +79,10 @@ class CommentsState(
     }
 
     fun post(text: String, reply: Comment?, onResult: (String) -> Unit) {
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+            onResult(dev.sparkynox.sparkytube.privacy.IncognitoMode.BLOCKED_TOAST)
+            return
+        }
         if (!dev.sparkynox.sparkytube.auth.Session.loggedIn) { onResult("Sign in to comment"); return }
         val params = if (reply != null) reply.replyParams else createParams
         if (params == null) { onResult(if (reply != null) "Can't reply to this comment" else "Comments are not available here"); return }

@@ -108,7 +108,7 @@ object InnerTubeClient {
             ?.optBoolean("loggedOut", false) == true
 
     private suspend fun load(request: (includeOnBehalfOfUser: Boolean) -> JSONObject): HomeFeedResult = withContext(Dispatchers.IO) {
-        val loggedIn = Session.loggedIn
+        val loggedIn = Session.loggedIn && !dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled
         try {
             var root = request(true)
             var serverLoggedOut = loggedIn && isServerLoggedOut(root)
@@ -146,7 +146,7 @@ object InnerTubeClient {
 
     /** Name and photo of the logged in account, null when logged out or on failure. */
     suspend fun fetchAccount(): AccountInfo? = withContext(Dispatchers.IO) {
-        if (!Session.loggedIn) return@withContext null
+        if (!Session.loggedIn || dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return@withContext null
         try {
             val root = post("account/account_menu", JSONObject())
             val h = findFirst(root, "activeAccountHeaderRenderer") ?: return@withContext null
@@ -414,7 +414,7 @@ object InnerTubeClient {
     // ---------- actions (need a signed in session)
 
     private suspend fun action(path: String, body: JSONObject): Boolean = withContext(Dispatchers.IO) {
-        if (!Session.loggedIn) return@withContext false
+        if (!Session.loggedIn || dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return@withContext false
         try {
             post(path, body)
             true
@@ -436,7 +436,7 @@ object InnerTubeClient {
     suspend fun dontRecommendChannel(token: String) = sendFeedback(token, "dont_recommend")
 
     private suspend fun sendFeedback(token: String, label: String): Boolean = withContext(Dispatchers.IO) {
-        if (!Session.loggedIn) return@withContext false
+        if (!Session.loggedIn || dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return@withContext false
         try {
             val body = JSONObject()
                 .put("feedbackTokens", JSONArray().put(token))
@@ -457,7 +457,7 @@ object InnerTubeClient {
     data class PlaylistOption(val id: String, val title: String, val hasVideo: Boolean)
 
     suspend fun fetchPlaylistsFor(videoId: String): List<PlaylistOption> = withContext(Dispatchers.IO) {
-        if (!Session.loggedIn) return@withContext emptyList()
+        if (!Session.loggedIn || dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return@withContext emptyList()
         try {
             val root = post("playlist/get_add_to_playlist", JSONObject().put("videoIds", JSONArray().put(videoId)).put("excludeWatchLater", false))
             val out = ArrayList<PlaylistOption>()
@@ -484,7 +484,7 @@ object InnerTubeClient {
     }
 
     suspend fun addToPlaylist(playlistId: String, videoId: String): Boolean = withContext(Dispatchers.IO) {
-        if (!Session.loggedIn) return@withContext false
+        if (!Session.loggedIn || dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return@withContext false
         try {
             val r = post(
                 "browse/edit_playlist",
@@ -506,7 +506,7 @@ object InnerTubeClient {
     data class ChannelItem(val id: String, val name: String, val avatar: String?)
 
     suspend fun fetchSubscribedChannels(): List<ChannelItem> = withContext(Dispatchers.IO) {
-        if (!Session.loggedIn) return@withContext emptyList()
+        if (!Session.loggedIn || dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return@withContext emptyList()
         try {
             val root = post("browse", JSONObject().put("browseId", "FEchannels"))
             val out = LinkedHashMap<String, ChannelItem>()
@@ -655,6 +655,7 @@ object InnerTubeClient {
         clientVersionOverride: String? = null,
         userAgentOverride: String? = null,
     ): JSONObject {
+        val incognito = dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled
         val clientVer = clientVersionOverride ?: Session.clientVersion ?: FALLBACK_CLIENT_VERSION
         val ua = userAgentOverride ?: UA
         val client = JSONObject()
@@ -662,11 +663,11 @@ object InnerTubeClient {
             .put("clientVersion", clientVer)
             .put("hl", "en")
             .put("gl", Locale.getDefault().country.ifBlank { "US" })
-        Session.visitorData?.let { client.put("visitorData", it) }
+        if (!incognito) Session.visitorData?.let { client.put("visitorData", it) }
 
         val ctx = JSONObject().put("client", client)
         // brand accounts: act as the account that was picked at login
-        if (includeOnBehalfOfUser && Session.loggedIn) Session.dataSyncId?.let { ctx.put("user", JSONObject().put("onBehalfOfUser", it)) }
+        if (!incognito && includeOnBehalfOfUser && Session.loggedIn) Session.dataSyncId?.let { ctx.put("user", JSONObject().put("onBehalfOfUser", it)) }
         body.put("context", ctx)
 
         val finalBody = dev.sparkynox.sparkytube.plugins.api.PluginHooks.interceptInnerTubeRequest(path, body, clientName)
@@ -680,9 +681,9 @@ object InnerTubeClient {
             .header("Referer", "$ORIGIN/")
             .header("X-YouTube-Client-Name", clientNameId)
             .header("X-YouTube-Client-Version", clientVer)
-        Session.visitorData?.let { rb.header("X-Goog-Visitor-Id", it) }
+        if (!incognito) Session.visitorData?.let { rb.header("X-Goog-Visitor-Id", it) }
 
-        val cookie = Session.cookie
+        val cookie = if (incognito) null else Session.cookie
         val sapisid = Session.sapisidOfCookie(cookie)
         if (cookie != null && sapisid != null) {
             rb.header("Cookie", cookie)
@@ -695,7 +696,7 @@ object InnerTubeClient {
             val text = r.body?.string() ?: ""
             val ms = SystemClock.elapsedRealtime() - t0
             if (!r.isSuccessful) {
-                LogRecorder.e(TAG, "$path -> HTTP ${r.code} in ${ms}ms (auth=${Session.loggedIn}) body=${text.take(300)}")
+                LogRecorder.e(TAG, "$path -> HTTP ${r.code} in ${ms}ms (auth=${!incognito && Session.loggedIn}) body=${text.take(300)}")
                 throw IOException("YouTube answered ${r.code}")
             }
             LogRecorder.d(TAG, "$path -> ${r.code} in ${ms}ms, ${text.length} bytes")
@@ -721,6 +722,7 @@ object InnerTubeClient {
         clientScreen: String? = null,
         poToken: String? = null,
     ): JSONObject {
+        val incognito = dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled
         val client = JSONObject()
             .put("clientName", clientName)
             .put("clientVersion", clientVersion)
@@ -728,13 +730,13 @@ object InnerTubeClient {
             .put("gl", Locale.getDefault().country.ifBlank { "US" })
         for ((k, v) in extraClientFields) client.put(k, v)
         if (!clientScreen.isNullOrBlank()) client.put("clientScreen", clientScreen)
-        Session.visitorData?.let { client.put("visitorData", it) }
+        if (!incognito) Session.visitorData?.let { client.put("visitorData", it) }
 
         val ctx = JSONObject().put("client", client)
         if (!embedUrl.isNullOrBlank()) {
             ctx.put("thirdParty", JSONObject().put("embedUrl", embedUrl))
         }
-        if (Session.loggedIn) Session.dataSyncId?.let { ctx.put("user", JSONObject().put("onBehalfOfUser", it)) }
+        if (!incognito && Session.loggedIn) Session.dataSyncId?.let { ctx.put("user", JSONObject().put("onBehalfOfUser", it)) }
         body.put("context", ctx)
         if (!poToken.isNullOrBlank()) {
             body.put("serviceIntegrityDimensions", JSONObject().put("poToken", poToken))
@@ -753,9 +755,9 @@ object InnerTubeClient {
             .header("Referer", "$ORIGIN/")
             .header("X-YouTube-Client-Name", clientNameId)
             .header("X-YouTube-Client-Version", clientVersion)
-        Session.visitorData?.let { rb.header("X-Goog-Visitor-Id", it) }
+        if (!incognito) Session.visitorData?.let { rb.header("X-Goog-Visitor-Id", it) }
 
-        val cookie = Session.cookie
+        val cookie = if (incognito) null else Session.cookie
         val sapisid = Session.sapisidOfCookie(cookie)
         if (cookie != null && sapisid != null) {
             rb.header("Cookie", cookie)
@@ -768,7 +770,7 @@ object InnerTubeClient {
             val text = r.body?.string() ?: ""
             val ms = SystemClock.elapsedRealtime() - t0
             if (!r.isSuccessful) {
-                LogRecorder.e(TAG, "$path ($clientName) -> HTTP ${r.code} in ${ms}ms (auth=${Session.loggedIn}) body=${text.take(220)}")
+                LogRecorder.e(TAG, "$path ($clientName) -> HTTP ${r.code} in ${ms}ms (auth=${!incognito && Session.loggedIn}) body=${text.take(220)}")
                 throw IOException("YouTube answered ${r.code}")
             }
             LogRecorder.d(TAG, "$path ($clientName) -> ${r.code} in ${ms}ms, ${text.length} bytes")
@@ -779,11 +781,12 @@ object InnerTubeClient {
     /** Plain GET with the signed in session attached. Returns the HTTP code, -1 on a network error. */
     internal fun rawGet(url: String, userAgentOverride: String? = null): Int {
         return try {
+            val incognito = dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled
             val rb = Request.Builder().url(url).get()
                 .header("User-Agent", userAgentOverride ?: UA)
                 .header("Origin", ORIGIN)
                 .header("Referer", "$ORIGIN/")
-            val cookie = Session.cookie
+            val cookie = if (incognito) null else Session.cookie
             val sapisid = Session.sapisidOfCookie(cookie)
             if (cookie != null && sapisid != null) {
                 rb.header("Cookie", cookie)

@@ -29,7 +29,7 @@ object StatsStore {
     )
 
     fun addSponsorSkip(ctx: Context, durationMs: Long) {
-        if (durationMs <= 0L) return
+        if (durationMs <= 0L || dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return
         val sp = p(ctx)
         sp.edit()
             .putLong("sb_skipped_ms", sp.getLong("sb_skipped_ms", 0L) + durationMs)
@@ -40,7 +40,7 @@ object StatsStore {
     @Volatile private var lastSyncedAdBlocks = 0
 
     fun addAdsBlocked(ctx: Context, delta: Long) {
-        if (delta <= 0L) return
+        if (delta <= 0L || dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return
         val sp = p(ctx)
         sp.edit()
             .putLong("ads_blocked_count", sp.getLong("ads_blocked_count", 0L) + delta)
@@ -50,6 +50,11 @@ object StatsStore {
     /** Atomically persists only newly blocked requests since the last sync (prevents double-counting). */
     @Synchronized
     fun syncAdsBlocked(ctx: Context, currentSessionTotal: Int) {
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+            // Advance baseline so ads blocked during Incognito aren't flushed into stats afterwards.
+            lastSyncedAdBlocks = currentSessionTotal.coerceAtLeast(lastSyncedAdBlocks)
+            return
+        }
         val delta = currentSessionTotal - lastSyncedAdBlocks
         if (delta > 0) {
             addAdsBlocked(ctx, delta.toLong())
@@ -58,7 +63,7 @@ object StatsStore {
     }
 
     fun add(ctx: Context, videoId: String, title: String, channel: String, ms: Long, music: Boolean) {
-        if (ms <= 0) return
+        if (ms <= 0 || dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return
         val sp = p(ctx)
         val ed = sp.edit()
         ed.putLong("total", sp.getLong("total", 0) + ms)

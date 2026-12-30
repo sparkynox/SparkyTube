@@ -91,12 +91,17 @@ object LazyLunoResolver {
         if (liveIds.size > 200) synchronized(liveIds) { liveIds.remove(liveIds.first()) }
     }
 
+    private fun activeCookie(): String =
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) ""
+        else runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com") }.getOrNull().orEmpty()
+
     /** Called on tap of a known 18+ card so BotGuard mints the account-bound PO token while the watch page opens. */
     fun prewarmAge(ctx: Context, videoId: String) {
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return
         val appCtx = ctx.applicationContext
         racePool.execute {
             try {
-                val cookie = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com") }.getOrNull().orEmpty()
+                val cookie = activeCookie()
                 if (cookie.isEmpty()) return@execute
                 val accountId = dev.sparkynox.sparkytube.auth.Session.dataSyncId?.substringBefore("||")?.takeIf { it.isNotBlank() }
                 PoTokenService.forVideo(appCtx, videoId, accountId)
@@ -130,7 +135,7 @@ object LazyLunoResolver {
         }
         val t0 = System.currentTimeMillis()
         // the logged-in YouTube session, only used by LazyLuno's auth fallback
-        val cookie = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com") }.getOrNull().orEmpty()
+        val cookie = activeCookie()
         // a video that already showed an age gate goes straight to the signed in clients
         val known18 = dev.sparkynox.sparkytube.history.AgeRestrictedStore.has(ctx, videoId)
         val useClients = if (clients.isEmpty() && known18 && cookie.isNotEmpty()) "AGE" else clients
@@ -551,7 +556,7 @@ object LazyLunoResolver {
     // last try for a logged in user: the signed in clients with a fresh PO token, the same path age-restricted videos use
     private fun rescueSignedIn(ctx: Context, videoId: String): StreamExtractor.ResolvedStream? {
         if (isSignedInTried(videoId) || inFlight.containsKey("$videoId|AGE")) return null
-        val cookie = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com") }.getOrNull().orEmpty()
+        val cookie = activeCookie()
         if (cookie.isEmpty()) return null
         LogRecorder.i(TAG, "rescue: signed in clients with PO token for $videoId")
         return resolve(ctx, videoId, "AGE")
@@ -567,7 +572,7 @@ object LazyLunoResolver {
         val base = fastStreams.remove(videoId) ?: return null
         if (isRefused(videoId)) return null
         val vd = visitorFor(ctx)
-        val cookie = runCatching { CookieManager.getInstance().getCookie("https://www.youtube.com") }.getOrNull().orEmpty()
+        val cookie = activeCookie()
         val country = Locale.getDefault().country.ifBlank { "US" }
         val t0 = System.currentTimeMillis()
         val upgradeList = ClientHealth.rank(ctx, UPGRADE_CLIENTS, remoteDisabled)

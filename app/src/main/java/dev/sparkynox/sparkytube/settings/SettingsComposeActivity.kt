@@ -295,7 +295,7 @@ class SettingsComposeActivity : AppCompatActivity() {
             Section("privacy", "Privacy", "shield", "Incognito, app lock, panic lock", listOf(
                 toggle(
                     "incognito", "Incognito mode", "shield",
-                    "No watch/search history or telemetry saved. Auto-resets on restart without deleting real data.",
+                    "Anonymous mode: blocks history, likes, subs, comments, playlists, stats & telemetry. Auto-resets on restart.",
                     { dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled },
                     { on ->
                         dev.sparkynox.sparkytube.privacy.IncognitoMode.set(on)

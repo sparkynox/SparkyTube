@@ -167,6 +167,7 @@ object CommentsApi {
     private fun ok(root: JSONObject): Boolean = !root.has("error") && root.optBoolean("success", true)
 
     suspend fun like(action: String): Boolean = withContext(Dispatchers.IO) {
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return@withContext false
         try {
             ok(InnerTubeClient.post("comment/perform_comment_action", JSONObject().put("actions", JSONArray().put(action))))
         } catch (e: Exception) { LogRecorder.w(TAG, "like failed: ${e.message}"); false }
@@ -174,6 +175,7 @@ object CommentsApi {
 
     /** New top level comment (params from the header) or a reply (params from the comment). */
     suspend fun create(params: String, text: String, reply: Boolean): Boolean = withContext(Dispatchers.IO) {
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return@withContext false
         try {
             val body = JSONObject().put("commentText", text)
             if (reply) body.put("createReplyParams", params) else body.put("createCommentParams", params)

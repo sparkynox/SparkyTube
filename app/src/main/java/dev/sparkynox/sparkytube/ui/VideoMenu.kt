@@ -75,6 +75,10 @@ fun VideoMenuSheet(
 
     fun toast(s: String) = Toast.makeText(ctx, s, Toast.LENGTH_SHORT).show()
     fun needLogin(): Boolean {
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+            toast(dev.sparkynox.sparkytube.privacy.IncognitoMode.BLOCKED_TOAST)
+            return true
+        }
         if (Session.loggedIn) return false
         toast("Sign in first (Home tab)")
         return true
@@ -191,9 +195,10 @@ fun VideoMenuSheet(
                 MenuRow(Icons.Filled.Clear, "Not interested") {
                     HiddenVideos.hideVideo(ctx, id)
                     val token = item.feedbackToken
-                    if (token != null && Session.loggedIn) {
+                    val sendAuth = Session.loggedIn && !dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled
+                    if (token != null && sendAuth) {
                         AppScope.scope.launch { InnerTubeClient.notInterested(token) }
-                    } else if (Session.loggedIn) {
+                    } else if (sendAuth) {
                         dev.sparkynox.sparkytube.logs.LogRecorder.w("Feed", "not interested: no feedbackToken for $id (hidden locally)")
                     }
                     toast("Hidden from your feed")
@@ -204,9 +209,10 @@ fun VideoMenuSheet(
                 MenuRow(Icons.Filled.Clear, "Don't recommend channel") {
                     HiddenVideos.hideChannel(ctx, item.channelId.orEmpty(), item.channelName)
                     val token = item.dontRecommendToken
-                    if (token != null && Session.loggedIn) {
+                    val sendAuth = Session.loggedIn && !dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled
+                    if (token != null && sendAuth) {
                         AppScope.scope.launch { InnerTubeClient.dontRecommendChannel(token) }
-                    } else if (Session.loggedIn) {
+                    } else if (sendAuth) {
                         dev.sparkynox.sparkytube.logs.LogRecorder.w("Feed", "don't recommend: no token for ${item.channelId ?: item.channelName} (hidden locally)")
                     }
                     toast("Channel hidden from your feed")
@@ -219,7 +225,7 @@ fun VideoMenuSheet(
                     if (item.channelId != null || item.channelName.isNotBlank()) {
                         HiddenVideos.hideChannel(ctx, item.channelId.orEmpty(), item.channelName)
                     }
-                    if (Session.loggedIn) {
+                    if (Session.loggedIn && !dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
                         item.feedbackToken?.let { t -> AppScope.scope.launch { InnerTubeClient.notInterested(t) } }
                         item.dontRecommendToken?.let { t -> AppScope.scope.launch { InnerTubeClient.dontRecommendChannel(t) } }
                     }

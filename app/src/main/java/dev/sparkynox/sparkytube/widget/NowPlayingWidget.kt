@@ -44,6 +44,11 @@ class NowPlayingWidget : AppWidgetProvider() {
     }
 
     private fun like(context: Context, pending: PendingResult) {
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+            Toast.makeText(context, dev.sparkynox.sparkytube.privacy.IncognitoMode.BLOCKED_TOAST, Toast.LENGTH_SHORT).show()
+            pending.finish()
+            return
+        }
         val id = videoIdOf(PlaybackService.currentPlayer?.mediaMetadata?.artworkUri)
         if (id == null || !Session.loggedIn) {
             Toast.makeText(context, if (id == null) "Nothing is playing" else "Sign in first (open SparkyTube)", Toast.LENGTH_SHORT).show()

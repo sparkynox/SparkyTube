@@ -221,7 +221,9 @@ private fun Header(
             }
 
             val onSub: () -> Unit = {
-                if (!loggedIn && !Session.loggedIn) {
+                if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+                    Toast.makeText(ctx, dev.sparkynox.sparkytube.privacy.IncognitoMode.BLOCKED_TOAST, Toast.LENGTH_SHORT).show()
+                } else if (!loggedIn && !Session.loggedIn) {
                     Toast.makeText(ctx, "Sign in first (Home tab)", Toast.LENGTH_SHORT).show()
                     onLogin()
                 } else {

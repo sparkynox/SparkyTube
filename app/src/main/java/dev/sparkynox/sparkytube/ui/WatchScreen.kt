@@ -115,6 +115,10 @@ fun WatchScreen(
     val inSubList = info?.channelId?.let { id -> nav.subChannels.any { it.id == id } } ?: false
     val subscribed = info?.channelId?.let { nav.subscribedOverrides[it] } ?: ((info?.subscribed ?: false) || inSubList)
     fun needLogin(): Boolean {
+        if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+            Toast.makeText(ctx, dev.sparkynox.sparkytube.privacy.IncognitoMode.BLOCKED_TOAST, Toast.LENGTH_SHORT).show()
+            return true
+        }
         if (Session.loggedIn) return false
         Toast.makeText(ctx, "Sign in first (Home tab)", Toast.LENGTH_SHORT).show()
         return true
