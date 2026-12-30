@@ -22,12 +22,16 @@ class QualityAutoSwitcher {
     var lastDowngradeAt: Long = 0L
     var stableFastSinceMs: Long = 0L
     var stableCandidateRes: Int = 0
+    private var upgradeBlockedUntilMs: Long = 0L
+    private var upgradeFailCount: Int = 0
 
     fun reset() {
         bufferingSinceMs = 0L
         lastDowngradeAt = 0L
         stableFastSinceMs = 0L
         stableCandidateRes = 0
+        upgradeBlockedUntilMs = 0L
+        upgradeFailCount = 0
     }
 
     fun onBufferingChanged(isBuffering: Boolean) {
@@ -44,8 +48,22 @@ class QualityAutoSwitcher {
         bufferingSinceMs = atMs
     }
 
-    fun noteSmartFailure() {
-        lastSwitchAt = SystemClock.elapsedRealtime()
+    fun noteSmartFailure(isUpgrade: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        lastSwitchAt = now
+        stableFastSinceMs = 0L
+        stableCandidateRes = 0
+        if (isUpgrade) {
+            upgradeFailCount++
+            upgradeBlockedUntilMs = now + minOf(60_000L * upgradeFailCount, 180_000L)
+        }
+    }
+
+    fun noteSmartSuccess(isUpgrade: Boolean = false) {
+        if (isUpgrade) {
+            upgradeFailCount = 0
+            upgradeBlockedUntilMs = 0L
+        }
     }
 
     fun noteUpgradeDowngrade() {
@@ -104,12 +122,8 @@ class QualityAutoSwitcher {
         stableCandidateRes = 0
         bufferingSinceMs = now
         LogRecorder.i("SmartAuto", "downgrade ${cur.label} -> ${next.label} (stalled=${stalledMs}ms, speed=${bps / 1024} KB/s)")
+        // Toast is emitted by MainActivity only after the switch actually succeeds.
         applyQuality(nextIdx, true)
-        Toast.makeText(
-            context,
-            "Switched to ${StreamExtractor.formatQualityLabel(next.label, next.resolutionValue)} (slow network)",
-            Toast.LENGTH_SHORT,
-        ).show()
     }
 
     fun maybeUpgrade(
@@ -126,7 +140,8 @@ class QualityAutoSwitcher {
     ) {
         if (!SettingsPrefs.isAutoQualitySwitchEnabled(context) ||
             userPickedQuality || !isNativePlaybackActive || isLiveStream || isResolving ||
-            SettingsPrefs.isDataSaverEnabled(context)
+            SettingsPrefs.isDataSaverEnabled(context) ||
+            PlaybackService.isSeamlessBlocked()
         ) {
             stableFastSinceMs = 0L
             stableCandidateRes = 0
@@ -141,6 +156,7 @@ class QualityAutoSwitcher {
         if (qualities.size <= 1) return
 
         val now = SystemClock.elapsedRealtime()
+        if (now < upgradeBlockedUntilMs) return
         if (now - lastSwitchAt < 10_000L) return
         if (lastDowngradeAt > 0L && now - lastDowngradeAt < 30_000L) return
 
@@ -198,11 +214,7 @@ class QualityAutoSwitcher {
         stableFastSinceMs = 0L
         stableCandidateRes = 0
         LogRecorder.i("SmartAuto", "upgrade ${cur.label} -> ${next.label} (stable=${stableMs}ms, speed=${bps / 1024} KB/s)")
+        // Toast is emitted by MainActivity only after the switch actually succeeds.
         applyQuality(nextIdx, true)
-        Toast.makeText(
-            context,
-            "Switched to ${StreamExtractor.formatQualityLabel(next.label, next.resolutionValue)}",
-            Toast.LENGTH_SHORT,
-        ).show()
     }
 }

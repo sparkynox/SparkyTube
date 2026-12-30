@@ -101,6 +101,8 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        fun isSeamlessBlocked(): Boolean = dualDecoderBlocked
+
         // set by MainActivity so PlayerView rebinds cleanly onto the newly promoted ExoPlayer instance
         var onPlayerSwapped: (() -> Unit)? = null
 

@@ -3239,7 +3239,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         }
     }
 
-    private class Shortcut(val label: String, val icon: Int, val active: Boolean = false, val run: () -> Unit)
+    private class Shortcut(val label: String, val icon: Int, val run: () -> Unit, val active: Boolean = false)
 
     // quick-access grid instead of a plain popup, jumps straight into settings pages
     // so nobody has to dig through Settings. toggles (ad block etc) stay out on purpose
@@ -3258,15 +3258,16 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         items += Shortcut(
             label = if (incognitoOn) "Incognito ON" else "Incognito",
             icon = android.R.drawable.ic_lock_lock,
+            run = {
+                val next = dev.sparkynox.sparkytube.privacy.IncognitoMode.toggle()
+                android.widget.Toast.makeText(
+                    this,
+                    if (next) "Incognito mode ON (auto-resets on restart)" else "Incognito mode OFF (session cleared)",
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            },
             active = incognitoOn,
-        ) {
-            val next = dev.sparkynox.sparkytube.privacy.IncognitoMode.toggle()
-            android.widget.Toast.makeText(
-                this,
-                if (next) "Incognito mode ON (auto-resets on restart)" else "Incognito mode OFF (session cleared)",
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
-        }
+        )
         items += Shortcut("Downloads", R.drawable.ic_download) {
             startActivity(Intent(this, dev.sparkynox.sparkytube.download.DownloadsActivity::class.java))
         }
@@ -3291,7 +3292,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         items += Shortcut("About", R.drawable.ic_about) { showAboutDialog() }
         items += Shortcut("Support", android.R.drawable.btn_star_big_off) { showSupportDialog() }
 
-        overflowItems = items.map { dev.sparkynox.sparkytube.ui.OverflowItem(it.label, it.icon, it.active, it.run) }
+        overflowItems = items.map { dev.sparkynox.sparkytube.ui.OverflowItem(it.label, it.icon, it.run, it.active) }
     }
 
 
@@ -3519,7 +3520,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 if (!fromSmartAuto) {
                     android.widget.Toast.makeText(this@MainActivity, "Couldn't switch to $displayLabel (kept current quality)", android.widget.Toast.LENGTH_SHORT).show()
                 } else {
-                    qualityAuto.noteSmartFailure()
+                    qualityAuto.noteSmartFailure(isUpgrade = false)
                 }
                 return@launch
             }
@@ -3535,6 +3536,10 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 videoId = targetVideoId,
                 audioOnly = audioOnly,
             )
+            if (fromSmartAuto && !audioOnly) {
+                qualityAuto.noteSmartSuccess(isUpgrade = false)
+                android.widget.Toast.makeText(this@MainActivity, "Switched to $displayLabel (slow network)", android.widget.Toast.LENGTH_SHORT).show()
+            }
             onSwitchedCb?.invoke()
         }
     }
@@ -3599,6 +3604,11 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 videoId = targetVideoId,
                 audioOnly = false,
             )
+            if (fromSmartAuto) {
+                qualityAuto.noteSmartSuccess(isUpgrade = isAutoUpgrade)
+                val msg = if (isAutoUpgrade) "Switched to $displayLabel" else "Switched to $displayLabel (slow network)"
+                android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
+            }
             return
         }
 
@@ -3622,6 +3632,10 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 consecutivePlayerErrorCount = 0
                 if (!fromSmartAuto) {
                     android.widget.Toast.makeText(this, "Now playing $displayLabel", android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    qualityAuto.noteSmartSuccess(isUpgrade = isAutoUpgrade)
+                    val msg = if (isAutoUpgrade) "Switched to $displayLabel" else "Switched to $displayLabel (slow network)"
+                    android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
                 }
             },
             onFallback = {
@@ -3637,7 +3651,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 if (!fromSmartAuto) {
                     android.widget.Toast.makeText(this, "Couldn't switch to $displayLabel (kept current quality)", android.widget.Toast.LENGTH_SHORT).show()
                 } else {
-                    qualityAuto.noteSmartFailure()
+                    qualityAuto.noteSmartFailure(isUpgrade = isAutoUpgrade)
                 }
             },
         )

@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import dev.sparkynox.sparkytube.R
 
-class OverflowItem(val label: String, val icon: Int, val active: Boolean = false, val run: () -> Unit)
+class OverflowItem(val label: String, val icon: Int, val run: () -> Unit, val active: Boolean = false)
 
 // painterResource only takes vectors and bitmaps; some of the menu icons are framework selectors and crashed it.
 // an ImageView takes whatever drawable it is
