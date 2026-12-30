@@ -2023,11 +2023,34 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         card.visibility = View.VISIBLE
     }
 
+    // Ignore camera notches/cutouts in fullscreen so video renders across the entire physical display.
+    private fun applyDisplayCutoutMode(fullscreen: Boolean) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            val lp = window.attributes
+            val desired = when {
+                fullscreen && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R ->
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                fullscreen ->
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                else ->
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
+            if (lp.layoutInDisplayCutoutMode != desired) {
+                lp.layoutInDisplayCutoutMode = desired
+                window.attributes = lp
+            }
+        }
+    }
+
     // status bar (time) and navigation buttons stay hidden while the player is fullscreen
     private fun hideSystemBarsInFullscreen() {
         if (!isPlayerFullscreen) return
-        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
-            .hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        applyDisplayCutoutMode(true)
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior =
+            androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
     }
 
     // The player changes place (mini bar, watch page, fullscreen): it goes back to normal size and normal speed. A zoom (2x double
@@ -2083,7 +2106,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
 
         if (isPlayerFullscreen) {
+            params.width = android.widget.FrameLayout.LayoutParams.MATCH_PARENT
             params.height = android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+            applyDisplayCutoutMode(true)
             androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
             insetsController.systemBarsBehavior =
                 androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -2095,7 +2120,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             updateFullscreenLetterbox()
         } else {
             isPlayerLocked = false
+            params.width = android.widget.FrameLayout.LayoutParams.MATCH_PARENT
             params.height = (220 * resources.displayMetrics.density).toInt()
+            applyDisplayCutoutMode(false)
             androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, true)
             insetsController.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
             requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -4142,6 +4169,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 binding.bottomNav.visibility = View.GONE
 
                 val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                applyDisplayCutoutMode(true)
                 androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
                 insetsController.systemBarsBehavior =
                     androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -4157,6 +4185,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 binding.bottomNav.visibility = View.VISIBLE
 
                 val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+                applyDisplayCutoutMode(false)
                 androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, true)
                 insetsController.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
                 requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -4734,8 +4763,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     // and the video was moved without any animation. Now they take the same animated path as the swipe.
     private fun minimizePlayer() {
         when {
-            nav.watchVisible && !isPlayerFullscreen -> minimizeWithAnimation()
-            nav.watchVisible -> leaveWatch()
+            isPlayerFullscreen -> toggleFullscreenPlayer()
+            nav.watchVisible -> minimizeWithAnimation()
             else -> enterMiniPlayerMode()
         }
     }
@@ -5905,12 +5934,17 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             applyVideoTransform()
             binding.downloadStatusCard.visibility = View.GONE
         } else if (isPlayerFullscreen) {
+            lp.width = android.widget.FrameLayout.LayoutParams.MATCH_PARENT
             lp.height = android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+            applyDisplayCutoutMode(true)
+            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
             applyFullscreenResizeMode()
             insets.hide(bars)
         } else {
+            lp.width = android.widget.FrameLayout.LayoutParams.MATCH_PARENT
             lp.height = (220 * resources.displayMetrics.density).toInt()
             view.resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+            applyDisplayCutoutMode(false)
             androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, true)
             insets.show(bars)
         }

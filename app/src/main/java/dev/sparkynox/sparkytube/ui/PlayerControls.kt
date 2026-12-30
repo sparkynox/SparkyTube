@@ -6,6 +6,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -219,11 +220,19 @@ fun PlayerControls(h: PlayerControlsHost) {
 
         // top row
         Row(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+            Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                .then(if (h.isFullscreen()) Modifier.displayCutoutPadding() else Modifier)
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            RoundButton(onClick = poke(h.onMinimize)) { Icon(Icons.Filled.KeyboardArrowDown, "Minimize", tint = Color.White) }
+            RoundButton(onClick = poke(h.onMinimize)) {
+                Icon(
+                    Icons.Filled.KeyboardArrowDown,
+                    if (h.isFullscreen()) "Exit fullscreen" else "Minimize",
+                    tint = Color.White,
+                )
+            }
             Text(
                 h.title(), Modifier.weight(1f).padding(horizontal = 4.dp),
                 color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
@@ -313,7 +322,9 @@ fun PlayerControls(h: PlayerControlsHost) {
 
         // bottom controls: optional chapter label + custom fullscreen overlay pills + seek bar row
         if (vis.visible) androidx.compose.foundation.layout.Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .then(if (h.isFullscreen()) Modifier.displayCutoutPadding() else Modifier)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
             val showPills = h.isFullscreen() && (
                 uiPrefs.overlayLoop || uiPrefs.overlayMute || uiPrefs.overlayLock ||
