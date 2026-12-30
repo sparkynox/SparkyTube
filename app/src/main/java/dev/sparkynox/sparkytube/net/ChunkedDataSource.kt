@@ -14,8 +14,14 @@ import java.io.IOException
 // speed, which is why long videos sit on the spinner. asking for the file in small
 // range= pieces (same thing yt-dlp does) keeps it at full speed.
 @UnstableApi
-class ChunkedDataSource(private val upstream: DataSource) : DataSource {
+class ChunkedDataSource(
+    private val upstream: DataSource,
+    private val fallbackFactory: (() -> DataSource)? = null,
+) : DataSource {
 
+    private var activeUpstream: DataSource = upstream
+    private var usingFallback = false
+    private val listeners = ArrayList<TransferListener>()
     private var spec: DataSpec? = null
     private var passthrough = false
     private var pos = 0L
@@ -29,15 +35,19 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
     private var chunkAt = 0L
 
     override fun addTransferListener(transferListener: TransferListener) {
+        listeners += transferListener
         upstream.addTransferListener(transferListener)
+        if (activeUpstream !== upstream) activeUpstream.addTransferListener(transferListener)
     }
 
     override fun open(dataSpec: DataSpec): Long {
         if (upstreamNeedsClose) {
-            runCatching { upstream.close() }
+            runCatching { activeUpstream.close() }
             upstreamNeedsClose = false
             chunkOpen = false
         }
+        activeUpstream = upstream
+        usingFallback = false
         val dataSpec = withClientUa(dataSpec)
         spec = dataSpec
         counter = 0
@@ -82,35 +92,61 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
         })
     }
 
+    private fun logRefusal(s: DataSpec, code: Int, via: String) {
+        val u = s.uri
+        val cParam = u.getQueryParameter("c")
+        val ua = s.httpRequestHeaders.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: "default"
+        dev.sparkynox.sparkytube.logs.LogRecorder.w("GVideo",
+            "HTTP $code c=$cParam itag=${u.getQueryParameter("itag")} " +
+                "pot=${u.getQueryParameter("pot")?.length ?: 0} n=${u.getQueryParameter("n")} " +
+                "sig=${u.getQueryParameter("sig") != null} ratebypass=${u.getQueryParameter("ratebypass")} " +
+                "via=$via ua=${ua.take(40)}")
+        if (code in intArrayOf(403, 410, 429) && !cParam.isNullOrBlank()) {
+            onGoogleVideoRefused?.invoke(cParam, code)
+        }
+    }
+
     // a refusal from googlevideo goes to the log with what the url carried, the status alone says too little
     private fun openUp(s: DataSpec): Long {
         // DefaultDataSource assigns its internal delegate before calling delegate.open(), so a failed open
         // leaves it "open" unless we always close it in the catch path (otherwise the next open throws IllegalStateException).
         if (upstreamNeedsClose) {
-            runCatching { upstream.close() }
+            runCatching { activeUpstream.close() }
             upstreamNeedsClose = false
         }
         upstreamNeedsClose = true
         try {
-            return upstream.open(s)
+            return activeUpstream.open(s)
         } catch (e: androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
-            runCatching { upstream.close() }
+            runCatching { activeUpstream.close() }
             upstreamNeedsClose = false
             val u = s.uri
-            if (u.host?.endsWith("googlevideo.com") == true) {
+            val isGv = u.host?.endsWith("googlevideo.com") == true
+            if (isGv && e.responseCode in intArrayOf(403, 410, 429) && fallbackFactory != null && !usingFallback) {
                 val cParam = u.getQueryParameter("c")
-                val ua = s.httpRequestHeaders.entries.firstOrNull { it.key.equals("User-Agent", true) }?.value ?: "default"
-                dev.sparkynox.sparkytube.logs.LogRecorder.w("GVideo",
-                    "HTTP ${e.responseCode} c=$cParam itag=${u.getQueryParameter("itag")} " +
-                        "pot=${u.getQueryParameter("pot")?.length ?: 0} n=${u.getQueryParameter("n")} " +
-                        "sig=${u.getQueryParameter("sig") != null} ratebypass=${u.getQueryParameter("ratebypass")} ua=${ua.take(40)}")
-                if (e.responseCode in intArrayOf(403, 410, 429) && !cParam.isNullOrBlank()) {
-                    onGoogleVideoRefused?.invoke(cParam, e.responseCode)
+                dev.sparkynox.sparkytube.logs.LogRecorder.i("GVideo", "HTTP ${e.responseCode} on c=$cParam via Cronet, retrying via OkHttp")
+                val fb = fallbackFactory.invoke()
+                listeners.forEach { fb.addTransferListener(it) }
+                activeUpstream = fb
+                usingFallback = true
+                upstreamNeedsClose = true
+                try {
+                    return activeUpstream.open(s)
+                } catch (e2: androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+                    runCatching { activeUpstream.close() }
+                    upstreamNeedsClose = false
+                    logRefusal(s, e2.responseCode, "okhttp")
+                    throw e2
+                } catch (t2: Throwable) {
+                    runCatching { activeUpstream.close() }
+                    upstreamNeedsClose = false
+                    throw t2
                 }
             }
+            if (isGv) logRefusal(s, e.responseCode, if (usingFallback) "okhttp" else "primary")
             throw e
         } catch (t: Throwable) {
-            runCatching { upstream.close() }
+            runCatching { activeUpstream.close() }
             upstreamNeedsClose = false
             throw t
         }
@@ -138,7 +174,7 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        if (passthrough) return upstream.read(buffer, offset, length)
+        if (passthrough) return activeUpstream.read(buffer, offset, length)
         if (length == 0) return 0
         if (pos >= end) return C.RESULT_END_OF_INPUT
         if (pos >= chunkEnd) {
@@ -149,7 +185,7 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
         }
         val want = minOf(length.toLong(), chunkEnd - pos).toInt()
         var n = try {
-            upstream.read(buffer, offset, want)
+            activeUpstream.read(buffer, offset, want)
         } catch (e: IOException) {
             if (Thread.currentThread().isInterrupted) throw e
             C.RESULT_END_OF_INPUT
@@ -157,7 +193,7 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
         if (n == C.RESULT_END_OF_INPUT) {
             // dropped mid chunk: ask again once from the same byte
             reopen()
-            n = upstream.read(buffer, offset, minOf(length.toLong(), chunkEnd - pos).toInt())
+            n = activeUpstream.read(buffer, offset, minOf(length.toLong(), chunkEnd - pos).toInt())
             if (n == C.RESULT_END_OF_INPUT) throw IOException("chunk ended early at $pos of $chunkEnd")
         }
         pos += n
@@ -165,23 +201,25 @@ class ChunkedDataSource(private val upstream: DataSource) : DataSource {
     }
 
     private fun reopen() {
-        runCatching { upstream.close() }
+        runCatching { activeUpstream.close() }
         upstreamNeedsClose = false
         chunkOpen = false
         openChunk()
     }
 
-    override fun getUri(): Uri? = if (passthrough) upstream.uri else spec?.uri
+    override fun getUri(): Uri? = if (passthrough) activeUpstream.uri else spec?.uri
 
-    override fun getResponseHeaders(): Map<String, List<String>> = upstream.responseHeaders
+    override fun getResponseHeaders(): Map<String, List<String>> = activeUpstream.responseHeaders
 
     override fun close() {
         try {
-            if (passthrough || chunkOpen || upstreamNeedsClose) runCatching { upstream.close() }
+            if (passthrough || chunkOpen || upstreamNeedsClose) runCatching { activeUpstream.close() }
         } finally {
             upstreamNeedsClose = false
             chunkOpen = false
             passthrough = false
+            activeUpstream = upstream
+            usingFallback = false
             spec = null
         }
     }

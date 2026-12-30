@@ -1,5 +1,16 @@
 # SparkyTube Changelog
 
+# v3.0.1 HotFix (build 24)
+
+## Playback Speed & Reliability Fixes
+
+- **Cronet → OkHttp Fallback on `googlevideo` HTTP 403:** When Cronet returns HTTP 403/410/429 on a `googlevideo.com` stream that passed `StreamProbe`, `ChunkedDataSource` now retries once over OkHttp using the exact client `User-Agent` (without generic `setUserAgent` override).
+- **Stopped Re-Resolve Error Storms:** `MainActivity` now stops the failing `MediaItem` before retrying and ignores duplicate `onPlayerError` events while the same video is already resolving, preventing wasted parallel calls and discarded `LazyAria` wins.
+- **Smart Muxed Rescue:** Skips rescuing adaptive HTTP 403/410/429 failures with a muxed stream from the exact same refused InnerTube client.
+- **In-Flight `resolveWithFallback()` Deduplication:** Concurrent callers for the same video now share one `LazyLuno → LazyAria → NewPipe` chain instead of hammering backup servers in parallel.
+- **Faster LazyLuno & LazyAria Failover:** Passes cached non-blocking `visitorData` on signed-in direct calls (e.g. `ANDROID_VR` resolves in ~0.7s instead of falling back to `WEB_EMBEDDED_PLAYER`), deduplicates concurrent `StreamProbe` GETs, fixes `ClientHealth` actual-client attribution, logs rescue probe rejections, syncs `setClientUaOverrides()` for Panel client overrides, tightens `AGE` rescue timeout to `8s`, and caps `LazyAria` timeouts (`5s`/`10s`/`12s` + remaining budget).
+- **Music Mode Background Autoplay Fix:** Keeps `PlaybackService` foreground pinned across `STATE_ENDED`, `STATE_IDLE`, buffering, resolving, and slow network transitions so background playback never drops after one song.
+
 # v3.0 (build 23)
 
 ## Plugins & Channel BlackList

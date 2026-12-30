@@ -220,8 +220,13 @@ object NetCache {
     /** disk cached, used for progressive/adaptive files */
     fun cachedFactory(context: Context): DataSource.Factory {
         init(context)
-        val net = networkFactory(context.applicationContext)
-        val chunked = DataSource.Factory { ChunkedDataSource(net.createDataSource()) }
+        val appCtx = context.applicationContext
+        val net = networkFactory(appCtx)
+        // Plain OkHttp fallback (no generic setUserAgent) so Cronet 403s on googlevideo retry once with exact client UA over TCP/H2.
+        val gvOkHttp = if (cronetEngine() != null) OkHttpDataSource.Factory(client) else null
+        val chunked = DataSource.Factory {
+            ChunkedDataSource(net.createDataSource(), gvOkHttp?.let { f -> { f.createDataSource() } })
+        }
         val c = getCache() ?: return chunked
         return CacheDataSource.Factory()
             .setCache(c)

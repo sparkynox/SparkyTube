@@ -6,6 +6,7 @@ import dev.sparkynox.sparkytube.logs.LogRecorder
 import dev.sparkynox.sparkytube.settings.SettingsPrefs
 import org.json.JSONObject
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 // LazyLuno (beta) -> ResolvedStream. the json comes from lazyluno_jni.cpp
 object LazyLunoResolver {
@@ -120,9 +121,9 @@ object LazyLunoResolver {
         }
         return try {
             val task = running ?: mine
-            if (clients == "AGE") task.get(10L, java.util.concurrent.TimeUnit.SECONDS) else task.get()
+            if (clients == "AGE") task.get(8L, java.util.concurrent.TimeUnit.SECONDS) else task.get()
         } catch (e: java.util.concurrent.TimeoutException) {
-            LogRecorder.w(TAG, "resolve($videoId, $clients) timed out after 10s, moving to fallback")
+            LogRecorder.w(TAG, "resolve($videoId, $clients) timed out after 8s, moving to fallback")
             null
         } catch (_: Exception) { null }
     }
@@ -755,13 +756,41 @@ object LazyLunoResolver {
         return result.copy(description = first.description)
     }
 
+    private val fallbackScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+    )
+    private val fallbackInFlight = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<StreamExtractor.ResolvedStream?>>()
+
     /**
      * Strict fallback chain: LazyLuno -> LazyAria backups -> NewPipe.
      * Never surfaces a LazyLuno slow-network/timeout error early; lastErrorMessage is only populated
-     * once every enabled extractor has failed.
+     * once every enabled extractor has failed. Concurrent callers for the same video share one chain.
      */
     suspend fun resolveWithFallback(ctx: Context, videoId: String): StreamExtractor.ResolvedStream? {
-        appContext = ctx.applicationContext
+        val appCtx = ctx.applicationContext
+        appContext = appCtx
+        StreamExtractor.cached(videoId)?.let { return it }
+        fallbackInFlight[videoId]?.let { existing ->
+            if (existing.isActive) return existing.await()
+        }
+        val created = kotlinx.coroutines.CompletableDeferred<StreamExtractor.ResolvedStream?>()
+        val existing = fallbackInFlight.putIfAbsent(videoId, created)
+        if (existing != null) {
+            return existing.await()
+        }
+        fallbackScope.launch {
+            try {
+                created.complete(runFallbackChain(appCtx, videoId))
+            } catch (t: Throwable) {
+                created.completeExceptionally(t)
+            } finally {
+                fallbackInFlight.remove(videoId, created)
+            }
+        }
+        return created.await()
+    }
+
+    private suspend fun runFallbackChain(ctx: Context, videoId: String): StreamExtractor.ResolvedStream? {
         StreamExtractor.cached(videoId)?.let { return it }
         val hooks = dev.sparkynox.sparkytube.plugins.api.PluginHooks
         val t0 = android.os.SystemClock.elapsedRealtime()

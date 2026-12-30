@@ -125,6 +125,18 @@ object PanelClient {
             if (overrides != null && overrides.length() > 0 && !RemoteConfig.signedOverridesActive) {
                 // Signed RemoteConfig remains authoritative when it supplies overrides.
                 LazyLunoConfig.updateOverrides(overrides.toString())
+                val uaMap = HashMap<String, String>()
+                for (k in overrides.keys()) {
+                    val ua = overrides.optJSONObject(k)?.optString("userAgent")?.trim().orEmpty()
+                    if (ua.isNotEmpty()) {
+                        uaMap[k.uppercase()] = ua
+                        when (k.uppercase()) {
+                            "ANDROID_APP" -> uaMap["ANDROID"] = ua
+                            "TV_EMBEDDED" -> uaMap["TVHTML5_SIMPLY_EMBEDDED_PLAYER"] = ua
+                        }
+                    }
+                }
+                setClientUaOverrides(uaMap)
                 LogRecorder.i(TAG, "applied ${overrides.length()} panel client overrides")
             }
         } catch (e: Exception) {

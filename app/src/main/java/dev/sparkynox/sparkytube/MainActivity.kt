@@ -262,6 +262,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private var lastErroredVideoId: String? = null
     private var muxedRescueTriedForId: String? = null
     private var isResolving = false
+    private var activeResolveVideoId: String? = null
     private var musicRevealFallbackRunnable: Runnable? = null
     private val qualityAuto = dev.sparkynox.sparkytube.player.QualityAutoSwitcher()
     private var userPickedQuality = false
@@ -784,9 +785,18 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                             }
                         }
 
+                        // Ignore duplicate retries from a dying MediaItem while we are already re-resolving this video;
+                        // otherwise resolveGeneration keeps bumping and throws away working LazyAria/NewPipe results.
+                        if (failedVideoId != null && isResolving && activeResolveVideoId == failedVideoId) {
+                            mediaController?.stop()
+                            return
+                        }
+
                         if (failedVideoId != null && dev.sparkynox.sparkytube.extractor.LazyAria.failed(failedVideoId, failingUrl, failingAudio)) {
                             rememberSpot(failedVideoId)
                             dev.sparkynox.sparkytube.extractor.StreamExtractor.invalidate(failedVideoId)
+                            dev.sparkynox.sparkytube.player.PlaybackService.setResolvingNext(true)
+                            mediaController?.stop()
                             keepMiniOnce = isMiniPlayerActive
                             lastResolvedVideoId = null
                             resolveAndPlayNative(failedVideoId, fallbackTitle = failedTitle)
@@ -794,9 +804,12 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                             return
                         }
 
+                        val failingClient = dev.sparkynox.sparkytube.extractor.ClientHealth.clientFromUrl(failingUrl ?: failingAudio)
                         if (failedVideoId != null && isHttpRefusal && (failingAudio != null || isAudioOnlyStream) && muxedRescueTriedForId != failedVideoId) {
-                            val muxedOnly = currentQualities
-                                .filter { it.audioUrl == null && it.url != failingUrl && it.url.isNotBlank() }
+                            val muxedOnly = currentQualities.filter {
+                                it.audioUrl == null && it.url != failingUrl && it.url.isNotBlank() &&
+                                    (failingClient == null || dev.sparkynox.sparkytube.extractor.ClientHealth.clientFromUrl(it.url) != failingClient)
+                            }
                             val muxed = muxedOnly.minByOrNull { kotlin.math.abs(it.resolutionValue - 360) }
                             if (muxed != null) {
                                 muxedRescueTriedForId = failedVideoId
@@ -835,10 +848,12 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                         }
 
                         if (consecutivePlayerErrorCount <= 3 && failedVideoId != null) {
-                            // Drop the cached (bad) entry and re-resolve the SAME video fresh (different server/client)
-                            // rather than skipping it outright.
+                            // Drop the cached (bad) entry, stop ExoPlayer from retrying the dead URL in the background,
+                            // and re-resolve the SAME video fresh (different server/client) rather than skipping it outright.
                             rememberSpot(failedVideoId)
                             dev.sparkynox.sparkytube.extractor.StreamExtractor.invalidate(failedVideoId)
+                            dev.sparkynox.sparkytube.player.PlaybackService.setResolvingNext(true)
+                            mediaController?.stop()
                             keepMiniOnce = isMiniPlayerActive
                             lastResolvedVideoId = null
                             resolveAndPlayNative(failedVideoId, fallbackTitle = failedTitle)
@@ -847,6 +862,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                             consecutivePlayerErrorCount = 0
                             playSeq++
                             val wasPlaying = bestPosition() >= 5_000L
+                            mediaController?.stop()
                             dev.sparkynox.sparkytube.logs.LogRecorder.w("Player", "gave up on ${failedVideoId} after repeated errors (autoplay=$lastOpenAuto, wasPlaying=$wasPlaying): ${error.errorCodeName}")
                             if ((!lastOpenAuto || wasPlaying) && failedVideoId != null) {
                                 // Never randomly skip a video the user tapped OR was already listening to (>= 5s).
@@ -5304,6 +5320,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         if (sponsorSegmentsFetchedForVideoId != videoId) fetchSponsorSegmentsForCurrentVideo(videoId)
 
         isResolving = true
+        activeResolveVideoId = videoId
         val isAdvancing = advancePendingAt > 0L && android.os.SystemClock.elapsedRealtime() - advancePendingAt < 20_000L
         dev.sparkynox.sparkytube.player.PlaybackService.setResolvingNext(true)
         dev.sparkynox.sparkytube.player.LoadingNotification.show(this, fallbackTitle, videoId = videoId, isNext = isAdvancing)
@@ -5328,6 +5345,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             // a stale result must not touch the state of the newer call that is running
             if (myGeneration == resolveGeneration) {
                 isResolving = false
+                activeResolveVideoId = null
                 binding.loadingSpinner.visibility = View.GONE
             }
 
