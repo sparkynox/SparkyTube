@@ -145,12 +145,6 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.0.4")
 
-    // InMobi — powers the optional "Support the Developer" rewarded-ad
-    // button. Chosen over AdMob because InMobi pays out via direct bank
-    // transfer/EFT to Indian accounts (no PayPal needed) with a $50
-    // threshold. Never auto-shown, never on a timer — only fires when the
-    // user explicitly taps it. See support/SupportAdManager.kt.
-    implementation("com.inmobi.monetization:inmobi-ads-kotlin:11.3.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // background update/message checks
     implementation("androidx.work:work-runtime-ktx:2.9.1")

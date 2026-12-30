@@ -3297,60 +3297,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             .show()
     }
 
-    /**
-     * "Support the Developer" — a fully opt-in rewarded ad. Never shown
-     * automatically, never on a timer, never tied to any other feature.
-     * The user explicitly asks to see this, once, from the overflow menu.
-     */
-    private fun showSupportDialog() {
-        AlertDialog.Builder(this)
-            .setTitle("Support the Developer")
-            .setMessage(
-                "SparkyTube is free and has no forced ads. If you'd like to " +
-                "support development, you can optionally watch a short ad — " +
-                "completely up to you, and it never affects anything else in the app."
-            )
-            .setPositiveButton("Watch an ad") { _, _ -> triggerSupportAd() }
-            .setNegativeButton("Not now", null)
-            .show()
-    }
-
-    private fun triggerSupportAd() {
-        dev.sparkynox.sparkytube.support.SupportAdManager.init(
-            this,
-            onReady = {
-                dev.sparkynox.sparkytube.support.SupportAdManager.showSupportAd(
-                    this,
-                    object : dev.sparkynox.sparkytube.support.SupportAdManager.ResultListener {
-                        override fun onAdShown() { /* no-op, ad SDK handles its own UI */ }
-
-                        override fun onAdCompleted() {
-                            runOnUiThread {
-                                android.widget.Toast.makeText(
-                                    this@MainActivity,
-                                    "Thanks for the support! 🧡",
-                                    android.widget.Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        }
-
-                        override fun onAdUnavailable(reason: String) {
-                            runOnUiThread {
-                                android.widget.Toast.makeText(this@MainActivity, reason, android.widget.Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    }
-                )
-            },
-            onFailed = { reason ->
-                runOnUiThread {
-                    android.widget.Toast.makeText(this@MainActivity, reason, android.widget.Toast.LENGTH_SHORT).show()
-                }
-            }
-        )
-    }
-
-    // --- Top bar: search + quality + overflow (about/support) ---------------------------
+    // --- Top bar: search + quality + overflow (about) -----------------------------------
 
     private var topAudio by androidx.compose.runtime.mutableStateOf(false)
     private var topQuality by androidx.compose.runtime.mutableStateOf(false)
@@ -3430,7 +3377,6 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             startActivity(Intent(this, dev.sparkynox.sparkytube.logs.LogsActivity::class.java))
         }
         items += Shortcut("About", R.drawable.ic_about) { showAboutDialog() }
-        items += Shortcut("Support", android.R.drawable.btn_star_big_off) { showSupportDialog() }
 
         overflowItems = items.map { dev.sparkynox.sparkytube.ui.OverflowItem(it.label, it.icon, it.run, it.active) }
     }
