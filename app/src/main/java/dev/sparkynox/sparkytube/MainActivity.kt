@@ -3239,7 +3239,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         }
     }
 
-    private class Shortcut(val label: String, val icon: Int, val run: () -> Unit, val active: Boolean = false)
+    private class Shortcut(val label: String, val icon: Int, val active: Boolean = false, val run: () -> Unit)
 
     // quick-access grid instead of a plain popup, jumps straight into settings pages
     // so nobody has to dig through Settings. toggles (ad block etc) stay out on purpose
@@ -3258,16 +3258,15 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         items += Shortcut(
             label = if (incognitoOn) "Incognito ON" else "Incognito",
             icon = android.R.drawable.ic_lock_lock,
-            run = {
-                val next = dev.sparkynox.sparkytube.privacy.IncognitoMode.toggle()
-                android.widget.Toast.makeText(
-                    this,
-                    if (next) "Incognito mode ON (auto-resets on restart)" else "Incognito mode OFF (session cleared)",
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
-            },
             active = incognitoOn,
-        )
+        ) {
+            val next = dev.sparkynox.sparkytube.privacy.IncognitoMode.toggle()
+            android.widget.Toast.makeText(
+                this,
+                if (next) "Incognito mode ON (auto-resets on restart)" else "Incognito mode OFF (session cleared)",
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        }
         items += Shortcut("Downloads", R.drawable.ic_download) {
             startActivity(Intent(this, dev.sparkynox.sparkytube.download.DownloadsActivity::class.java))
         }
@@ -3277,9 +3276,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         items += Shortcut("Offline", R.drawable.ic_library) {
             startActivity(Intent(this, dev.sparkynox.sparkytube.download.OfflineLibraryActivity::class.java))
         }
-        items += Shortcut("Appearance", android.R.drawable.ic_menu_gallery, settingsAt("appearance"))
-        items += Shortcut("Player", R.drawable.ic_play, settingsAt("player"))
-        items += Shortcut("Extraction", android.R.drawable.ic_menu_edit, settingsAt("extraction"))
+        items += Shortcut("Appearance", android.R.drawable.ic_menu_gallery, run = settingsAt("appearance"))
+        items += Shortcut("Player", R.drawable.ic_play, run = settingsAt("player"))
+        items += Shortcut("Extraction", android.R.drawable.ic_menu_edit, run = settingsAt("extraction"))
         items += Shortcut("Update", android.R.drawable.stat_sys_download_done) {
             startActivity(Intent(this, dev.sparkynox.sparkytube.update.UpdateActivity::class.java))
         }
