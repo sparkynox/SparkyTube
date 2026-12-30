@@ -167,7 +167,11 @@ object LazyLunoResolver {
         val nativeClients = if (slowFastPass) "$useClients,FAST_SINGLE" else useClients
         // age-restricted: the TV clients want a PO token, a fresh one for this video (a few seconds, only for these)
         var pot: String? = null
-        var vd = ""
+        // Pass cached visitorData even when signed in so direct clients (e.g. ANDROID_VR) match upgrade()
+        // instead of failing into WEB_EMBEDDED_PLAYER; never block on network or attach visitor pot when signed in.
+        var vd = dev.sparkynox.sparkytube.auth.Session.visitorData
+            ?: PoTokenService.ready()?.first
+            ?: ""
         var playerTok = ""
         if (useClients == "AGE") {
             // signed in: googlevideo ties the streaming token to the account id (the part before "||" of the datasync id),
@@ -468,10 +472,7 @@ object LazyLunoResolver {
         }
         if (isRefused(videoId)) {
             return if (!isSignedInRefused(videoId) && !isSignedInTried(videoId) && !isCancelled()) {
-                rescueSignedIn(ctx, videoId)?.let {
-                    if (isCancelled()) return null
-                    StreamProbe.verifyOrPromoteMuxed(it).stream
-                }
+                rescueSignedIn(ctx, videoId)?.let { verifyRescue(ctx, videoId, it, isCancelled) }
             } else null
         }
         val slowNet = isSlowNetwork(ctx)
@@ -511,9 +512,7 @@ object LazyLunoResolver {
                 }
                 racePool.execute {
                     val res = try {
-                        rescueSignedIn(ctx, videoId)?.let {
-                            if (isCancelled()) null else StreamProbe.verifyOrPromoteMuxed(it).stream
-                        }
+                        rescueSignedIn(ctx, videoId)?.let { verifyRescue(ctx, videoId, it, isCancelled) }
                     } catch (_: Throwable) { null }
                     combined.put("AGE" to (if (res != null) listOf(res) else emptyList()))
                 }
@@ -570,6 +569,7 @@ object LazyLunoResolver {
         // the queue can't hold null, so every answer (also "nothing") travels as a pair with a list
         val done = java.util.concurrent.LinkedBlockingQueue<Pair<String, List<StreamExtractor.ResolvedStream>>>()
         val winnerTaken = java.util.concurrent.atomic.AtomicBoolean(false)
+        val probeStarted = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         fun emit(pair: Pair<String, List<StreamExtractor.ResolvedStream>>) {
             done.put(pair)
             if (pair.second.isNotEmpty() && !winnerTaken.get()) {
@@ -596,20 +596,33 @@ object LazyLunoResolver {
                     emit(c to emptyList())
                     return@execute
                 }
+                val actualFromUrl = ClientHealth.clientFromUrl(r.url) ?: c
                 if (requireHls || r.isHls || r.isLive) {
-                    ClientHealth.recordOk(ctx, c, resolveMs)
+                    ClientHealth.recordOk(ctx, actualFromUrl, resolveMs)
                     emit(c to listOf(r))
+                    return@execute
+                }
+                // Deduplicate identical fallback URLs (e.g. ANDROID_APP & ANDROID_VR both returning WEB_EMBEDDED_PLAYER)
+                // so slow links only probe each candidate URL once; the winning thread still emits into done/sharedOut.
+                val probeKey = "${r.url}|${r.defaultAudioUrl.orEmpty()}"
+                if (!probeStarted.add(probeKey)) {
+                    LogRecorder.d(TAG, "skipping duplicate probe for $c ($actualFromUrl) on $videoId")
+                    emit(c to emptyList())
                     return@execute
                 }
                 val p0 = System.currentTimeMillis()
                 val check = StreamProbe.verifyOrPromoteMuxed(r, c)
                 val probeMs = System.currentTimeMillis() - p0
                 if (check.stream != null) {
-                    ClientHealth.recordOk(ctx, c, resolveMs + probeMs)
-                    if (probeMs > 400) LogRecorder.d(TAG, "probe ok for $c in $probeMs ms ($videoId)")
+                    val actualClient = ClientHealth.clientFromUrl(check.stream.url) ?: actualFromUrl
+                    ClientHealth.recordOk(ctx, actualClient, resolveMs + probeMs)
+                    if (probeMs > 400) {
+                        val via = if (actualClient != c) " (via $c)" else ""
+                        LogRecorder.d(TAG, "probe ok for $actualClient$via in $probeMs ms ($videoId)")
+                    }
                     emit(c to listOf(check.stream))
                 } else {
-                    val badClient = check.refusedClient ?: c
+                    val badClient = check.refusedClient ?: actualFromUrl
                     ClientHealth.recordRefused(ctx, badClient, check.refusedCode)
                     LogRecorder.i(TAG, "probe rejected $badClient (HTTP ${check.refusedCode}) in $probeMs ms for $videoId, trying next client")
                     emit(c to emptyList())
@@ -646,6 +659,27 @@ object LazyLunoResolver {
         if (cookie.isEmpty()) return null
         LogRecorder.i(TAG, "rescue: signed in clients with PO token for $videoId")
         return resolve(ctx, videoId, "AGE")
+    }
+
+    private fun verifyRescue(
+        ctx: Context,
+        videoId: String,
+        stream: StreamExtractor.ResolvedStream,
+        isCancelled: () -> Boolean,
+    ): StreamExtractor.ResolvedStream? {
+        if (isCancelled()) return null
+        val p0 = System.currentTimeMillis()
+        val check = StreamProbe.verifyOrPromoteMuxed(stream, "AGE")
+        val probeMs = System.currentTimeMillis() - p0
+        if (check.stream == null) {
+            val badClient = check.refusedClient ?: ClientHealth.clientFromUrl(stream.url) ?: "AGE"
+            if (check.refusedCode > 0) ClientHealth.recordRefused(ctx, badClient, check.refusedCode)
+            LogRecorder.i(TAG, "probe rejected rescue $badClient (HTTP ${check.refusedCode}) in $probeMs ms for $videoId")
+        } else if (probeMs > 400) {
+            val okClient = ClientHealth.clientFromUrl(check.stream.url) ?: ClientHealth.clientFromUrl(stream.url) ?: "AGE"
+            LogRecorder.d(TAG, "probe ok for rescue $okClient in $probeMs ms ($videoId)")
+        }
+        return check.stream
     }
 
     private const val MAX_WANTED = 1080

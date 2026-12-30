@@ -9,9 +9,12 @@ import java.util.concurrent.TimeUnit
 
 // our own yt-dlp servers
 object LazyAria {
-    private val http = dev.sparkynox.sparkytube.net.SharedHttp.builder().connectTimeout(8, TimeUnit.SECONDS)
-        // yt-dlp on half a core takes a while to answer the first time, but don't stall fallback to NewPipe too long
-        .readTimeout(30, TimeUnit.SECONDS).callTimeout(35, TimeUnit.SECONDS).build()
+    private val http = dev.sparkynox.sparkytube.net.SharedHttp.builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        // Fail fast so one slow/dead backup server doesn't stall playback for ~30s before trying the next or NewPipe
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
+        .build()
 
     const val PREF_BACKUP_ON = "backup_servers_on"
     const val PREF_BACKUP_CHOICE = "backup_server_choice"
@@ -121,31 +124,35 @@ object LazyAria {
         val skip = lastFailedServer[videoId]
         val giveUp = android.os.SystemClock.elapsedRealtime() + 45_000
         for (srv in ordered) {
-            if (android.os.SystemClock.elapsedRealtime() > giveUp) break
+            val remainingMs = giveUp - android.os.SystemClock.elapsedRealtime()
+            if (remainingMs <= 1_500L) break
             if (srv.baseUrl == skip) continue
             if (srv.id != choice && resting(srv.baseUrl)) continue
-            ask(srv.baseUrl, srv.key, videoId, label = srv.label)?.let { return it }
+            ask(srv.baseUrl, srv.key, videoId, label = srv.label, callTimeoutMs = remainingMs.coerceAtMost(12_000L))?.let { return it }
         }
         return null
     }
 
     // blocking. random order so users don't all pile on server 1
-    fun fallback(videoId: String, maxTotalMs: Long = 20_000L): StreamExtractor.ResolvedStream? {
+    fun fallback(videoId: String, maxTotalMs: Long = 18_000L): StreamExtractor.ResolvedStream? {
         val skip = lastFailedServer[videoId]
         val giveUp = android.os.SystemClock.elapsedRealtime() + maxTotalMs
         for (srv in backupServers().shuffled()) {
-            if (android.os.SystemClock.elapsedRealtime() > giveUp) break
+            val remainingMs = giveUp - android.os.SystemClock.elapsedRealtime()
+            if (remainingMs <= 1_500L) break
             if (srv.baseUrl == skip) continue
-            if (!resting(srv.baseUrl)) ask(srv.baseUrl, srv.key, videoId, label = srv.label)?.let { return it }
+            if (!resting(srv.baseUrl)) {
+                ask(srv.baseUrl, srv.key, videoId, label = srv.label, callTimeoutMs = remainingMs.coerceAtMost(12_000L))?.let { return it }
+            }
         }
         return null
     }
 
-    private fun ask(base: String, key: String, videoId: String, label: String): StreamExtractor.ResolvedStream? =
+    private fun ask(base: String, key: String, videoId: String, label: String, callTimeoutMs: Long = 12_000L): StreamExtractor.ResolvedStream? =
         try {
             val cleanBase = base.trimEnd('/')
             val url = "$cleanBase/resolve?v=$videoId&key=${android.net.Uri.encode(key)}"
-            val json = fetch(url)
+            val json = fetch(url, callTimeoutMs)
             val qualities = java.util.concurrent.CopyOnWriteArrayList(parse(cleanBase, json))
             if (qualities.isEmpty()) error("no qualities")
             if (json.optBoolean("more")) addRest("$url&full=1", cleanBase, qualities)
@@ -175,11 +182,20 @@ object LazyAria {
             null
         }
 
-    private fun fetch(url: String): JSONObject =
-        http.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+    private fun fetch(url: String, callTimeoutMs: Long = 12_000L): JSONObject {
+        val client = if (callTimeoutMs in 1..11_999L) {
+            http.newBuilder()
+                .readTimeout(callTimeoutMs.coerceAtMost(10_000L), TimeUnit.MILLISECONDS)
+                .callTimeout(callTimeoutMs, TimeUnit.MILLISECONDS)
+                .build()
+        } else {
+            http
+        }
+        return client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code}")
             JSONObject(resp.body!!.string())
         }
+    }
 
     private fun parse(base: String, json: JSONObject): List<StreamExtractor.QualityOption> {
         val cleanBase = base.trimEnd('/')
