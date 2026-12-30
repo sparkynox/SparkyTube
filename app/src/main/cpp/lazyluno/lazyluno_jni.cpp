@@ -141,12 +141,18 @@ Java_dev_sparkynox_sparkytube_extractor_LazyLuno_nativeResolve(JNIEnv* env, jobj
                 else if (n == "WEB") cfg.spoof.clientOrder.push_back(ClientType::WEB);
                 else if (n == "TV_SAMSUNG") cfg.spoof.clientOrder.push_back(ClientType::TV_SAMSUNG);
                 else if (n == "AGE") cfg.spoof.authFirst = true;  // age-restricted: signed in clients first
+                else if (n == "FAST_SINGLE") cfg.singleStreamOnly = true;  // slow network: 1 fast <=360p stream only
                 i = j + 1;
             }
-            // only "AGE" given: avoid re-running kAuthClients twice and skip VISIONOS fallback
+            // only "AGE" or "FAST_SINGLE" given: preserve default client order unless authFirst is requested
             if (cfg.spoof.clientOrder.empty()) {
-                cfg.spoof.clientOrder = SpoofConfig::ageBypassConfig().clientOrder;
-                cfg.spoof.appendAuthFallback = !cfg.spoof.authFirst;
+                if (cfg.spoof.authFirst) {
+                    cfg.spoof.clientOrder = SpoofConfig::ageBypassConfig().clientOrder;
+                    cfg.spoof.appendAuthFallback = false;
+                } else {
+                    cfg.spoof.clientOrder = SpoofConfig::defaultConfig().clientOrder;
+                    cfg.spoof.appendAuthFallback = true;
+                }
             }
         }
         cfg.visitorData = jstr(env, jvisitor);
@@ -159,14 +165,17 @@ Java_dev_sparkynox_sparkytube_extractor_LazyLuno_nativeResolve(JNIEnv* env, jobj
 
         std::string client;
         std::string note;
+        bool authUsed = false;
         for (auto& t : info.tags) {
             if (t.rfind("client:", 0) == 0) client = t.substr(7);
             else if (t.rfind("note:", 0) == 0) note = t.substr(5);
+            else if (t == "auth:1") authUsed = true;
         }
 
         out["ok"] = true;
         out["client"] = client;
         out["note"] = note;
+        out["auth"] = authUsed;
         out["title"] = info.title;
         out["author"] = info.channelName;
         out["durationMs"] = info.durationMs;

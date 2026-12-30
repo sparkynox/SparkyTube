@@ -197,6 +197,7 @@ struct Extractor::Impl {
 
     VideoInfo doFetch(const std::string& videoId) {
         std::string client, json, note, tvUrl;
+        bool usedAuth = false;
         SpoofConfig spoof = cfg.spoof;
         if (authenticated && spoof.authFirst && cfg.fetchPlayerJs) {
             try {
@@ -209,7 +210,8 @@ struct Extractor::Impl {
         }
         try {
             json = innertube::playerRequest(videoId, spoof, authenticated ? &auth : nullptr, cfg.visitorData,
-                                            cfg.connectTimeoutMs, cfg.requestTimeoutMs, cfg.hl, cfg.gl, &client);
+                                            cfg.connectTimeoutMs, cfg.requestTimeoutMs, cfg.hl, cfg.gl, &client,
+                                            &usedAuth);
         } catch (const Error& e) {
             if (e.code != ErrorCode::AgeRestricted) throw;
             // every normal client was refused: the embedded player is the way around an age gate
@@ -251,10 +253,31 @@ struct Extractor::Impl {
             return s.url.find("&n=") != std::string::npos || s.url.find("?n=") != std::string::npos;
         };
 
+        // Slow network single-stream mode: if a <=360p muxed stream already has a plain usable URL,
+        // skip QuickJS decipher/n-solving entirely; otherwise only solve <=360p + audio streams.
+        if (cfg.singleStreamOnly && !info.isLive) {
+            auto plainReady = [&](const Stream& s) {
+                return s.url.compare(0, 4, "http") == 0 && !(nClient && hasN(s));
+            };
+            std::vector<Stream> plainMuxed360;
+            for (const auto& s : info.muxedStreams) {
+                if (s.height > 0 && s.height <= 360 && plainReady(s)) plainMuxed360.push_back(s);
+            }
+            if (!plainMuxed360.empty()) {
+                info.muxedStreams = std::move(plainMuxed360);
+                info.adaptiveStreams.clear();
+                note += "slow-single-muxed ";
+            }
+        }
+
         const size_t total = info.adaptiveStreams.size() + info.muxedStreams.size();
+        auto needFixFor = [&](const Stream& s) {
+            if (cfg.singleStreamOnly && !info.isLive && s.isVideoOnly() && s.height > 360) return false;
+            return ciphered(s) || (nClient && hasN(s));
+        };
         bool needsJs = false;
-        for (auto& s : info.adaptiveStreams) needsJs |= ciphered(s) || (nClient && hasN(s));
-        for (auto& s : info.muxedStreams) needsJs |= ciphered(s) || (nClient && hasN(s));
+        for (auto& s : info.adaptiveStreams) needsJs |= needFixFor(s);
+        for (auto& s : info.muxedStreams) needsJs |= needFixFor(s);
 
         if (needsJs && cfg.fetchPlayerJs) {
             // a cipher that can't be solved only costs those streams, the plain ones are still fine
@@ -265,7 +288,7 @@ struct Extractor::Impl {
                     std::vector<std::string> sigs, ns;
                     for (auto* v : {&info.adaptiveStreams, &info.muxedStreams})
                         for (auto& st : *v)
-                            if (ciphered(st) || (nClient && hasN(st))) cipher::collect(st.url, sigs, ns);
+                            if (needFixFor(st)) cipher::collect(st.url, sigs, ns);
                     jsplayer::warm(js, sigs, ns);
                 }
                 int sigOk = 0, sigBad = 0, nOk = 0, nBad = 0;
@@ -273,9 +296,8 @@ struct Extractor::Impl {
                     if (!t.empty() && note.find(t) == std::string::npos) note += t + " ";
                 };
                 auto fix = [&](Stream& s) {
-                    if (s.url.empty()) return;
+                    if (s.url.empty() || !needFixFor(s)) return;
                     const bool wasCiphered = ciphered(s);
-                    if (!wasCiphered && !(nClient && hasN(s))) return;
                     try {
                         std::string before = s.url, nNote;
                         if (wasCiphered) {
@@ -318,6 +340,7 @@ struct Extractor::Impl {
             throw Error(ErrorCode::AgeRestricted, why + ") " + note);
         }
         info.tags.push_back("client:" + client);  // read back by the JNI layer
+        info.tags.push_back(usedAuth ? "auth:1" : "auth:0");
         if (!note.empty()) info.tags.push_back("note:" + note);
         return info;
     }

@@ -3239,7 +3239,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         }
     }
 
-    private class Shortcut(val label: String, val icon: Int, val run: () -> Unit)
+    private class Shortcut(val label: String, val icon: Int, val active: Boolean = false, val run: () -> Unit)
 
     // quick-access grid instead of a plain popup, jumps straight into settings pages
     // so nobody has to dig through Settings. toggles (ad block etc) stay out on purpose
@@ -3253,6 +3253,19 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         val items = mutableListOf<Shortcut>()
         items += Shortcut("Settings", android.R.drawable.ic_menu_manage) {
             startActivity(Intent(this, dev.sparkynox.sparkytube.settings.SettingsComposeActivity::class.java))
+        }
+        val incognitoOn = dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled
+        items += Shortcut(
+            label = if (incognitoOn) "Incognito ON" else "Incognito",
+            icon = android.R.drawable.ic_lock_lock,
+            active = incognitoOn,
+        ) {
+            val next = dev.sparkynox.sparkytube.privacy.IncognitoMode.toggle()
+            android.widget.Toast.makeText(
+                this,
+                if (next) "Incognito mode ON (auto-resets on restart)" else "Incognito mode OFF (session cleared)",
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
         }
         items += Shortcut("Downloads", R.drawable.ic_download) {
             startActivity(Intent(this, dev.sparkynox.sparkytube.download.DownloadsActivity::class.java))
@@ -3278,7 +3291,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         items += Shortcut("About", R.drawable.ic_about) { showAboutDialog() }
         items += Shortcut("Support", android.R.drawable.btn_star_big_off) { showSupportDialog() }
 
-        overflowItems = items.map { dev.sparkynox.sparkytube.ui.OverflowItem(it.label, it.icon, it.run) }
+        overflowItems = items.map { dev.sparkynox.sparkytube.ui.OverflowItem(it.label, it.icon, it.active, it.run) }
     }
 
 
@@ -3709,6 +3722,13 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     }
 
     private fun showQualityPicker() {
+        pendingUpgrade?.let { (uid, first) ->
+            if (uid == lastResolvedVideoId && currentQualities.size <= 1) {
+                pendingUpgrade = null
+                android.widget.Toast.makeText(this, "Loading more qualities…", android.widget.Toast.LENGTH_SHORT).show()
+                startQualityUpgrade(uid, first, force = true)
+            }
+        }
         if (currentQualities.isNotEmpty()) {
             dev.sparkynox.sparkytube.player.PlayerDialogs.showQualityPicker(
                 this, currentQualities, currentQualityLabel,
@@ -5123,6 +5143,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         // one extracts (on a slow network that is many seconds of two videos at once)
         if (videoId != controllerVideoId) {
             pendingUpgrade = null
+            waitingStableForVideoId = null
             dev.sparkynox.sparkytube.player.PlaybackService.cancelPendingSwitch()
             mediaController?.let { c ->
                 if (c.currentMediaItem != null && c.playWhenReady) {
@@ -5324,14 +5345,16 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             ensurePlayerContainerMatchesState()
             binding.exoPlayerView.visibility = View.VISIBLE
             // Defer background ladder/NewPipe upgrades until the first frame renders (or 4s fallback)
-            // so extra HTTP calls don't steal slow-network bandwidth during initial buffering.
+            // and wait for a stable network before extracting extra qualities on slow links.
             if (resolved.partial) {
-                val minRes = resolved.availableQualities.minOfOrNull { it.resolutionValue } ?: 0
-                val maxRes = resolved.availableQualities.maxOfOrNull { it.resolutionValue } ?: 0
-                val bps = dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond()
-                if (resolved.availableQualities.size <= 1 || maxRes < 360 || bps <= 0 || bps > 350_000 || minRes > 360) {
-                    val upgradePair = videoId to resolved
-                    pendingUpgrade = upgradePair
+                val upgradePair = videoId to resolved
+                pendingUpgrade = upgradePair
+                if (dev.sparkynox.sparkytube.extractor.LazyLunoResolver.isSlowNetwork(this@MainActivity)) {
+                    dev.sparkynox.sparkytube.logs.LogRecorder.i(
+                        "LazyLuno", "slow network: staying on single ${resolved.defaultQualityLabel}, waiting for stable network to fetch other qualities",
+                    )
+                    waitForStableNetworkAndUpgrade(videoId, resolved, attempt = 0)
+                } else {
                     pollHandler.postDelayed({
                         if (pendingUpgrade === upgradePair && lastResolvedVideoId == videoId && isNativePlaybackActive) {
                             pendingUpgrade = null
@@ -5351,11 +5374,55 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         }
     }
 
-    // LazyLuno gave a quick first answer (usually only 360p). The direct clients (VISIONOS, ANDROID_VR) are asked in
-    // the background and answer with the whole ladder in well under a second; it goes into the picker and playback
-    // moves up to the wanted one if the person hasn't picked a quality themselves. NewPipe (3-5 s, adds 1440p / 4K)
-    // only runs when the direct clients did not get to 1080p.
-    private fun startQualityUpgrade(videoId: String, first: StreamExtractor.ResolvedStream) {
+    private var waitingStableForVideoId: String? = null
+
+    private fun waitForStableNetworkAndUpgrade(
+        videoId: String,
+        first: StreamExtractor.ResolvedStream,
+        attempt: Int,
+        isContinuation: Boolean = false,
+    ) {
+        if (!isContinuation) {
+            if (waitingStableForVideoId == videoId) return
+            waitingStableForVideoId = videoId
+        }
+        if (attempt >= 24) {
+            if (waitingStableForVideoId == videoId) waitingStableForVideoId = null
+            return // stop polling after ~2 minutes
+        }
+        pollHandler.postDelayed({
+            if (lastResolvedVideoId != videoId || !isNativePlaybackActive || waitingStableForVideoId != videoId) {
+                if (waitingStableForVideoId == videoId) waitingStableForVideoId = null
+                return@postDelayed
+            }
+            if (pendingUpgrade?.first != videoId && currentQualities.size > 1) {
+                waitingStableForVideoId = null
+                return@postDelayed
+            }
+            val c = mediaController
+            val bufferedAhead = c?.let { (it.bufferedPosition - it.currentPosition).coerceAtLeast(0L) } ?: 0L
+            val stableNow = !dev.sparkynox.sparkytube.extractor.LazyLunoResolver.isSlowNetwork(this) &&
+                c != null && c.playbackState == Player.STATE_READY && bufferedAhead >= 5_000L
+            if (stableNow) {
+                waitingStableForVideoId = null
+                pendingUpgrade = null
+                dev.sparkynox.sparkytube.logs.LogRecorder.i("LazyLuno", "network stabilized (buffer=${bufferedAhead}ms), extracting full quality list")
+                startQualityUpgrade(videoId, first, force = true)
+            } else {
+                waitForStableNetworkAndUpgrade(videoId, first, attempt + 1, isContinuation = true)
+            }
+        }, 5_000L)
+    }
+
+    // LazyLuno gave a quick first answer (usually only 360p or 144p on slow net). Once network is stable,
+    // ask direct clients (and NewPipe only if still <1080p) for the rest of the quality ladder.
+    private fun startQualityUpgrade(videoId: String, first: StreamExtractor.ResolvedStream, force: Boolean = false) {
+        if (!force && dev.sparkynox.sparkytube.extractor.LazyLunoResolver.isSlowNetwork(this)) {
+            pendingUpgrade = videoId to first
+            waitForStableNetworkAndUpgrade(videoId, first, attempt = 0)
+            return
+        }
+        if (waitingStableForVideoId == videoId) waitingStableForVideoId = null
         val startLabel = currentQualityLabel
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val t0 = android.os.SystemClock.elapsedRealtime()
@@ -5365,7 +5432,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 best = direct.availableQualities.maxOfOrNull { it.resolutionValue } ?: best
                 applyQualityUpgrade(videoId, first, direct, startLabel)
             }
-            if (best < 1080) {
+            if (best < 1080 && (force || !dev.sparkynox.sparkytube.extractor.LazyLunoResolver.isSlowNetwork(this@MainActivity))) {
                 val np = StreamExtractor.resolveFresh(videoId)
                 val npBest = np?.availableQualities?.maxOfOrNull { it.resolutionValue } ?: 0
                 dev.sparkynox.sparkytube.logs.LogRecorder.i(
@@ -5433,9 +5500,11 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         val method = dev.sparkynox.sparkytube.settings.SettingsPrefs.getExtractorMethod(this)
         if (method == dev.sparkynox.sparkytube.settings.SettingsPrefs.ExtractorMethod.LAZYLUNO) {
             AlertDialog.Builder(this)
-                .setTitle("LazyLuno couldn't play this video")
-                .setMessage(dev.sparkynox.sparkytube.extractor.LazyLunoResolver.lastErrorMessage
-                    ?: "LazyLuno failed with no specific error message.")
+                .setTitle("Couldn't play this video")
+                .setMessage(
+                    dev.sparkynox.sparkytube.extractor.LazyLunoResolver.lastErrorMessage
+                        ?: "Tried LazyLuno, LazyAria backups, and NewPipe, but none could load this video."
+                )
                 .setPositiveButton("Try again") { _, _ -> retryCurrentVideo() }
                 .setNegativeButton("Close", null)
                 .setNeutralButton("Check Logs") { _, _ ->

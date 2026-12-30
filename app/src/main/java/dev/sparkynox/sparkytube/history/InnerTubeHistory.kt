@@ -111,7 +111,8 @@ class InnerTubeHistory(
                 fetching = false
             }
         }
-        if (started && c.isPlaying && now - lastWatchtimeAt >= 30_000) {
+        val watchtimeIntervalMs = if (lastSentSec == 0L) 15_000L else 30_000L
+        if (started && c.isPlaying && now - lastWatchtimeAt >= watchtimeIntervalMs) {
             lastWatchtimeAt = now
             sendWatchtime(final = false)
         }
@@ -157,6 +158,7 @@ class InnerTubeHistory(
             val lengthSec: Long,
             val clientName: String = "TVHTML5",
             val ua: String? = null,
+            val clientVersion: String? = null,
         )
 
         private const val ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
@@ -251,7 +253,7 @@ class InnerTubeHistory(
                     preferredClient = cs
                     val wt = pt?.optJSONObject("videostatsWatchtimeUrl")?.optString("baseUrl")?.takeIf { it.isNotBlank() }
                     val len = root.optJSONObject("videoDetails")?.optString("lengthSeconds")?.toLongOrNull() ?: 0L
-                    return Tracking(pb, wt, newCpn(), len, cs.name, cs.ua)
+                    return Tracking(pb, wt, newCpn(), len, cs.name, cs.ua, cs.version)
                 } catch (e: Exception) {
                     LogRecorder.w("History", "${cs.name} player request failed: ${e.message}")
                 }
@@ -263,7 +265,12 @@ class InnerTubeHistory(
 
         fun playback(t: Tracking): Boolean {
             if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return false
-            val code = InnerTubeClient.rawGet(join(t.playbackUrl, "ver=2&cpn=${t.cpn}&cmt=0&c=${t.clientName}"), t.ua)
+            val extra = buildString {
+                append("ver=2&cpn=${t.cpn}&cmt=0&c=${t.clientName}&hl=en")
+                if (!t.clientVersion.isNullOrBlank()) append("&cver=${t.clientVersion}")
+            }
+            val code = InnerTubeClient.rawGet(join(t.playbackUrl, extra), t.ua)
+            LogRecorder.d("History", "InnerTube playback (${t.clientName}) -> $code")
             return code in 200..299
         }
 
@@ -271,12 +278,16 @@ class InnerTubeHistory(
             if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return false
             val base = t.watchtimeUrl ?: return false
             val p = StringBuilder("ver=2&cpn=${t.cpn}&cmt=$et&st=$st&et=$et&state=${if (final) "paused" else "playing"}&hl=en&c=${t.clientName}")
+            if (!t.clientVersion.isNullOrBlank()) p.append("&cver=${t.clientVersion}")
             if (t.lengthSec > 0) p.append("&len=${t.lengthSec}")
             if (final) p.append("&final=1")
             val code = InnerTubeClient.rawGet(join(base, p.toString()), t.ua)
             LogRecorder.d("History", "InnerTube watchtime $st-$et final=$final -> $code")
             return code in 200..299
         }
+
+        internal fun clientSpecFor(clientName: String): ClientSpec? =
+            ALL_CLIENTS.firstOrNull { it.name == clientName }
     }
 
     companion object {
@@ -284,12 +295,21 @@ class InnerTubeHistory(
         private val shortsDone = LinkedHashSet<String>()
         private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-        /** Called by LazyLunoResolver when a signed-in /player response already included playbackTracking URLs. */
+        /** Called by LazyLunoResolver when an authenticated web/TV /player response already included playbackTracking URLs. */
         fun seedTracking(videoId: String, playbackUrl: String, watchtimeUrl: String?, lengthSec: Long, clientName: String) {
             if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return
             if (videoId.isBlank() || playbackUrl.isBlank()) return
+            val spec = Api.clientSpecFor(clientName)
             if (seededTracking.size > 12) seededTracking.clear()
-            seededTracking[videoId] = Api.Tracking(playbackUrl, watchtimeUrl, Api.newCpn(), lengthSec, clientName)
+            seededTracking[videoId] = Api.Tracking(
+                playbackUrl = playbackUrl,
+                watchtimeUrl = watchtimeUrl,
+                cpn = Api.newCpn(),
+                lengthSec = lengthSec,
+                clientName = clientName,
+                ua = spec?.ua,
+                clientVersion = spec?.version,
+            )
         }
 
         fun clearSeeded() {

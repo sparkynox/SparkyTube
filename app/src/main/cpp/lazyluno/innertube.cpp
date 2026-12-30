@@ -162,9 +162,11 @@ static bool hasStreams(const std::string& j) {
 
 std::string playerRequest(const std::string& videoId, const SpoofConfig& spoof, AuthCookies* auth,
                           const std::string& visitorData, int connectTimeoutMs, int requestTimeoutMs,
-                          const std::string& hl, const std::string& gl, std::string* usedClient) {
+                          const std::string& hl, const std::string& gl, std::string* usedClient,
+                          bool* usedAuth) {
     std::string lastNote;
     tAgeGate = false;
+    if (usedAuth) *usedAuth = false;
 
     auto tryClient = [&](ClientType t, bool withAuth) -> std::string {
         auto profile = getClientProfile(t);
@@ -213,6 +215,7 @@ std::string playerRequest(const std::string& videoId, const SpoofConfig& spoof, 
             return {};
         }
         if (usedClient) *usedClient = profile.clientName;
+        if (usedAuth) *usedAuth = withAuth && auth && auth->hasAuth();
         spoof.usedTvDowngraded = (t == ClientType::TV_DOWNGRADED);
         return resp.body;
     };

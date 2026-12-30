@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import dev.sparkynox.sparkytube.R
 
-class OverflowItem(val label: String, val icon: Int, val run: () -> Unit)
+class OverflowItem(val label: String, val icon: Int, val active: Boolean = false, val run: () -> Unit)
 
 // painterResource only takes vectors and bitmaps; some of the menu icons are framework selectors and crashed it.
 // an ImageView takes whatever drawable it is
@@ -155,12 +155,17 @@ fun OverflowSheet(items: List<OverflowItem>, onDismiss: () -> Unit) {
                         Modifier.clip(RoundedCornerShape(16.dp)).clickable { onDismiss(); sc.run() }.padding(vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        ShapedIconBox(52.dp, MaterialTheme.colorScheme.secondaryContainer) {
-                            ResIcon(sc.icon, MaterialTheme.colorScheme.onSecondaryContainer, 26.dp)
+                        val boxColor = if (sc.active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer
+                        val iconColor = if (sc.active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                        ShapedIconBox(52.dp, boxColor) {
+                            ResIcon(sc.icon, iconColor, 26.dp)
                         }
                         Text(
                             sc.label, Modifier.padding(top = 8.dp, start = 2.dp, end = 2.dp),
-                            style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (sc.active) FontWeight.Bold else FontWeight.Normal,
+                            color = if (sc.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }

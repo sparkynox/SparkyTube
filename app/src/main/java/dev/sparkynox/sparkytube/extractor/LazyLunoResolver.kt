@@ -4,13 +4,6 @@ import android.content.Context
 import android.webkit.CookieManager
 import dev.sparkynox.sparkytube.logs.LogRecorder
 import dev.sparkynox.sparkytube.settings.SettingsPrefs
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.Locale
 
@@ -18,7 +11,6 @@ import java.util.Locale
 object LazyLunoResolver {
 
     private const val TAG = "LazyLuno"
-    private const val HEDGE_DELAY_MS = 1_800L
 
     @Volatile private var appContext: Context? = null
     @Volatile private var remoteOrder: List<String> = emptyList()
@@ -128,6 +120,31 @@ object LazyLunoResolver {
         } catch (_: Exception) { null }
     }
 
+    /** Shared slow-network detector: prefers real measured throughput, falls back to ConnectivityManager. */
+    fun isSlowNetwork(ctx: Context): Boolean {
+        val measuredBps = dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond()
+        if (measuredBps > 0L) return measuredBps <= 350_000L
+        val cm = runCatching {
+            ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        }.getOrNull() ?: return false
+        val caps = runCatching { cm.getNetworkCapabilities(cm.activeNetwork) }.getOrNull() ?: return false
+        val downKbps = caps.linkDownstreamBandwidthKbps
+        if (downKbps in 1..2800) return true
+        return caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) &&
+            !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+            SettingsPrefs.isLiteMotionEnabled(ctx)
+    }
+
+    private val HISTORY_ELIGIBLE_CLIENTS = setOf(
+        "TVHTML5",
+        "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+        "TV_EMBEDDED",
+        "WEB_CREATOR",
+        "MWEB",
+        "WEB",
+        "WEB_EMBEDDED_PLAYER",
+    )
+
     private fun resolveNow(ctx: Context, videoId: String, clients: String): StreamExtractor.ResolvedStream? {
         if (!LazyLuno.available()) {
             lastErrorMessage = "liblazyluno.so didn't load on this device"
@@ -139,6 +156,8 @@ object LazyLunoResolver {
         // a video that already showed an age gate goes straight to the signed in clients
         val known18 = dev.sparkynox.sparkytube.history.AgeRestrictedStore.has(ctx, videoId)
         val useClients = if (clients.isEmpty() && known18 && cookie.isNotEmpty()) "AGE" else clients
+        val slowFastPass = isSlowNetwork(ctx) && clients.isNotEmpty() && useClients != "AGE" && videoId !in liveIds
+        val nativeClients = if (slowFastPass) "$useClients,FAST_SINGLE" else useClients
         // age-restricted: the TV clients want a PO token, a fresh one for this video (a few seconds, only for these)
         var pot: String? = null
         var vd = ""
@@ -156,7 +175,7 @@ object LazyLunoResolver {
             PoTokenService.ready()?.let { (v, gvs) -> vd = v; pot = gvs }
         }
         val raw = try {
-            LazyLuno.resolveJson(videoId, cookie, "en", Locale.getDefault().country.ifBlank { "US" }, useClients, vd, playerTok)
+            LazyLuno.resolveJson(videoId, cookie, "en", Locale.getDefault().country.ifBlank { "US" }, nativeClients, vd, playerTok)
         } catch (t: Throwable) {
             lastErrorMessage = "${t.javaClass.simpleName}: ${t.message}"
             LogRecorder.e(TAG, "native call failed", t)
@@ -180,7 +199,10 @@ object LazyLunoResolver {
         }
         val clientName = o.optString("client")
         val pbUrl = o.optString("pb")
-        if (pbUrl.isNotEmpty() && cookie.isNotEmpty()) {
+        val authUsed = o.optBoolean("auth", false)
+        // Only seed playbackTracking URLs when the /player call was actually authenticated with a web/TV client.
+        // Anonymous ANDROID/ANDROID_VR tracking URLs return HTTP 204 yet YouTube silently drops them from history.
+        if (authUsed && clientName in HISTORY_ELIGIBLE_CLIENTS && pbUrl.isNotEmpty() && cookie.isNotEmpty()) {
             dev.sparkynox.sparkytube.history.InnerTubeHistory.seedTracking(
                 videoId = videoId,
                 playbackUrl = pbUrl,
@@ -197,8 +219,10 @@ object LazyLunoResolver {
             return null
         }
         val streams = readStreams(o, pot)
-        val result = build(ctx, o.optString("title"), o.optLong("durationMs") / 1000, o.optBoolean("live"),
-            o.optString("hls"), streams)
+        val result = build(
+            ctx, o.optString("title"), o.optLong("durationMs") / 1000, o.optBoolean("live"),
+            o.optString("hls"), streams, singleSlowOnly = slowFastPass,
+        )
         if (result != null && clients.isNotEmpty()) {
             fastStreams[videoId] = streams
             if (fastStreams.size > 6) fastStreams.keys.firstOrNull { it != videoId }?.let { fastStreams.remove(it) }
@@ -210,8 +234,8 @@ object LazyLunoResolver {
         }
         lastErrorMessage = null
         LogRecorder.i(
-            TAG, "ok in ${System.currentTimeMillis() - t0} ms, client=$clientName, " +
-                "dataSaver=${SettingsPrefs.isDataSaverEnabled(ctx)}, " +
+            TAG, "ok in ${System.currentTimeMillis() - t0} ms, client=$clientName, auth=$authUsed, " +
+                "slowSingle=$slowFastPass, dataSaver=${SettingsPrefs.isDataSaverEnabled(ctx)}, " +
                 "qualities: ${result.availableQualities.joinToString { it.label }}" +
                 o.optString("note").let { if (it.isBlank()) "" else ", note: $it" }
         )
@@ -310,6 +334,7 @@ object LazyLunoResolver {
     private fun build(
         ctx: Context, title: String, duration: Long, live: Boolean, hls: String, all: List<S>,
         partial: Boolean = false,
+        singleSlowOnly: Boolean = false,
     ): StreamExtractor.ResolvedStream? {
         // live broadcast: the HLS manifest is the stream, ExoPlayer follows the live edge by itself
         if ((all.isEmpty() || live) && hls.isNotEmpty()) {
@@ -346,22 +371,7 @@ object LazyLunoResolver {
         }.sortedByDescending { it.isOriginal }
 
         val dataSaver = SettingsPrefs.isDataSaverEnabled(ctx)
-        val measuredBps = dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond()
-        val isSlowNet = if (measuredBps > 0L) {
-            measuredBps <= 350_000L
-        } else {
-            val cm = runCatching {
-                ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
-            }.getOrNull()
-            val caps = cm?.let { runCatching { it.getNetworkCapabilities(it.activeNetwork) }.getOrNull() }
-            val downKbps = caps?.linkDownstreamBandwidthKbps ?: 0
-            downKbps in 1..2800 || (
-                caps != null &&
-                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) &&
-                    !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
-                    SettingsPrefs.isLiteMotionEnabled(ctx)
-                )
-        }
+        val isSlowNet = isSlowNetwork(ctx)
         val wanted = StreamExtractor.preferredQualityTarget()
         // Always keep all extracted resolutions in the picker so users can manually pick 360p+ even with Data Saver on;
         // pickSmartQuality() still starts playback at the lowest quality when Data Saver is enabled.
@@ -397,6 +407,23 @@ object LazyLunoResolver {
         if (byHeight.isEmpty()) return null
 
         val list = byHeight.values.sortedByDescending { it.resolutionValue }
+        if (singleSlowOnly && !live) {
+            // On slow network return a single 144p or 360p stream (preferring muxed single-connection mp4)
+            // and mark partial=true so MainActivity extracts the remaining qualities once the network stabilizes.
+            val muxedLow = list.filter { it.audioUrl == null && it.resolutionValue in 1..360 }
+            val lowPool = if (muxedLow.isNotEmpty()) muxedLow else list.filter { it.resolutionValue in 1..360 }.ifEmpty { list }
+            val pick = StreamExtractor.pickSmartQuality(lowPool, dataSaver)
+                ?: lowPool.minByOrNull { it.resolutionValue }
+                ?: list.last()
+            return StreamExtractor.ResolvedStream(
+                url = pick.url, title = title, isHls = false, durationSeconds = duration,
+                availableQualities = listOf(pick), isLive = live,
+                defaultAudioUrl = pick.audioUrl, defaultQualityLabel = pick.label,
+                downloadAudios = emptyList(),
+                availableAudioTracks = trackOptions,
+                partial = true,
+            )
+        }
         val def = StreamExtractor.pickSmartQuality(list, dataSaver) ?: list.last()
 
         val downloads = audios.sortedByDescending { it.bitrate }.mapNotNull { a ->
@@ -440,16 +467,18 @@ object LazyLunoResolver {
                 }
             } else null
         }
+        val slowNet = isSlowNetwork(ctx)
         // Rank direct clients by per-network health (plus RemoteConfig order/disabled overrides).
         val baseOrder = if (remoteOrder.isNotEmpty()) remoteOrder else RACE_CLIENTS
         val rankedDirect = ClientHealth.rank(ctx, baseOrder, remoteDisabled)
         val fast = if (rankedDirect.isNotEmpty()) race(ctx, videoId, rankedDirect, isCancelled = isCancelled) else null
         if (fast != null) {
-            if (!isCancelled()) PoTokenService.warm(ctx) // no wait, the token is for the upgrade of this or the next video
+            // Don't waste slow-network bandwidth warming BotGuard WebView right as playback begins.
+            if (!isCancelled() && !slowNet) PoTokenService.warm(ctx)
             val dataSaver = SettingsPrefs.isDataSaverEnabled(ctx)
             val best = fast.availableQualities.maxOfOrNull { it.resolutionValue } ?: 0
-            val needMore = fastStreams.containsKey(videoId) &&
-                (fast.availableQualities.size <= 1 || best < 360 || (!dataSaver && best < MAX_WANTED))
+            val needMore = fast.partial || (fastStreams.containsKey(videoId) &&
+                (fast.availableQualities.size <= 1 || best < 360 || (!dataSaver && best < MAX_WANTED)))
             return if (needMore) fast.copy(partial = true) else fast
         }
         if (isCancelled()) return null
@@ -480,7 +509,6 @@ object LazyLunoResolver {
     private val RACE_CLIENTS = listOf("ANDROID_APP", "ANDROID_VR")
     private val RESCUE_CLIENTS = listOf("TV_EMBEDDED", "TV_SAMSUNG", "TVHTML5_SIMPLY", "TVHTML5", "IOS", "WEB_CREATOR", "MWEB")
     private val racePool = java.util.concurrent.Executors.newCachedThreadPool()
-    private val hedgeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
      * One thread per client (blocking, at most 4.5 s). Runs a 1-byte Range pre-flight probe on each
@@ -537,7 +565,7 @@ object LazyLunoResolver {
                 }
             }
         }
-        val deadline = System.currentTimeMillis() + 4_500
+        val deadline = System.currentTimeMillis() + if (isSlowNetwork(ctx)) 8_500L else 4_500L
         var left = clients.size
         var nonHls: StreamExtractor.ResolvedStream? = null
         while (left > 0 && !isCancelled()) {
@@ -636,130 +664,113 @@ object LazyLunoResolver {
     }
 
     /**
-     * Hedged hybrid fallback: starts LazyLuno (ClientHealth-ranked + Range 0-0 probed) at t=0.
-     * If LazyLuno fails early OR hasn't returned a verified stream within 1.8s, launches NewPipe
-     * in parallel and returns whichever succeeds first. Falls back to LazyAria if both fail.
+     * Strict fallback chain: LazyLuno -> LazyAria backups -> NewPipe.
+     * Never surfaces a LazyLuno slow-network/timeout error early; lastErrorMessage is only populated
+     * once every enabled extractor has failed.
      */
     suspend fun resolveWithFallback(ctx: Context, videoId: String): StreamExtractor.ResolvedStream? {
         appContext = ctx.applicationContext
         StreamExtractor.cached(videoId)?.let { return it }
         val hooks = dev.sparkynox.sparkytube.plugins.api.PluginHooks
         val t0 = android.os.SystemClock.elapsedRealtime()
+        val slowNet = isSlowNetwork(ctx.applicationContext)
         val useLuno = hooks.isBuiltInEnabled(dev.sparkynox.sparkytube.plugins.api.PluginHooks.EXTRACTOR_LAZYLUNO)
-        val usePipe = hooks.isBuiltInEnabled(dev.sparkynox.sparkytube.plugins.api.PluginHooks.EXTRACTOR_NEWPIPE)
         val useAria = hooks.isBuiltInEnabled(dev.sparkynox.sparkytube.plugins.api.PluginHooks.EXTRACTOR_LAZYARIA)
+        val usePipe = hooks.isBuiltInEnabled(dev.sparkynox.sparkytube.plugins.api.PluginHooks.EXTRACTOR_NEWPIPE)
+        val errors = ArrayList<String>()
+        lastErrorMessage = null
 
+        // 1. LazyLuno first (single 144p/360p fast stream on slow networks)
         if (useLuno) {
-            val winner = CompletableDeferred<Pair<String, StreamExtractor.ResolvedStream>?>()
-            val pending = java.util.concurrent.atomic.AtomicInteger(if (usePipe) 2 else 1)
-            val pipeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
-            val hedgeCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
-            val pipeJob = java.util.concurrent.atomic.AtomicReference<Job?>(null)
-
-            fun finishOne(tag: String, res: StreamExtractor.ResolvedStream?) {
-                if (res != null) {
-                    winner.complete(tag to res)
-                } else if (pending.decrementAndGet() == 0) {
-                    winner.complete(null)
-                }
+            val own = try {
+                resolveFast(ctx.applicationContext, videoId)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                lastErrorMessage = "${t.javaClass.simpleName}: ${t.message}"
+                null
             }
-
-            fun startNewPipe() {
-                if (!usePipe || hedgeCancelled.get() || !pipeStarted.compareAndSet(false, true)) return
-                pipeJob.set(
-                    hedgeScope.launch {
-                        val np = try {
-                            StreamExtractor.resolvePlayableUrl(videoId)
-                        } catch (e: kotlinx.coroutines.CancellationException) {
-                            throw e
-                        } catch (_: Throwable) {
-                            null
-                        }
-                        if (hedgeCancelled.get()) {
-                            finishOne("NewPipe", null)
-                            return@launch
-                        }
-                        val verifiedNp = if (np == null || np.isHls || np.isLive) {
-                            np
-                        } else {
-                            val riskyClient = listOfNotNull(
-                                ClientHealth.clientFromUrl(np.url),
-                                ClientHealth.clientFromUrl(np.defaultAudioUrl),
-                            ).firstOrNull { isClientDisabled(it) || ClientHealth.isCoolingDown(ctx.applicationContext, it) }
-                            val check = StreamProbe.verifyOrPromoteMuxed(
-                                np,
-                                clientHint = riskyClient,
-                                requireOk = riskyClient != null,
-                            )
-                            if (check.stream == null) {
-                                StreamExtractor.invalidate(videoId)
-                                if (check.refusedCode > 0) {
-                                    check.refusedClient?.let { ClientHealth.recordRefused(ctx.applicationContext, it, check.refusedCode) }
-                                    LogRecorder.i("Resolve", "probe rejected NewPipe stream (${check.refusedClient ?: "unknown"} HTTP ${check.refusedCode}) for $videoId")
-                                } else {
-                                    LogRecorder.i("Resolve", "probe rejected unverified NewPipe stream (${check.refusedClient ?: riskyClient ?: "unknown"} cooled-down/disabled) for $videoId")
-                                }
-                            }
-                            check.stream
-                        }
-                        finishOne("NewPipe", verifiedNp)
-                    }
-                )
+            if (own != null) {
+                lastErrorMessage = null
+                StreamExtractor.cacheResolved(videoId, own)
+                if (!slowNet) dev.sparkynox.sparkytube.net.NetCache.warm(own.defaultAudioUrl)
+                return own
             }
-
-            val lunoJob = hedgeScope.launch {
-                val own = try {
-                    resolveFast(ctx.applicationContext, videoId) { hedgeCancelled.get() }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
-                    null
-                }
-                if (own != null && !hedgeCancelled.get()) {
-                    finishOne("LazyLuno", own)
-                } else {
-                    startNewPipe()
-                    finishOne("LazyLuno", null)
-                }
-            }
-
-            val fastWin = withTimeoutOrNull(HEDGE_DELAY_MS) { winner.await() }
-            val picked = fastWin ?: run {
-                if (usePipe) {
-                    LogRecorder.i("Resolve", "LazyLuno >${HEDGE_DELAY_MS}ms, hedging NewPipe in parallel ($videoId)")
-                    startNewPipe()
-                }
-                winner.await()
-            }
-            // Cooperatively stop whichever side lost so it stops wasting CPU, bandwidth and BotGuard mints.
-            hedgeCancelled.set(true)
-            pipeJob.get()?.cancel()
-            lunoJob.cancel()
-
-            if (picked != null) {
-                val (src, stream) = picked
-                val ms = android.os.SystemClock.elapsedRealtime() - t0
-                if (src != "LazyLuno") {
-                    LogRecorder.i("Resolve", "$src won hedged race in $ms ms ($videoId)")
-                }
-                StreamExtractor.cacheResolved(videoId, stream)
-                dev.sparkynox.sparkytube.net.NetCache.warm(stream.defaultAudioUrl)
-                return stream
-            }
-        } else if (usePipe) {
-            val pipe = StreamExtractor.resolvePlayableUrl(videoId)
-            if (pipe != null) return pipe
+            val lunoErr = lastErrorMessage?.takeIf { it.isNotBlank() } ?: "no playable stream"
+            errors += "LazyLuno: $lunoErr"
+            lastErrorMessage = null
+            LogRecorder.i("Resolve", "LazyLuno failed in ${android.os.SystemClock.elapsedRealtime() - t0} ms ($videoId), trying LazyAria backups")
         }
 
-        val ms = android.os.SystemClock.elapsedRealtime() - t0
+        // 2. LazyAria backups second
         if (useAria) {
-            val aria = LazyAria.fallback(videoId)
+            val aria = try {
+                LazyAria.fallback(videoId, maxTotalMs = if (slowNet) 25_000L else 18_000L)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                LogRecorder.w("Resolve", "LazyAria threw ${t.javaClass.simpleName} ($videoId)")
+                null
+            }
             if (aria != null) {
-                LogRecorder.i("Resolve", "LazyLuno + NewPipe failed after $ms ms, LazyAria fallback ok ($videoId)")
+                lastErrorMessage = null
+                val ms = android.os.SystemClock.elapsedRealtime() - t0
+                LogRecorder.i("Resolve", "LazyAria backup ok after $ms ms ($videoId)")
                 StreamExtractor.cacheResolved(videoId, aria)
+                if (!slowNet) dev.sparkynox.sparkytube.net.NetCache.warm(aria.defaultAudioUrl)
                 return aria
             }
+            errors += "LazyAria: failed"
+            LogRecorder.i("Resolve", "LazyAria failed after ${android.os.SystemClock.elapsedRealtime() - t0} ms ($videoId), trying NewPipe")
         }
+
+        // 3. NewPipe last
+        if (usePipe) {
+            val np = try {
+                StreamExtractor.resolvePlayableUrl(videoId)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                LogRecorder.w("Resolve", "NewPipe threw ${t.javaClass.simpleName} ($videoId)")
+                null
+            }
+            val verifiedNp = if (np == null || np.isHls || np.isLive) {
+                np
+            } else {
+                val riskyClient = listOfNotNull(
+                    ClientHealth.clientFromUrl(np.url),
+                    ClientHealth.clientFromUrl(np.defaultAudioUrl),
+                ).firstOrNull { isClientDisabled(it) || ClientHealth.isCoolingDown(ctx.applicationContext, it) }
+                val check = StreamProbe.verifyOrPromoteMuxed(
+                    np,
+                    clientHint = riskyClient,
+                    requireOk = riskyClient != null,
+                )
+                if (check.stream == null) {
+                    StreamExtractor.invalidate(videoId)
+                    if (check.refusedCode > 0) {
+                        check.refusedClient?.let { ClientHealth.recordRefused(ctx.applicationContext, it, check.refusedCode) }
+                        LogRecorder.i("Resolve", "probe rejected NewPipe stream (${check.refusedClient ?: "unknown"} HTTP ${check.refusedCode}) for $videoId")
+                    } else {
+                        LogRecorder.i("Resolve", "probe rejected unverified NewPipe stream (${check.refusedClient ?: riskyClient ?: "unknown"} cooled-down/disabled) for $videoId")
+                    }
+                }
+                check.stream
+            }
+            if (verifiedNp != null) {
+                lastErrorMessage = null
+                val ms = android.os.SystemClock.elapsedRealtime() - t0
+                LogRecorder.i("Resolve", "NewPipe fallback ok after $ms ms ($videoId)")
+                StreamExtractor.cacheResolved(videoId, verifiedNp)
+                if (!slowNet) dev.sparkynox.sparkytube.net.NetCache.warm(verifiedNp.defaultAudioUrl)
+                return verifiedNp
+            }
+            errors += "NewPipe: failed"
+        }
+
+        // 4. Only now surface the combined error
+        lastErrorMessage = if (errors.isEmpty()) "All extractors disabled" else errors.joinToString("\n")
+        LogRecorder.w("Resolve", "all extractors failed for $videoId after ${android.os.SystemClock.elapsedRealtime() - t0} ms: ${errors.joinToString(" | ")}")
         return null
     }
 }

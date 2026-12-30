@@ -130,9 +130,9 @@ object LazyAria {
     }
 
     // blocking. random order so users don't all pile on server 1
-    fun fallback(videoId: String): StreamExtractor.ResolvedStream? {
+    fun fallback(videoId: String, maxTotalMs: Long = 20_000L): StreamExtractor.ResolvedStream? {
         val skip = lastFailedServer[videoId]
-        val giveUp = android.os.SystemClock.elapsedRealtime() + 35_000
+        val giveUp = android.os.SystemClock.elapsedRealtime() + maxTotalMs
         for (srv in backupServers().shuffled()) {
             if (android.os.SystemClock.elapsedRealtime() > giveUp) break
             if (srv.baseUrl == skip) continue

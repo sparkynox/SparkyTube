@@ -21,6 +21,7 @@ struct ExtractorConfig {
     int         connectTimeoutMs  = 5'000;
     int         requestTimeoutMs  = 15'000;
     bool        fetchPlayerJs     = true;   // only needed when a stream comes back with signatureCipher
+    bool        singleStreamOnly  = false;  // slow network: decipher/solve only 1 fast <=360p stream
     std::string hl                = "en";
     std::string gl                = "US";
     std::string visitorData;               // set by the host, a PO token is bound to it
@@ -51,7 +52,8 @@ private:
 namespace innertube {
 std::string playerRequest(const std::string& videoId, const SpoofConfig& spoof, AuthCookies* auth,
                           const std::string& visitorData, int connectTimeoutMs, int requestTimeoutMs,
-                          const std::string& hl, const std::string& gl, std::string* usedClient = nullptr);
+                          const std::string& hl, const std::string& gl, std::string* usedClient = nullptr,
+                          bool* usedAuth = nullptr);
 }
 namespace parser { VideoInfo parsePlayerResponse(const std::string& json); }
 namespace cipher { std::string decipher(const std::string& signatureCipher, const std::string& playerJs); }
