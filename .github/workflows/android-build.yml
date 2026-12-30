@@ -2,19 +2,18 @@ name: SparkyTube CI Build
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "channel-blacklist" ]
     tags:
       - 'v*'
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "channel-blacklist" ]
   workflow_dispatch: {}
 
 jobs:
   release:
-    name: Build Release APK
+    name: Build Release APK + Channel BlackList Plugin
     runs-on: ubuntu-latest
-    # Main branch push OR tag push par release build trigger hoga
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/channel-blacklist' || startsWith(github.ref, 'refs/tags/v')
 
     steps:
       - name: Checkout repo
@@ -26,6 +25,25 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
           cache: 'gradle'
+
+      - name: Build bundled Channel BlackList DEX plugin
+        run: |
+          set -euo pipefail
+          curl -sL https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip -o /tmp/kotlinc.zip
+          rm -rf /tmp/kotlinc /tmp/cb-build
+          unzip -q /tmp/kotlinc.zip -d /tmp
+          ANDROID_JAR=$(ls -d $ANDROID_HOME/platforms/android-* | sort -V | tail -1)/android.jar
+          D8=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/d8
+          mkdir -p /tmp/cb-build/api /tmp/cb-build/plugin /tmp/cb-build/dex app/src/main/assets/default_plugins
+          /tmp/kotlinc/bin/kotlinc plugins-examples/channel-blacklist/api/*.kt -cp "$ANDROID_JAR" -d /tmp/cb-build/api
+          /tmp/kotlinc/bin/kotlinc plugins-examples/channel-blacklist/SparkyPluginMain.kt -cp "/tmp/cb-build/api:$ANDROID_JAR" -d /tmp/cb-build/plugin
+          jar cf /tmp/cb-build/plugin.jar -C /tmp/cb-build/plugin .
+          "$D8" --release --lib "$ANDROID_JAR" --classpath /tmp/cb-build/api --output /tmp/cb-build/dex /tmp/cb-build/plugin.jar /tmp/kotlinc/lib/kotlin-stdlib.jar
+          cp plugins-examples/channel-blacklist/plugin.json /tmp/cb-build/dex/
+          cp plugins-examples/channel-blacklist/icon.jpg /tmp/cb-build/dex/
+          (cd /tmp/cb-build/dex && zip -q /tmp/channel-blacklist.zip classes*.dex plugin.json icon.jpg)
+          cp /tmp/channel-blacklist.zip app/src/main/assets/default_plugins/channel-blacklist.zip
+          ls -lh /tmp/channel-blacklist.zip app/src/main/assets/default_plugins/channel-blacklist.zip
 
       - name: Ensure Gradle wrapper jar exists
         run: |
@@ -62,6 +80,13 @@ jobs:
         with:
           name: SparkyTube-release-apks
           path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Upload Channel BlackList DEX plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: channel-blacklist-plugin
+          path: /tmp/channel-blacklist.zip
           if-no-files-found: error
 
       - name: Attach APKs to GitHub Release

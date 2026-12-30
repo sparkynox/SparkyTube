@@ -317,7 +317,7 @@ fun ShortsScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit) {
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Text(
-                    "Shorts", Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
+                    UiText.get("shorts_title", "Shorts"), Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
                     style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
                 )
             }
@@ -391,9 +391,15 @@ fun LibraryScreen(
     ) {
         item {
             Text(
-                "Library", Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                UiText.get("library_title", "Library"), Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                 style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
             )
+        }
+        val librarySlots = dev.sparkynox.sparkytube.plugins.api.PluginHooks.uiSlots("library_top")
+        if (librarySlots.isNotEmpty()) {
+            items(librarySlots.size, key = { i -> "plugin-lib-${librarySlots[i].pluginId}-${librarySlots[i].id}" }) { i ->
+                librarySlots[i].content(androidx.compose.ui.platform.LocalContext.current)
+            }
         }
         if (!loggedIn) item { LoginCard(onLogin) }
         if (loggedIn) {
@@ -475,7 +481,8 @@ private fun LibraryRow(
 /** Dual-style bottom navigation bar: live switch between Floating Pill and Classic Docked Bar. */
 @Composable
 fun AppNavBar(selected: NavViewModel.Tab, onSelect: (NavViewModel.Tab) -> Unit) {
-    val hideShorts = dev.sparkynox.sparkytube.settings.UiPrefs.hideShorts
+    @Suppress("UNUSED_VARIABLE") val pluginRev = dev.sparkynox.sparkytube.plugins.api.PluginHooks.dataRevision
+    val hideShorts = dev.sparkynox.sparkytube.settings.UiPrefs.hideShorts || !dev.sparkynox.sparkytube.plugins.api.PluginHooks.isFeatureEnabled("shorts")
     val navStyle = dev.sparkynox.sparkytube.settings.UiPrefs.navBarStyle
     val allTabs = listOf(
         Triple(NavViewModel.Tab.HOME, R.drawable.nav_home, "Home"),

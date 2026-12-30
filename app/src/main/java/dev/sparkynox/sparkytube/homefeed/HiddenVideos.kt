@@ -267,15 +267,18 @@ object HiddenVideos {
         if (ch != null && ch in channelIds) return true
         if (brainrotFilterEnabled && AiSlopBlocklist.isBlocked(ch)) return true
         if (chName.isNotEmpty() && chName in channelNames) return true
+        if (PluginHooks.isChannelBlocked(ch, item.channelName, null)) return true
         if (matchesText(item.title, item.channelName)) return true
         return false
     }
 
     fun visible(items: List<HomeFeedItem>, applyPlugins: Boolean = true): List<HomeFeedItem> {
+        @Suppress("UNUSED_VARIABLE") val rev = PluginHooks.dataRevision
         val ui = dev.sparkynox.sparkytube.settings.UiPrefs
         val hideActive = ui.hideShorts || ui.hideMembersOnly || ui.hideLive || ui.hideMixes || ui.hideMusic || ui.hideMovies
         val aiActive = brainrotFilterEnabled && AiSlopBlocklist.enabled && AiSlopBlocklist.blockedCount > 0
-        val localActive = hideActive || brainrotFilterEnabled || aiActive ||
+        val pluginChActive = PluginHooks.hasChannelFilters()
+        val localActive = hideActive || brainrotFilterEnabled || aiActive || pluginChActive ||
             ids.isNotEmpty() || channelIds.isNotEmpty() || channelNames.isNotEmpty() || mutedWords.isNotEmpty()
         val filtered = if (!localActive) items else items.mapNotNull { item ->
             val ss = item.shortsShelf
@@ -296,6 +299,7 @@ object HiddenVideos {
                 }
                 val author = post.author.trim().lowercase()
                 if (author.isNotEmpty() && author in channelNames) return@mapNotNull null
+                if (PluginHooks.isChannelBlocked(post.channelId, post.author, null)) return@mapNotNull null
                 if (matchesText(post.text, post.author)) return@mapNotNull null
                 return@mapNotNull item
             }

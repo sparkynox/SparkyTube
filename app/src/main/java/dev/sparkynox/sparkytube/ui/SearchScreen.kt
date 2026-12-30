@@ -115,7 +115,7 @@ fun SearchScreen(nav: NavViewModel, onOpen: (HomeFeedItem) -> Unit, onClose: () 
                     value = s.query,
                     onValueChange = { s.onType(it) },
                     modifier = Modifier.weight(1f).focusRequester(requester),
-                    placeholder = { Text("Search YouTube") },
+                    placeholder = { Text(UiText.get("search_placeholder", "Search YouTube")) },
                     singleLine = true,
                     shape = CircleShape,
                     leadingIcon = { Icon(Icons.Filled.Search, null) },
@@ -196,12 +196,14 @@ private fun ResultsList(
     onOpen: (HomeFeedItem) -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
+                    @Suppress("UNUSED_VARIABLE") val pluginRev = dev.sparkynox.sparkytube.plugins.api.PluginHooks.dataRevision
+                    val shownHits = dev.sparkynox.sparkytube.plugins.api.PluginHooks.transformSearch(s.hits.toList())
                     LazyColumn(
                         state = list,
                         contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(s.hits.toList()) { hit ->
+                        items(shownHits) { hit ->
                             when (hit) {
                                 is SearchHit.Video -> VideoCard(hit.item, onOpen = { onOpen(hit.item) }, onMore = { openMenu(hit.item) })
                                 is SearchHit.Playlist -> VideoCard(hit.item, onOpen = { onOpen(hit.item) }, onMore = { openMenu(hit.item) })
@@ -237,8 +239,9 @@ private fun ResultsList(
                             Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { LunoLoader() }
                         }
                     }
-                    s.error?.let {
-                        if (s.hits.isEmpty() && !s.loading) Text(
+                    val emptyMsg = s.error ?: if (s.hits.isNotEmpty() && shownHits.isEmpty() && !s.loading) "All matching results are hidden by plugins." else null
+                    emptyMsg?.let {
+                        if (shownHits.isEmpty() && !s.loading) Text(
                             it, Modifier.align(Alignment.Center).padding(24.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

@@ -1,9 +1,22 @@
 package dev.sparkynox.sparkytube.plugins.api
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import dev.sparkynox.sparkytube.extractor.StreamExtractor
 import dev.sparkynox.sparkytube.homefeed.HomeFeedItem
+import dev.sparkynox.sparkytube.homefeed.InnerTubeClient
 import dev.sparkynox.sparkytube.logs.LogRecorder
+import dev.sparkynox.sparkytube.search.SearchHit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Collections
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -16,11 +29,44 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 object PluginHooks {
     private const val TAG = "PluginHooks"
+    private const val CHANNELS_PREFS = "sparky_channel_directory"
+    private const val CHANNELS_KEY = "entries_v1"
+    private const val MAX_NORMAL_CHANNELS = 400
 
     const val EXTRACTOR_LAZYARIA = "lazyaria"
     const val EXTRACTOR_LAZYARIA_BACKUP = "lazyaria_backup"
     const val EXTRACTOR_LAZYLUNO = "lazyluno"
     const val EXTRACTOR_NEWPIPE = "newpipe"
+
+    // ── Cross-classloader safe SAM interfaces (live in plugins.api, never duplicated in plugin dex) ──
+    fun interface TextProvider {
+        fun get(): String
+    }
+
+    fun interface BoolGetter {
+        fun get(): Boolean
+    }
+
+    fun interface BoolSetter {
+        fun set(value: Boolean)
+    }
+
+    fun interface ContextAction {
+        fun run(context: Context)
+    }
+
+    fun interface ChannelPredicate {
+        /** Return true to hide this channel and its videos/shorts/posts/search results everywhere. */
+        fun shouldBlock(channelId: String, channelName: String, handle: String): Boolean
+    }
+
+    class ChannelEntry(
+        val id: String,
+        val name: String,
+        val handle: String,
+        val avatarUrl: String,
+        val subscribed: Boolean,
+    )
 
     fun interface CustomExtractor {
         /** Return a [StreamExtractor.ResolvedStream] to handle playback, or null to pass to the next extractor. */
@@ -37,6 +83,16 @@ object PluginHooks {
         fun transform(items: List<HomeFeedItem>): List<HomeFeedItem>
     }
 
+    fun interface SearchTransformer {
+        /** Filter, reorder, or transform Search results (videos, playlists, channels). */
+        fun transform(hits: List<SearchHit>): List<SearchHit>
+    }
+
+    fun interface WatchInfoTransformer {
+        /** Modify Watch screen metadata before display. */
+        fun transform(videoId: String, info: InnerTubeClient.WatchInfo): InnerTubeClient.WatchInfo
+    }
+
     fun interface QualitySelector {
         /** Return a custom initial/auto [StreamExtractor.QualityOption], or null to let SparkyTube pick. */
         fun pick(qualities: List<StreamExtractor.QualityOption>, dataSaver: Boolean): StreamExtractor.QualityOption?
@@ -50,9 +106,9 @@ object PluginHooks {
     /** Intercept/modify/block ANY InnerTube API request or response. */
     interface InnerTubeInterceptor {
         /** Return modified body JSON to send, or null to keep original. Throw to abort the request. */
-        fun onRequest(path: String, body: org.json.JSONObject, clientName: String): org.json.JSONObject? = null
+        fun onRequest(path: String, body: JSONObject, clientName: String): JSONObject? = null
         /** Return modified response JSON, or null to keep original. */
-        fun onResponse(path: String, response: org.json.JSONObject, clientName: String): org.json.JSONObject? = null
+        fun onResponse(path: String, response: JSONObject, clientName: String): JSONObject? = null
     }
 
     /** Declarative Compose UI slot content injected directly into SparkyTube screens. */
@@ -64,26 +120,30 @@ object PluginHooks {
         val content: @androidx.compose.runtime.Composable (Context) -> Unit,
     )
 
-    /** Declarative custom setting row injected into Settings -> Plugin Settings. */
+    /** Declarative custom setting row injected into Settings -> target section (default: "plugin_settings"). */
     sealed class PluginSetting(
         val pluginId: String,
         val id: String,
         val title: String,
         val subtitle: () -> String,
+        val section: String = "plugin_settings",
     ) {
         class Toggle(
             pluginId: String, id: String, title: String, subtitle: () -> String = { "" },
             val get: () -> Boolean, val set: (Boolean) -> Unit,
-        ) : PluginSetting(pluginId, id, title, subtitle)
+            section: String = "plugin_settings",
+        ) : PluginSetting(pluginId, id, title, subtitle, section)
 
         class Action(
             pluginId: String, id: String, title: String, subtitle: () -> String = { "" },
             val onClick: (Context) -> Unit,
-        ) : PluginSetting(pluginId, id, title, subtitle)
+            section: String = "plugin_settings",
+        ) : PluginSetting(pluginId, id, title, subtitle, section)
 
         class Info(
             pluginId: String, id: String, title: String, subtitle: () -> String = { "" },
-        ) : PluginSetting(pluginId, id, title, subtitle)
+            section: String = "plugin_settings",
+        ) : PluginSetting(pluginId, id, title, subtitle, section)
     }
 
     data class VideoMenuAction(
@@ -95,9 +155,28 @@ object PluginHooks {
 
     private class Registered<T>(val pluginId: String, val id: String, val priority: Int, val value: T)
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioScope = CoroutineScope(Dispatchers.IO)
+
+    /** Bumped by [notifyDataChanged] so Compose feeds/search/settings recompose immediately. */
+    var dataRevision by mutableIntStateOf(0)
+        private set
+
+    @JvmStatic
+    fun notifyDataChanged() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            dataRevision++
+        } else {
+            mainHandler.post { dataRevision++ }
+        }
+    }
+
     private val extractors = CopyOnWriteArrayList<Registered<CustomExtractor>>()
     private val resolvedTransformers = CopyOnWriteArrayList<Registered<ResolvedTransformer>>()
     private val feedTransformers = CopyOnWriteArrayList<Registered<FeedTransformer>>()
+    private val searchTransformers = CopyOnWriteArrayList<Registered<SearchTransformer>>()
+    private val watchInfoTransformers = CopyOnWriteArrayList<Registered<WatchInfoTransformer>>()
+    private val channelFilters = CopyOnWriteArrayList<Registered<ChannelPredicate>>()
     private val qualitySelectors = CopyOnWriteArrayList<Registered<QualitySelector>>()
     private val eventInterceptors = CopyOnWriteArrayList<Registered<EventInterceptor>>()
     private val innerTubeInterceptors = CopyOnWriteArrayList<Registered<InnerTubeInterceptor>>()
@@ -111,6 +190,174 @@ object PluginHooks {
     private val featureFlags = Collections.synchronizedMap(HashMap<String, Boolean>())
     private val featureOwners = Collections.synchronizedMap(HashMap<String, String>())
     private val textOwners = Collections.synchronizedMap(HashMap<String, String>())
+
+    // Lightweight known-channel directory (subscribed + discovered from feeds/search/watch).
+    private val channelLock = Any()
+    private val channelMap = LinkedHashMap<String, ChannelEntry>()
+    @Volatile private var channelPrefs: SharedPreferences? = null
+    @Volatile private var channelDirLoaded = false
+    @Volatile private var savePending = false
+
+    @JvmStatic
+    fun initChannelDirectory(context: Context) {
+        if (channelPrefs == null) {
+            channelPrefs = context.applicationContext.getSharedPreferences(CHANNELS_PREFS, Context.MODE_PRIVATE)
+        }
+        if (channelDirLoaded) return
+        synchronized(channelLock) {
+            if (channelDirLoaded) return
+            val raw = channelPrefs?.getString(CHANNELS_KEY, null).orEmpty()
+            if (raw.isNotEmpty()) {
+                runCatching {
+                    val arr = JSONArray(raw)
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val id = o.optString("id").trim()
+                        val name = o.optString("name").trim()
+                        if (id.isEmpty() || name.isEmpty()) continue
+                        channelMap[id] = ChannelEntry(
+                            id = id,
+                            name = name,
+                            handle = o.optString("handle").trim(),
+                            avatarUrl = o.optString("avatar").trim(),
+                            subscribed = o.optBoolean("sub", false),
+                        )
+                    }
+                }
+            }
+            channelDirLoaded = true
+        }
+    }
+
+    @JvmStatic
+    fun recordChannel(id: String?, name: String?, handle: String?, avatarUrl: String?, subscribed: Boolean) {
+        val cleanId = id?.trim().orEmpty()
+        val cleanName = name?.trim().orEmpty()
+        if (cleanId.isEmpty() || cleanName.isEmpty()) return
+        val cleanHandle = handle?.trim().orEmpty().let {
+            if (it.isNotEmpty() && !it.startsWith("@")) "@$it" else it
+        }
+        val cleanAvatar = avatarUrl?.trim().orEmpty().let {
+            if (it.startsWith("//")) "https:$it" else it
+        }
+        var changed = false
+        synchronized(channelLock) {
+            val prev = channelMap[cleanId]
+            val merged = ChannelEntry(
+                id = cleanId,
+                name = cleanName.ifEmpty { prev?.name.orEmpty() },
+                handle = cleanHandle.ifEmpty { prev?.handle.orEmpty() },
+                avatarUrl = cleanAvatar.ifEmpty { prev?.avatarUrl.orEmpty() },
+                subscribed = subscribed || (prev?.subscribed == true),
+            )
+            if (prev == null ||
+                prev.name != merged.name ||
+                prev.handle != merged.handle ||
+                prev.avatarUrl != merged.avatarUrl ||
+                prev.subscribed != merged.subscribed
+            ) {
+                channelMap[cleanId] = merged
+                trimNormalChannelsLocked()
+                changed = true
+            }
+        }
+        if (changed) scheduleChannelSave()
+    }
+
+    fun replaceSubscribedChannels(list: List<ChannelEntry>) {
+        val freshIds = list.map { it.id }.toSet()
+        var changed = false
+        synchronized(channelLock) {
+            for ((k, v) in channelMap.entries.toList()) {
+                if (v.subscribed && k !in freshIds) {
+                    channelMap[k] = ChannelEntry(v.id, v.name, v.handle, v.avatarUrl, false)
+                    changed = true
+                }
+            }
+            for (c in list) {
+                if (c.id.isBlank() || c.name.isBlank()) continue
+                val prev = channelMap[c.id]
+                val handle = c.handle.ifBlank { prev?.handle.orEmpty() }
+                val avatar = c.avatarUrl.ifBlank { prev?.avatarUrl.orEmpty() }
+                val merged = ChannelEntry(c.id, c.name, handle, avatar, true)
+                if (prev == null ||
+                    prev.name != merged.name ||
+                    prev.handle != merged.handle ||
+                    prev.avatarUrl != merged.avatarUrl ||
+                    !prev.subscribed
+                ) {
+                    channelMap[c.id] = merged
+                    changed = true
+                }
+            }
+            trimNormalChannelsLocked()
+        }
+        if (changed) scheduleChannelSave()
+    }
+
+    private fun trimNormalChannelsLocked() {
+        val normals = channelMap.values.filter { !it.subscribed }
+        if (normals.size <= MAX_NORMAL_CHANNELS) return
+        val drop = normals.size - MAX_NORMAL_CHANNELS
+        var removed = 0
+        val it = channelMap.entries.iterator()
+        while (it.hasNext() && removed < drop) {
+            if (!it.next().value.subscribed) {
+                it.remove()
+                removed++
+            }
+        }
+    }
+
+    private fun scheduleChannelSave() {
+        val sp = channelPrefs ?: return
+        if (savePending) return
+        savePending = true
+        mainHandler.postDelayed({
+            savePending = false
+            val snapshot = synchronized(channelLock) { channelMap.values.toList() }
+            ioScope.launch {
+                runCatching {
+                    val arr = JSONArray()
+                    for (c in snapshot) {
+                        arr.put(
+                            JSONObject()
+                                .put("id", c.id)
+                                .put("name", c.name)
+                                .put("handle", c.handle)
+                                .put("avatar", c.avatarUrl)
+                                .put("sub", c.subscribed),
+                        )
+                    }
+                    sp.edit().putString(CHANNELS_KEY, arr.toString()).apply()
+                }
+            }
+        }, 1200L)
+    }
+
+    @JvmStatic
+    fun knownChannels(): List<ChannelEntry> = synchronized(channelLock) {
+        channelMap.values.sortedWith(compareByDescending<ChannelEntry> { it.subscribed }.thenBy { it.name.lowercase() })
+    }
+
+    @JvmStatic
+    fun subscribedChannels(): List<ChannelEntry> = synchronized(channelLock) {
+        channelMap.values.filter { it.subscribed }.sortedBy { it.name.lowercase() }
+    }
+
+    @JvmStatic
+    fun normalChannels(): List<ChannelEntry> = synchronized(channelLock) {
+        channelMap.values.filter { !it.subscribed }.sortedBy { it.name.lowercase() }
+    }
+
+    /** Refreshes subscribed channels (with @handles & avatars) from InnerTube off the main thread. */
+    @JvmStatic
+    fun refreshSubscribedChannelsAsync(onDone: Runnable?) {
+        ioScope.launch {
+            runCatching { InnerTubeClient.fetchSubscribedChannels() }
+            if (onDone != null) mainHandler.post(onDone)
+        }
+    }
 
     // ── Extractors (full add / remove / change) ──────────────────────────────
     fun addExtractor(pluginId: String, id: String, priority: Int = 0, extractor: CustomExtractor) {
@@ -165,6 +412,67 @@ object PluginHooks {
 
     fun hasFeedTransformers(): Boolean = feedTransformers.isNotEmpty()
 
+    // ── Search & Watch transformers ──────────────────────────────────────────
+    @JvmStatic
+    fun addSearchTransformer(pluginId: String, id: String, priority: Int, transformer: SearchTransformer) {
+        searchTransformers.removeAll { it.id == id && it.pluginId == pluginId }
+        searchTransformers.add(Registered(pluginId, id, priority, transformer))
+        sortByPriority(searchTransformers)
+        notifyDataChanged()
+    }
+
+    @JvmStatic
+    fun removeSearchTransformer(id: String) {
+        searchTransformers.removeAll { it.id == id }
+        notifyDataChanged()
+    }
+
+    @JvmStatic
+    fun addWatchInfoTransformer(pluginId: String, id: String, priority: Int, transformer: WatchInfoTransformer) {
+        watchInfoTransformers.removeAll { it.id == id && it.pluginId == pluginId }
+        watchInfoTransformers.add(Registered(pluginId, id, priority, transformer))
+        sortByPriority(watchInfoTransformers)
+    }
+
+    @JvmStatic
+    fun removeWatchInfoTransformer(id: String) {
+        watchInfoTransformers.removeAll { it.id == id }
+    }
+
+    // ── Universal channel filters (feeds + shorts + up next + search + posts) ──
+    @JvmStatic
+    fun addChannelFilter(pluginId: String, id: String, priority: Int, predicate: ChannelPredicate) {
+        channelFilters.removeAll { it.id == id && it.pluginId == pluginId }
+        channelFilters.add(Registered(pluginId, id, priority, predicate))
+        sortByPriority(channelFilters)
+        notifyDataChanged()
+    }
+
+    @JvmStatic
+    fun removeChannelFilter(id: String) {
+        channelFilters.removeAll { it.id == id }
+        notifyDataChanged()
+    }
+
+    @JvmStatic
+    fun hasChannelFilters(): Boolean = channelFilters.isNotEmpty()
+
+    @JvmStatic
+    fun isChannelBlocked(channelId: String?, channelName: String?, handle: String?): Boolean {
+        if (channelFilters.isEmpty()) return false
+        val id = channelId.orEmpty()
+        val name = channelName.orEmpty()
+        val h = handle.orEmpty()
+        for (entry in channelFilters) {
+            try {
+                if (entry.value.shouldBlock(id, name, h)) return true
+            } catch (t: Throwable) {
+                LogRecorder.w(TAG, "channel filter ${entry.pluginId}/${entry.id} threw", t)
+            }
+        }
+        return false
+    }
+
     fun addQualitySelector(pluginId: String, id: String, priority: Int = 0, selector: QualitySelector) {
         qualitySelectors.removeAll { it.id == id && it.pluginId == pluginId }
         qualitySelectors.add(Registered(pluginId, id, priority, selector))
@@ -218,27 +526,108 @@ object PluginHooks {
     fun addSetting(setting: PluginSetting) {
         settings.removeAll { it.id == setting.id && it.pluginId == setting.pluginId }
         settings.add(setting)
+        notifyDataChanged()
     }
 
+    /** Binary-safe helper for DEX plugins (no kotlin.Function* crossing ClassLoaders). */
+    @JvmStatic
+    fun addActionSetting(
+        pluginId: String,
+        id: String,
+        title: String,
+        subtitle: TextProvider,
+        section: String,
+        onClick: ContextAction,
+    ) {
+        addSetting(
+            PluginSetting.Action(
+                pluginId = pluginId,
+                id = id,
+                title = title,
+                subtitle = { subtitle.get() },
+                onClick = { ctx -> onClick.run(ctx) },
+                section = section.trim().lowercase().ifEmpty { "plugin_settings" },
+            ),
+        )
+    }
+
+    /** Binary-safe helper for DEX plugins (no kotlin.Function* crossing ClassLoaders). */
+    @JvmStatic
+    fun addToggleSetting(
+        pluginId: String,
+        id: String,
+        title: String,
+        subtitle: TextProvider,
+        section: String,
+        getter: BoolGetter,
+        setter: BoolSetter,
+    ) {
+        addSetting(
+            PluginSetting.Toggle(
+                pluginId = pluginId,
+                id = id,
+                title = title,
+                subtitle = { subtitle.get() },
+                get = { getter.get() },
+                set = { v -> setter.set(v) },
+                section = section.trim().lowercase().ifEmpty { "plugin_settings" },
+            ),
+        )
+    }
+
+    /** Binary-safe helper for DEX plugins (no kotlin.Function* crossing ClassLoaders). */
+    @JvmStatic
+    fun addInfoSetting(
+        pluginId: String,
+        id: String,
+        title: String,
+        subtitle: TextProvider,
+        section: String,
+    ) {
+        addSetting(
+            PluginSetting.Info(
+                pluginId = pluginId,
+                id = id,
+                title = title,
+                subtitle = { subtitle.get() },
+                section = section.trim().lowercase().ifEmpty { "plugin_settings" },
+            ),
+        )
+    }
+
+    @JvmStatic
     fun removeSetting(id: String) {
         settings.removeAll { it.id == id }
+        notifyDataChanged()
     }
 
     fun pluginSettings(): List<PluginSetting> = settings.toList()
 
-    fun getAppPrefs(context: Context, name: String = "sparkytube_settings"): android.content.SharedPreferences =
+    fun pluginSettingsForSection(section: String): List<PluginSetting> {
+        val key = section.trim().lowercase()
+        return settings.filter { it.section.trim().lowercase() == key }
+    }
+
+    @JvmStatic
+    fun getAppPrefs(context: Context, name: String): SharedPreferences =
         context.applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
 
+    fun getAppPrefs(context: Context): SharedPreferences = getAppPrefs(context, "sparkytube_settings")
+
     // ── Feature toggles (add/disable/override built-in features) ─────────────
+    @JvmStatic
     fun setFeatureEnabled(pluginId: String, feature: String, enabled: Boolean) {
         val key = feature.lowercase()
         featureFlags[key] = enabled
         featureOwners[key] = pluginId
+        notifyDataChanged()
     }
 
+    @JvmStatic
     fun isFeatureEnabled(feature: String): Boolean = featureFlags[feature.lowercase()] ?: true
 
     // ── UI Text overrides (any key used via UiText.get) ──────────────────────
+    @JvmStatic
     fun setUiText(pluginId: String, key: String, value: String?) {
         if (value == null) {
             textOwners.remove(key)
@@ -259,7 +648,7 @@ object PluginHooks {
         innerTubeInterceptors.removeAll { it.id == id }
     }
 
-    fun interceptInnerTubeRequest(path: String, body: org.json.JSONObject, clientName: String): org.json.JSONObject {
+    fun interceptInnerTubeRequest(path: String, body: JSONObject, clientName: String): JSONObject {
         if (innerTubeInterceptors.isEmpty()) return body
         var current = body
         for (entry in innerTubeInterceptors) {
@@ -272,7 +661,7 @@ object PluginHooks {
         return current
     }
 
-    fun interceptInnerTubeResponse(path: String, response: org.json.JSONObject, clientName: String): org.json.JSONObject {
+    fun interceptInnerTubeResponse(path: String, response: JSONObject, clientName: String): JSONObject {
         if (innerTubeInterceptors.isEmpty()) return response
         var current = response
         for (entry in innerTubeInterceptors) {
@@ -287,7 +676,7 @@ object PluginHooks {
 
     fun innerTubePost(
         path: String,
-        body: org.json.JSONObject,
+        body: JSONObject,
         clientName: String = "WEB",
         clientNameId: String = "1",
         clientVersion: String? = null,
@@ -297,16 +686,16 @@ object PluginHooks {
         embedUrl: String? = null,
         clientScreen: String? = null,
         poToken: String? = null,
-    ): org.json.JSONObject {
+    ): JSONObject {
         return if (clientVersion != null && userAgent != null) {
-            dev.sparkynox.sparkytube.homefeed.InnerTubeClient.postCustom(
+            InnerTubeClient.postCustom(
                 path = path, body = body, clientName = clientName, clientNameId = clientNameId,
                 clientVersion = clientVersion, userAgent = userAgent, apiKey = apiKey,
                 extraClientFields = extraClientFields, embedUrl = embedUrl,
                 clientScreen = clientScreen, poToken = poToken,
             )
         } else {
-            dev.sparkynox.sparkytube.homefeed.InnerTubeClient.post(
+            InnerTubeClient.post(
                 path = path, body = body, clientName = clientName, clientNameId = clientNameId,
                 clientVersionOverride = clientVersion, userAgentOverride = userAgent,
             )
@@ -314,13 +703,17 @@ object PluginHooks {
     }
 
     fun innerTubeGet(url: String, userAgent: String? = null): Int =
-        dev.sparkynox.sparkytube.homefeed.InnerTubeClient.rawGet(url, userAgent)
+        InnerTubeClient.rawGet(url, userAgent)
 
     /** Called by NativePlugins when unloading/reloading a plugin. */
+    @JvmStatic
     fun unregisterAll(pluginId: String) {
         extractors.removeAll { it.pluginId == pluginId }
         resolvedTransformers.removeAll { it.pluginId == pluginId }
         feedTransformers.removeAll { it.pluginId == pluginId }
+        searchTransformers.removeAll { it.pluginId == pluginId }
+        watchInfoTransformers.removeAll { it.pluginId == pluginId }
+        channelFilters.removeAll { it.pluginId == pluginId }
         qualitySelectors.removeAll { it.pluginId == pluginId }
         eventInterceptors.removeAll { it.pluginId == pluginId }
         innerTubeInterceptors.removeAll { it.pluginId == pluginId }
@@ -345,6 +738,7 @@ object PluginHooks {
                 dev.sparkynox.sparkytube.ui.UiText.set(k, null)
             }
         }
+        notifyDataChanged()
     }
 
     /** Clears every plugin hook and restores all built-in extractors, features, and UI text. */
@@ -352,6 +746,9 @@ object PluginHooks {
         extractors.clear()
         resolvedTransformers.clear()
         feedTransformers.clear()
+        searchTransformers.clear()
+        watchInfoTransformers.clear()
+        channelFilters.clear()
         qualitySelectors.clear()
         eventInterceptors.clear()
         innerTubeInterceptors.clear()
@@ -364,6 +761,7 @@ object PluginHooks {
         featureFlags.clear()
         textOwners.clear()
         dev.sparkynox.sparkytube.ui.UiText.clearAll()
+        notifyDataChanged()
     }
 
     suspend fun resolveCustom(context: Context, videoId: String): StreamExtractor.ResolvedStream? {
@@ -400,6 +798,38 @@ object PluginHooks {
                 current = entry.value.transform(current)
             } catch (t: Throwable) {
                 LogRecorder.w(TAG, "feed transformer ${entry.pluginId}/${entry.id} threw", t)
+            }
+        }
+        return current
+    }
+
+    fun transformSearch(hits: List<SearchHit>): List<SearchHit> {
+        if (channelFilters.isEmpty() && searchTransformers.isEmpty()) return hits
+        var current = if (channelFilters.isEmpty()) hits else hits.filterNot { hit ->
+            when (hit) {
+                is SearchHit.Video -> isChannelBlocked(hit.item.channelId, hit.item.channelName, null)
+                is SearchHit.Playlist -> isChannelBlocked(hit.item.channelId, hit.item.channelName, null)
+                is SearchHit.Channel -> isChannelBlocked(hit.id, hit.name, hit.handle)
+            }
+        }
+        for (entry in searchTransformers) {
+            try {
+                current = entry.value.transform(current)
+            } catch (t: Throwable) {
+                LogRecorder.w(TAG, "search transformer ${entry.pluginId}/${entry.id} threw", t)
+            }
+        }
+        return current
+    }
+
+    fun transformWatchInfo(videoId: String, info: InnerTubeClient.WatchInfo): InnerTubeClient.WatchInfo {
+        if (watchInfoTransformers.isEmpty()) return info
+        var current = info
+        for (entry in watchInfoTransformers) {
+            try {
+                current = entry.value.transform(videoId, current)
+            } catch (t: Throwable) {
+                LogRecorder.w(TAG, "watch transformer ${entry.pluginId}/${entry.id} threw", t)
             }
         }
         return current

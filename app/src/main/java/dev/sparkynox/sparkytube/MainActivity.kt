@@ -2870,6 +2870,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         jsPayload = assets.open("injected.js").bufferedReader().use { it.readText() }
 
         // Native Kotlin plugins work even while WebView stays lazily uninitialized in Compose mode.
+        dev.sparkynox.sparkytube.plugins.api.PluginHooks.initChannelDirectory(this)
+        dev.sparkynox.sparkytube.plugins.NativePlugins.installBundledDefaults(this)
         dev.sparkynox.sparkytube.plugins.NativePlugins.start(this, pluginHost)
         if (!composeNav()) ensureWebView()
 

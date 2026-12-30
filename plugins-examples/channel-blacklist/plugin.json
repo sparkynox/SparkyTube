@@ -1,0 +1,9 @@
+{
+  "id": "channel-blacklist",
+  "name": "Channel BlackList",
+  "version": "1.0.0",
+  "author": "SparkyNox",
+  "description": "Block channels from Home & Search with Blocked/Available counts, @handles & avatars. Manage or unhide anytime in Settings → Player → Block Channel.",
+  "main": "SparkyPluginMain",
+  "kind": "dex"
+}

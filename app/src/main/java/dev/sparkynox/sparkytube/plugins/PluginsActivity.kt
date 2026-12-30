@@ -118,11 +118,14 @@ class PluginsActivity : AppCompatActivity() {
         storeLoading = true
         storeError = ""
         lifecycleScope.launch {
-            val list = withContext(Dispatchers.IO) { dev.sparkynox.sparkytube.net.PanelClient.fetchPlugins() }
-            storeItems = list
+            val remote = withContext(Dispatchers.IO) { dev.sparkynox.sparkytube.net.PanelClient.fetchPlugins() }
+            val bundled = withContext(Dispatchers.IO) { NativePlugins.bundledStoreEntries(this@PluginsActivity) }
+            val remoteIds = remote.map { it.id }.toSet()
+            val merged = bundled.filter { it.id !in remoteIds } + remote
+            storeItems = merged
             storeLoaded = true
             storeLoading = false
-            if (list.isEmpty()) storeError = "No plugins in the store yet (or panel unreachable)."
+            if (merged.isEmpty()) storeError = "No plugins in the store yet (or panel unreachable)."
         }
     }
 
@@ -295,7 +298,15 @@ class PluginsActivity : AppCompatActivity() {
                                             )
                                         }
                                         Button(
-                                            onClick = { runInstall { PluginStore.installFromUrl(this@PluginsActivity, sp.url, sp.iconUrl) } },
+                                            onClick = {
+                                                runInstall {
+                                                    if (sp.url.startsWith(NativePlugins.BUNDLED_URL_PREFIX)) {
+                                                        PluginStore.installFromAsset(this@PluginsActivity, sp.url.removePrefix(NativePlugins.BUNDLED_URL_PREFIX))
+                                                    } else {
+                                                        PluginStore.installFromUrl(this@PluginsActivity, sp.url, sp.iconUrl)
+                                                    }
+                                                }
+                                            },
                                             enabled = !busy,
                                         ) {
                                             Text(if (already) "Update" else "Install")

@@ -103,11 +103,18 @@ object PluginStore {
         if (!idRegex.matches(id)) return
         dirOf(c, id).deleteRecursively()
         val e = prefs(c).edit()
-        e.remove("on_$id").remove("token_$id")
+        e.remove("on_$id").remove("token_$id").remove("bundled_ver_$id")
+        e.putBoolean("user_removed_$id", true)
         // its saved data goes too
         prefs(c).all.keys.filter { it.startsWith("data_$id::") }.forEach { e.remove(it) }
         e.apply()
         dirty = true
+    }
+
+    internal fun wasUserRemoved(c: Context, id: String): Boolean = prefs(c).getBoolean("user_removed_$id", false)
+    internal fun installedBundledVersion(c: Context, id: String): String = prefs(c).getString("bundled_ver_$id", "").orEmpty()
+    internal fun markBundledInstalled(c: Context, id: String, version: String) {
+        prefs(c).edit().putString("bundled_ver_$id", version).remove("user_removed_$id").apply()
     }
 
     // ---- permissions / tokens (the bridge checks these on every call) ----
@@ -298,10 +305,21 @@ object PluginStore {
             .put("kind", "native").put("main", n.main)
             .apply { if (remoteIcon.isNotEmpty()) put("icon", remoteIcon) }
         File(d, "meta.json").writeText(meta.toString())
+        prefs(c).edit().remove("user_removed_${n.id}").apply()
         tokenFor(c, n.id)
         dirty = true
         val savedIcon = if (iconFile.exists()) iconFile.absolutePath else remoteIcon
         return Plugin(n.id, n.name, n.version, n.author, n.description, n.permissions, prefs(c).getBoolean("on_${n.id}", true), "native", savedIcon)
+    }
+
+    fun installFromAsset(c: Context, assetFileName: String): Plugin {
+        val clean = assetFileName.substringAfterLast('/')
+        val bytes = c.assets.open("${NativePlugins.BUNDLED_DIR}/$clean").use { it.readBytes() }
+        val parsed = NativePlugins.parse(bytes, clean)
+        val p = installNative(c, parsed)
+        markBundledInstalled(c, parsed.id, parsed.version)
+        setEnabled(c, parsed.id, true)
+        return p
     }
 
     fun installFromUrl(c: Context, url: String, iconUrl: String = ""): Plugin {

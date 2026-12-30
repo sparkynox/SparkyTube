@@ -24,7 +24,7 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 sealed interface SearchHit {
     class Video(val item: HomeFeedItem) : SearchHit
     class Playlist(val item: HomeFeedItem) : SearchHit
-    class Channel(val id: String, val name: String, val avatar: String?, val info: String) : SearchHit
+    class Channel(val id: String, val name: String, val avatar: String?, val info: String, val handle: String? = null) : SearchHit
 }
 
 // Search through the NewPipe extractor (no account, no InnerTube key). Results come in pages.
@@ -92,15 +92,23 @@ object NewPipeSearch {
     private fun toHit(i: InfoItem): SearchHit? = when (i) {
         is StreamInfoItem -> {
             val id = videoId(i.url) ?: return null
+            val cid = channelId(i.uploaderUrl)
+            val handle = channelHandle(i.uploaderUrl)
+            val uploader = i.uploaderName.orEmpty()
+            val avatar: String? = null
+            if (cid != null && uploader.isNotBlank()) {
+                dev.sparkynox.sparkytube.plugins.api.PluginHooks.recordChannel(cid, uploader, handle, null, false)
+            }
             SearchHit.Video(
                 HomeFeedItem(
                     videoId = id, playlistId = null, title = i.name,
-                    channelName = i.uploaderName.orEmpty(),
+                    channelName = uploader,
                     thumbnailUrl = i.thumbnails.firstOrNull()?.url ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg",
+                    channelAvatarUrl = avatar,
                     durationText = if (i.duration > 0) clock(i.duration) else "",
                     viewCountText = listOf(views(i.viewCount), i.textualUploadDate.orEmpty()).filter { it.isNotBlank() }.joinToString(" • "),
                     isShort = i.isShortFormContent,
-                    channelId = channelId(i.uploaderUrl),
+                    channelId = cid,
                 )
             )
         }
@@ -118,10 +126,12 @@ object NewPipeSearch {
         }
         is ChannelInfoItem -> {
             val id = channelId(i.url) ?: return null
-            SearchHit.Channel(
-                id, i.name, i.thumbnails.firstOrNull()?.url,
-                if (i.subscriberCount >= 0) "${count(i.subscriberCount)} subscribers" else "",
-            )
+            val avatar = i.thumbnails.firstOrNull()?.url
+            val handle = channelHandle(i.url)
+            dev.sparkynox.sparkytube.plugins.api.PluginHooks.recordChannel(id, i.name, handle, avatar, false)
+            val subs = if (i.subscriberCount >= 0) "${count(i.subscriberCount)} subscribers" else ""
+            val info = listOfNotNull(handle, subs.takeIf { it.isNotBlank() }).joinToString(" • ")
+            SearchHit.Channel(id, i.name, avatar, info, handle)
         }
         else -> null
     }
@@ -132,6 +142,9 @@ object NewPipeSearch {
 
     private fun channelId(url: String?): String? =
         url?.let { Regex("/channel/(UC[\\w-]+)").find(it)?.groupValues?.get(1) }
+
+    private fun channelHandle(url: String?): String? =
+        url?.let { Regex("/(@[\\w.-]+)").find(it)?.groupValues?.get(1) }
 
     private fun clock(sec: Long): String {
         val h = sec / 3600

@@ -13,14 +13,14 @@ on:
       - 'plugins-examples/**'
 
 env:
-  PLUGIN: ${{ inputs.plugin || 'welcome-admin' }}
+  PLUGIN: ${{ inputs.plugin || 'channel-blacklist' }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: plugins-examples/${{ inputs.plugin || 'welcome-admin' }}
+        working-directory: plugins-examples/${{ inputs.plugin || 'channel-blacklist' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -39,7 +39,7 @@ jobs:
           ANDROID_JAR=$(ls -d $ANDROID_HOME/platforms/android-* | sort -V | tail -1)/android.jar
           mkdir -p build/api build/plugin
           # api classes are only for compiling, they are not shipped
-          kotlinc/bin/kotlinc api/SparkyPlugin.kt -cp "$ANDROID_JAR" -d build/api
+          kotlinc/bin/kotlinc api/*.kt -cp "$ANDROID_JAR" -d build/api
           kotlinc/bin/kotlinc SparkyPluginMain.kt -cp "build/api:$ANDROID_JAR" -d build/plugin
           jar cf build/plugin.jar -C build/plugin .
 
@@ -50,7 +50,11 @@ jobs:
           mkdir -p build/dex
           # stdlib goes in the dex, the app's own copy is shrunk
           $D8 --release --lib "$ANDROID_JAR" --classpath build/api --output build/dex build/plugin.jar kotlinc/lib/kotlin-stdlib.jar
-          cd build/dex && cp ../../plugin.json . && zip -q ../../$PLUGIN.zip classes*.dex plugin.json
+          cd build/dex && cp ../../plugin.json .
+          for icon in icon.png icon.webp icon.jpg icon.jpeg; do
+            if [ -f "../../$icon" ]; then cp "../../$icon" .; fi
+          done
+          zip -q ../../$PLUGIN.zip classes*.dex plugin.json icon.* 2>/dev/null || zip -q ../../$PLUGIN.zip classes*.dex plugin.json
 
       - uses: actions/upload-artifact@v4
         with:

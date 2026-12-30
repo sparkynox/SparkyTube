@@ -259,6 +259,13 @@ fun WatchScreen(
                 }
             }
 
+            val watchPluginSlots = dev.sparkynox.sparkytube.plugins.api.PluginHooks.uiSlots("watch_below_player")
+            if (watchPluginSlots.isNotEmpty()) {
+                items(watchPluginSlots, key = { "plugin-watch-${it.pluginId}-${it.id}" }) { slot ->
+                    slot.content(ctx)
+                }
+            }
+
             item(key = "actions") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -377,7 +384,7 @@ fun WatchScreen(
                 }
             }
 
-            if (nav.watchId != null && !uiPrefs.hideComments) item(key = "comments") {
+            if (nav.watchId != null && !uiPrefs.hideComments && dev.sparkynox.sparkytube.plugins.api.PluginHooks.isFeatureEnabled("comments")) item(key = "comments") {
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                         .clip(RoundedCornerShape(16.dp)).clickable { showComments = true },

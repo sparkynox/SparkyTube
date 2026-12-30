@@ -274,8 +274,16 @@ object InnerTubeClient {
                 likeCount = likes,
                 commentCount = comments,
             )
-            LogRecorder.d(TAG, "watch $videoId: title=${info.title != null}, channel=${info.channelName != null}, related=${info.related.size}")
-            info
+            val ownerHandle = owner?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+                ?.optString("canonicalBaseUrl")?.takeIf { it.startsWith("/@") }?.removePrefix("/")
+            info.channelId?.let { cid ->
+                if (!info.channelName.isNullOrBlank()) {
+                    dev.sparkynox.sparkytube.plugins.api.PluginHooks.recordChannel(cid, info.channelName, ownerHandle, info.channelAvatar, info.subscribed)
+                }
+            }
+            val finalInfo = dev.sparkynox.sparkytube.plugins.api.PluginHooks.transformWatchInfo(videoId, info)
+            LogRecorder.d(TAG, "watch $videoId: title=${finalInfo.title != null}, channel=${finalInfo.channelName != null}, related=${finalInfo.related.size}")
+            finalInfo
         } catch (e: Exception) {
             LogRecorder.w(TAG, "watch info failed for $videoId", e)
             WatchInfo(null, null, null, null, null, null, emptyList(), null, e.message ?: "couldn't load")
@@ -503,7 +511,7 @@ object InnerTubeClient {
 
     // ---------- subscribed channels (the avatar strip on the Subs tab)
 
-    data class ChannelItem(val id: String, val name: String, val avatar: String?)
+    data class ChannelItem(val id: String, val name: String, val avatar: String?, val handle: String? = null)
 
     suspend fun fetchSubscribedChannels(): List<ChannelItem> = withContext(Dispatchers.IO) {
         if (!Session.loggedIn || dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return@withContext emptyList()
@@ -519,7 +527,12 @@ object InnerTubeClient {
                             if (id != null && name != null) {
                                 val av = lastThumb(r.optJSONObject("thumbnail")?.optJSONArray("thumbnails"))
                                     ?.let { if (it.startsWith("//")) "https:$it" else it }
-                                out[id] = ChannelItem(id, name, av)
+                                val handle = r.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+                                    ?.optString("canonicalBaseUrl")?.takeIf { it.startsWith("/@") }?.removePrefix("/")
+                                    ?: text(r.optJSONObject("subscriberCountText"))?.takeIf { it.startsWith("@") }
+                                    ?: text(r.optJSONObject("videoCountText"))?.takeIf { it.startsWith("@") }
+                                    ?: text(r.optJSONObject("channelHandleText"))?.takeIf { it.startsWith("@") }
+                                out[id] = ChannelItem(id, name, av, handle)
                             }
                         }
                         n.keys().forEach { walk(n.opt(it)) }
@@ -528,6 +541,17 @@ object InnerTubeClient {
                 }
             }
             walk(root)
+            dev.sparkynox.sparkytube.plugins.api.PluginHooks.replaceSubscribedChannels(
+                out.values.map {
+                    dev.sparkynox.sparkytube.plugins.api.PluginHooks.ChannelEntry(
+                        id = it.id,
+                        name = it.name,
+                        handle = it.handle.orEmpty(),
+                        avatarUrl = it.avatar.orEmpty(),
+                        subscribed = true,
+                    )
+                },
+            )
             LogRecorder.d(TAG, "subscribed channels: ${out.size}")
             out.values.toList()
         } catch (e: Exception) {
@@ -631,7 +655,7 @@ object InnerTubeClient {
             } ?: emptyList()
 
         val subBtn = findFirst(root, "subscribeButtonRenderer")
-        return ChannelHeader(
+        val header = ChannelHeader(
             id = id,
             name = name,
             handle = parts.firstOrNull { it.startsWith("@") } ?: text(c4?.optJSONObject("channelHandleText")),
@@ -642,6 +666,10 @@ object InnerTubeClient {
             description = meta?.optString("description")?.takeIf { it.isNotBlank() },
             subscribed = if (subBtn != null && subBtn.has("subscribed")) subBtn.optBoolean("subscribed") else null,
         )
+        dev.sparkynox.sparkytube.plugins.api.PluginHooks.recordChannel(
+            header.id, header.name, header.handle, header.avatar, header.subscribed == true,
+        )
+        return header
     }
 
     // ---------- request
@@ -975,6 +1003,11 @@ object InnerTubeClient {
             ?: r.optJSONObject("channelThumbnail")?.optJSONArray("thumbnails")?.optJSONObject(0)?.optString("url")?.takeIf { it.isNotBlank() }
             ?: r.optJSONObject("ownerThumbnail")?.optJSONArray("thumbnails")?.optJSONObject(0)?.optString("url")?.takeIf { it.isNotBlank() }
 
+        val channelIdVal = findChannelId(r)
+        if (channelIdVal != null && channel.isNotBlank()) {
+            dev.sparkynox.sparkytube.plugins.api.PluginHooks.recordChannel(channelIdVal, channel, null, avatar, false)
+        }
+
         return HomeFeedItem(
             videoId = videoId,
             playlistId = null,
@@ -984,7 +1017,7 @@ object InnerTubeClient {
             channelAvatarUrl = avatar,
             durationText = duration,
             viewCountText = listOf(views, age).filter { it.isNotBlank() }.joinToString(" • "),
-            channelId = findChannelId(r),
+            channelId = channelIdVal,
             feedbackToken = findNotInterestedToken(r),
             dontRecommendToken = findDontRecommendToken(r),
             watchedPercent = r.optJSONArray("thumbnailOverlays")?.objs()

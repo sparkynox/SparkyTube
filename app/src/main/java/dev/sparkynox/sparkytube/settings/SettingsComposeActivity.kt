@@ -629,9 +629,46 @@ class SettingsComposeActivity : AppCompatActivity() {
     @Composable
     private fun SettingsRoot() {
         @Suppress("UNUSED_VARIABLE") val t = tick
+        @Suppress("UNUSED_VARIABLE") val pRev = dev.sparkynox.sparkytube.plugins.api.PluginHooks.dataRevision
         val key = openKey
         val devEnabled = getSharedPreferences("developer", MODE_PRIVATE).getBoolean("enabled", false)
-        val shown = if (devEnabled) listOf(developerSection) + sections else sections
+        val builtInKeys = (if (devEnabled) listOf(developerSection) + sections else sections).map { it.key }.toSet()
+        val allPluginSettings = dev.sparkynox.sparkytube.plugins.api.PluginHooks.pluginSettings()
+        fun toItem(ps: dev.sparkynox.sparkytube.plugins.api.PluginHooks.PluginSetting): Item = when (ps) {
+            is dev.sparkynox.sparkytube.plugins.api.PluginHooks.PluginSetting.Toggle ->
+                toggle("ps_${ps.pluginId}_${ps.id}", ps.title, "layers", ps.subtitle(), ps.get) { v ->
+                    ps.set(v); tick++
+                }
+            is dev.sparkynox.sparkytube.plugins.api.PluginHooks.PluginSetting.Action ->
+                link("ps_${ps.pluginId}_${ps.id}", ps.title, "layers", ps.subtitle) {
+                    ps.onClick(this); tick++
+                }
+            is dev.sparkynox.sparkytube.plugins.api.PluginHooks.PluginSetting.Info ->
+                info("ps_${ps.pluginId}_${ps.id}", ps.title, "layers", ps.subtitle)
+        }
+        val baseList = (if (devEnabled) listOf(developerSection) + sections else sections).filter { it.key != "plugin_settings" }.map { sec ->
+            val extra = allPluginSettings.filter { it.section.trim().lowercase() == sec.key }
+            if (extra.isEmpty()) sec else Section(sec.key, sec.title, sec.icon, sec.sub, sec.items + extra.map(::toItem))
+        }
+        val generalPluginRows = allPluginSettings.filter {
+            val k = it.section.trim().lowercase()
+            k.isEmpty() || k == "plugin_settings" || k !in builtInKeys
+        }
+        val shown = if (generalPluginRows.isEmpty()) baseList else {
+            val idxAbout = baseList.indexOfFirst { it.key == "about" }.takeIf { it >= 0 } ?: baseList.size
+            baseList.toMutableList().apply {
+                add(
+                    idxAbout,
+                    Section(
+                        "plugin_settings",
+                        "Plugin settings",
+                        "layers",
+                        "Added by installed DEX plugins",
+                        generalPluginRows.map(::toItem),
+                    ),
+                )
+            }
+        }
         val section = shown.firstOrNull { it.key == key }
         val cs = MaterialTheme.colorScheme
 
@@ -671,11 +708,17 @@ class SettingsComposeActivity : AppCompatActivity() {
                                     s.title.lowercase().contains(q)
                             }.map { s to it }
                         }
+                        val topSlots = dev.sparkynox.sparkytube.plugins.api.PluginHooks.uiSlots("settings_top")
                         LazyColumn(
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             item(key = "hero") { Hero() }
+                            if (topSlots.isNotEmpty()) {
+                                items(topSlots.size, key = { i -> "plugin-set-${topSlots[i].pluginId}-${topSlots[i].id}" }) { i ->
+                                    topSlots[i].content(this@SettingsComposeActivity)
+                                }
+                            }
                             item(key = "search") {
                                 OutlinedTextField(
                                     value = searchQuery,
@@ -790,7 +833,11 @@ class SettingsComposeActivity : AppCompatActivity() {
     private fun Hero() {
         val cs = MaterialTheme.colorScheme
         Column(Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp, bottom = 14.dp)) {
-            Text("Settings", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+            Text(
+                dev.sparkynox.sparkytube.ui.UiText.get("settings_title", "Settings"),
+                style = MaterialTheme.typography.displaySmall,
+                fontWeight = FontWeight.Bold,
+            )
             Text(
                 "SparkyTube ${appVersion()}",
                 style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,

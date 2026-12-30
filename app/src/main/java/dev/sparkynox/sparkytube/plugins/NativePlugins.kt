@@ -233,6 +233,70 @@ object NativePlugins {
         UiText.clearAll()
     }
 
+    const val BUNDLED_DIR = "default_plugins"
+    const val BUNDLED_URL_PREFIX = "bundled://"
+
+    /** Auto-installs bundled default DEX plugins once per version (unless the user explicitly removed them). */
+    fun installBundledDefaults(c: Context) {
+        val names = try {
+            c.assets.list(BUNDLED_DIR)?.filter { it.endsWith(".zip") || it.endsWith(".jar") || it.endsWith(".dex") }.orEmpty()
+        } catch (_: Throwable) {
+            return
+        }
+        if (names.isEmpty()) return
+        for (fileName in names) {
+            try {
+                val bytes = c.assets.open("$BUNDLED_DIR/$fileName").use { it.readBytes() }
+                val parsed = parse(bytes, fileName)
+                if (PluginStore.wasUserRemoved(c, parsed.id)) continue
+                val alreadyDir = PluginStore.dirOf(c, parsed.id)
+                val installedVer = PluginStore.installedBundledVersion(c, parsed.id)
+                if (alreadyDir.exists() && installedVer == parsed.version) continue
+                PluginStore.installNative(c, parsed)
+                PluginStore.markBundledInstalled(c, parsed.id, parsed.version)
+                LogRecorder.i(TAG, "installed bundled default plugin ${parsed.id} v${parsed.version}")
+            } catch (t: Throwable) {
+                LogRecorder.w(TAG, "failed to install bundled plugin $fileName", t)
+            }
+        }
+    }
+
+    /** Lists bundled plugins for the Store tab so users can see/reinstall them even without a Panel entry. */
+    fun bundledStoreEntries(c: Context): List<dev.sparkynox.sparkytube.net.PanelClient.StorePlugin> {
+        val names = try {
+            c.assets.list(BUNDLED_DIR)?.filter { it.endsWith(".zip") || it.endsWith(".jar") || it.endsWith(".dex") }.orEmpty()
+        } catch (_: Throwable) {
+            return emptyList()
+        }
+        if (names.isEmpty()) return emptyList()
+        val iconDir = File(c.cacheDir, "bundled_plugin_icons").apply { mkdirs() }
+        return names.mapNotNull { fileName ->
+            try {
+                val bytes = c.assets.open("$BUNDLED_DIR/$fileName").use { it.readBytes() }
+                val parsed = parse(bytes, fileName)
+                val iconPath = if (parsed.iconBytes != null && parsed.iconBytes.isNotEmpty()) {
+                    val f = File(iconDir, "${parsed.id}.img")
+                    if (!f.exists() || f.length().toInt() != parsed.iconBytes.size) f.writeBytes(parsed.iconBytes)
+                    f.absolutePath
+                } else parsed.iconUrl
+                dev.sparkynox.sparkytube.net.PanelClient.StorePlugin(
+                    id = parsed.id,
+                    name = parsed.name,
+                    version = parsed.version,
+                    author = parsed.author,
+                    description = parsed.description,
+                    url = "$BUNDLED_URL_PREFIX$fileName",
+                    permissions = parsed.permissions,
+                    iconUrl = iconPath,
+                    kind = "dex",
+                )
+            } catch (t: Throwable) {
+                LogRecorder.w(TAG, "failed to read bundled store entry $fileName", t)
+                null
+            }
+        }
+    }
+
     fun emit(name: String, dataJson: String) {
         val list = synchronized(lock) { ArrayList(loaded) }
         for (l in list) {
