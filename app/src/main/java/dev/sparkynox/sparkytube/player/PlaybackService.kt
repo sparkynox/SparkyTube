@@ -1,10 +1,17 @@
 package dev.sparkynox.sparkytube.player
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
@@ -83,7 +90,17 @@ class PlaybackService : MediaSessionService() {
 
         fun setResolvingNext(resolving: Boolean) {
             isResolvingNext = resolving
-            if (!resolving) isWaitingForNextResolve = false
+            if (!resolving) {
+                isWaitingForNextResolve = false
+                instance?.let { svc ->
+                    mainHandler.post {
+                        if (!isResolvingNext && !svc.hasActiveMedia(svc.player) && svc.fallbackFgActive) {
+                            svc.fallbackFgActive = false
+                            runCatching { ServiceCompat.stopForeground(svc, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+                        }
+                    }
+                }
+            }
         }
 
         // set by MainActivity, the notification / lock screen Next and Previous buttons end up here
@@ -606,16 +623,98 @@ class PlaybackService : MediaSessionService() {
         return mediaSession
     }
 
+    @Volatile private var fallbackFgActive = false
+
+    private fun hasActiveMedia(p: Player?): Boolean =
+        p != null &&
+            p.currentMediaItem != null &&
+            p.playbackState != Player.STATE_IDLE &&
+            p.playbackState != Player.STATE_ENDED
+
+    private fun ensureForegroundNotification(): Boolean {
+        return try {
+            val channelId = DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val nm = getSystemService(NotificationManager::class.java)
+                if (nm != null && nm.getNotificationChannel(channelId) == null) {
+                    nm.createNotificationChannel(
+                        NotificationChannel(channelId, "Playback", NotificationManager.IMPORTANCE_LOW)
+                    )
+                }
+            }
+            val open = PendingIntent.getActivity(
+                this,
+                0,
+                Intent(this, dev.sparkynox.sparkytube.MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val notification = NotificationCompat.Builder(this, channelId)
+                .setSmallIcon(androidx.media3.session.R.drawable.media3_notification_small_icon)
+                .setContentTitle(if (isResolvingNext) "Loading…" else "SparkyTube")
+                .setOngoing(isResolvingNext)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setContentIntent(open)
+                .build()
+            val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            } else {
+                0
+            }
+            ServiceCompat.startForeground(
+                this,
+                DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID,
+                notification,
+                fgType,
+            )
+            fallbackFgActive = true
+            true
+        } catch (t: Throwable) {
+            LogRecorder.w("Player", "fallback startForeground failed: ${t.javaClass.simpleName}")
+            false
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val result = super.onStartCommand(intent, flags, startId)
+        // Android 12+ requires startForeground() within seconds of any startForegroundService() call.
+        // If Media3 received a start command while the player is idle/empty/ended, satisfy it cleanly.
+        if (!hasActiveMedia(player)) {
+            val promoted = ensureForegroundNotification()
+            if (promoted && !isResolvingNext) {
+                fallbackFgActive = false
+                runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+                stopSelfResult(startId)
+            }
+        }
+        return result
+    }
+
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
         val p = player
-        // Keep the playback notification pinned in foreground across next-video resolution and slow-network buffering.
-        val keepForeground = isResolvingNext || (
-            p != null &&
-                p.currentMediaItem != null &&
-                p.playWhenReady &&
-                (p.playbackState == Player.STATE_BUFFERING || p.playbackState == Player.STATE_READY)
+        val activeMedia = hasActiveMedia(p)
+        // Keep the playback notification pinned across next-video resolution and buffering,
+        // but never escalate startInForegroundRequired when the player has no active media
+        // (Media3 can call startForegroundService() without promoting an idle/empty player).
+        val keepForeground = activeMedia && (
+            isResolvingNext ||
+                (p != null && p.playWhenReady && (p.playbackState == Player.STATE_BUFFERING || p.playbackState == Player.STATE_READY))
             )
-        super.onUpdateNotification(session, startInForegroundRequired || keepForeground)
+        val wantForeground = startInForegroundRequired || keepForeground
+        if (wantForeground && !activeMedia) {
+            ensureForegroundNotification()
+        } else if (activeMedia) {
+            fallbackFgActive = false
+        }
+        try {
+            super.onUpdateNotification(session, wantForeground)
+        } catch (t: Throwable) {
+            LogRecorder.w("Player", "onUpdateNotification failed: ${t.javaClass.simpleName}")
+            if (wantForeground) ensureForegroundNotification()
+        }
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
