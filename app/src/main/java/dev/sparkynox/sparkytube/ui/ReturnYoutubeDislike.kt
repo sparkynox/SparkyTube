@@ -11,7 +11,15 @@ import java.util.concurrent.TimeUnit
 // like / dislike counts from returnyoutubedislikeapi.com (YouTube hides the dislike number)
 object ReturnYouTubeDislike {
 
-    data class Votes(val likes: Long, val dislikes: Long)
+    data class Votes(
+        val likes: Long,
+        val dislikes: Long,
+        val rawLikes: Long = 0L,
+        val rawDislikes: Long = 0L,
+    ) {
+        val displayLikes: Long get() = if (likes > 0L) likes else rawLikes
+        val displayDislikes: Long get() = if (dislikes > 0L) dislikes else rawDislikes
+    }
 
     private val client = dev.sparkynox.sparkytube.net.SharedHttp.builder()
         .connectTimeout(6, TimeUnit.SECONDS)
@@ -41,7 +49,12 @@ object ReturnYouTubeDislike {
                         if (r.isSuccessful) {
                             val body = r.body?.string() ?: return@use
                             val o = JSONObject(body)
-                            val v = Votes(o.optLong("likes", 0), o.optLong("dislikes", 0))
+                            val v = Votes(
+                                likes = o.optLong("likes", 0L).coerceAtLeast(0L),
+                                dislikes = o.optLong("dislikes", 0L).coerceAtLeast(0L),
+                                rawLikes = o.optLong("rawLikes", 0L).coerceAtLeast(0L),
+                                rawDislikes = o.optLong("rawDislikes", 0L).coerceAtLeast(0L),
+                            )
                             synchronized(cache) { cache[videoId] = v }
                             return@withContext v
                         }

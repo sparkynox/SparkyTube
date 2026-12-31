@@ -3126,7 +3126,20 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
      * the video directly inside SparkyTube (including youtu.be and /shorts/ links).
      */
     private fun handleSendIntent(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_SEND) return
+        if (intent == null) return
+        val notifVideoId = intent.getStringExtra(dev.sparkynox.sparkytube.notifications.YtNotifications.EXTRA_VIDEO_ID)
+        if (!notifVideoId.isNullOrBlank()) {
+            val notifTitle = intent.getStringExtra(dev.sparkynox.sparkytube.notifications.YtNotifications.EXTRA_TITLE).orEmpty()
+            intent.removeExtra(dev.sparkynox.sparkytube.notifications.YtNotifications.EXTRA_VIDEO_ID)
+            binding.root.post { openVideo(notifVideoId, notifTitle) }
+            return
+        }
+        if (intent.getBooleanExtra(dev.sparkynox.sparkytube.notifications.YtNotifications.EXTRA_OPEN_INBOX, false)) {
+            intent.removeExtra(dev.sparkynox.sparkytube.notifications.YtNotifications.EXTRA_OPEN_INBOX)
+            showNotificationsSheet = true
+            return
+        }
+        if (intent.action != Intent.ACTION_SEND) return
         val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return
         val urlMatch = Regex("""https?://\S+""").find(sharedText)
         val extractedUrl = urlMatch?.value ?: sharedText
@@ -3303,7 +3316,10 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private var topQuality by androidx.compose.runtime.mutableStateOf(false)
     private var overflowItems by androidx.compose.runtime.mutableStateOf<List<dev.sparkynox.sparkytube.ui.OverflowItem>?>(null)
 
+    private var showNotificationsSheet by androidx.compose.runtime.mutableStateOf(false)
+
     private fun setupTopBar() {
+        dev.sparkynox.sparkytube.notifications.YtNotifications.ensureLoaded(this)
         binding.topBarCompose.setContent {
             dev.sparkynox.sparkytube.ui.SparkyTheme(fill = false) {
                 dev.sparkynox.sparkytube.ui.TopBar(
@@ -3322,7 +3338,13 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                     onAvatar = { nav.showAccounts = true },
                 )
                 overflowItems?.let { dev.sparkynox.sparkytube.ui.OverflowSheet(it) { overflowItems = null } }
-
+                if (showNotificationsSheet) {
+                    dev.sparkynox.sparkytube.ui.NotificationsSheet(
+                        onOpenVideo = { videoId, title -> openVideo(videoId, title) },
+                        onRequestPermission = { requestNotificationPermissionIfNeeded() },
+                        onDismiss = { showNotificationsSheet = false },
+                    )
+                }
             }
         }
     }
@@ -3341,6 +3363,28 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         val items = mutableListOf<Shortcut>()
         items += Shortcut("Settings", android.R.drawable.ic_menu_manage) {
             startActivity(Intent(this, dev.sparkynox.sparkytube.settings.SettingsComposeActivity::class.java))
+        }
+        val unread = dev.sparkynox.sparkytube.notifications.YtNotifications.unseenCount
+        items += Shortcut(
+            label = if (unread > 0) "Inbox ($unread)" else "Inbox",
+            icon = android.R.drawable.ic_popup_reminder,
+            active = unread > 0,
+        ) {
+            showNotificationsSheet = true
+        }
+        val alertsOn = dev.sparkynox.sparkytube.notifications.YtNotifications.isEnabled(this)
+        items += Shortcut(
+            label = if (alertsOn) "YT Alerts ON" else "YT Alerts",
+            icon = android.R.drawable.ic_lock_idle_alarm,
+            active = alertsOn,
+        ) {
+            val next = dev.sparkynox.sparkytube.notifications.YtNotifications.toggleAlerts(this)
+            if (next) requestNotificationPermissionIfNeeded()
+            android.widget.Toast.makeText(
+                this,
+                if (next) "YT Alerts ON (every ${dev.sparkynox.sparkytube.notifications.YtNotifications.intervalMinutes}m)" else "YT Alerts OFF",
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
         }
         val incognitoOn = dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled
         items += Shortcut(
@@ -6133,6 +6177,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         // Reconcile player container parent, mini-bar visibility, and watch page if anything drifted.
         ensurePlayerContainerMatchesState()
         dev.sparkynox.sparkytube.net.RemoteConfig.refreshIfStale(this)
+        if (dev.sparkynox.sparkytube.auth.Session.loggedIn && !dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+            lifecycleScope.launch { dev.sparkynox.sparkytube.notifications.YtNotifications.refreshUnseenCount(this@MainActivity) }
+        }
         window.decorView.postDelayed({
             if (!isFinishing && !isDestroyed) {
                 dev.sparkynox.sparkytube.net.RemoteConfig.checkBan(this)

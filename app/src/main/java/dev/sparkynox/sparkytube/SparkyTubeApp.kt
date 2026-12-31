@@ -99,6 +99,8 @@ class SparkyTubeApp : Application(), ImageLoaderFactory {
 
         // background check for new versions + developer messages (every ~6h, only on network)
         dev.sparkynox.sparkytube.update.UpdateManager.schedule(this)
+        // optional YouTube inbox polling (runs only if toggled ON from Quick Actions)
+        dev.sparkynox.sparkytube.notifications.YtNotifications.scheduleIfEnabled(this)
 
         // refresh the ad/tracker lists in the background on app start (version.json check, tiny when unchanged)
         if (SettingsPrefs.isBlocklistAutoUpdateEnabled(this)) {

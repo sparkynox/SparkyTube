@@ -294,9 +294,16 @@ fun WatchScreen(
                                 }
                             }
                         }
-                        val likeText = votes?.let { "Like · " + ReturnYouTubeDislike.compact(it.likes) }
-                            ?: info?.likeCount?.let { "Like · $it" }
-                            ?: "Like"
+                        val ytLikes = info?.likeCount?.takeIf { it.isNotBlank() && it != "0" }
+                        val rydLikes = votes?.likes?.takeIf { it > 0L }
+                        val rydRawLikes = votes?.rawLikes?.takeIf { it > 0L }
+                        val likeCountLabel = when {
+                            rydLikes != null -> ReturnYouTubeDislike.compact(rydLikes)
+                            ytLikes != null -> ytLikes
+                            rydRawLikes != null -> ReturnYouTubeDislike.compact(rydRawLikes)
+                            else -> null
+                        }
+                        val likeText = likeCountLabel?.let { "Like · $it" } ?: "Like"
                         likeBtn(likeText, reaction == 1, dev.sparkynox.sparkytube.R.drawable.ic_thumb_up) {
                             if (vid != null && !needLogin()) {
                                 tapHaptic()
@@ -309,7 +316,8 @@ fun WatchScreen(
                                 }
                             }
                         }
-                        likeBtn("Dislike" + (votes?.let { " · " + ReturnYouTubeDislike.compact(it.dislikes) } ?: ""), reaction == 2, dev.sparkynox.sparkytube.R.drawable.ic_thumb_down) {
+                        val dislikeLabel = votes?.displayDislikes?.takeIf { it > 0L }?.let { " · " + ReturnYouTubeDislike.compact(it) }.orEmpty()
+                        likeBtn("Dislike$dislikeLabel", reaction == 2, dev.sparkynox.sparkytube.R.drawable.ic_thumb_down) {
                             if (vid != null && !needLogin()) {
                                 tapHaptic()
                                 val prev = reaction
@@ -352,9 +360,11 @@ fun WatchScreen(
                     }
                     // RYD Like / Dislike glowing ratio bar
                     val v = votes
-                    val totalVotes = if (v != null) v.likes + v.dislikes else 0L
+                    val likesNum = v?.displayLikes ?: 0L
+                    val dislikesNum = v?.displayDislikes ?: 0L
+                    val totalVotes = likesNum + dislikesNum
                     if (v != null && totalVotes > 0L) {
-                        val ratio = (v.likes.toFloat() / totalVotes.toFloat()).coerceIn(0f, 1f)
+                        val ratio = (likesNum.toFloat() / totalVotes.toFloat()).coerceIn(0f, 1f)
                         val pct = (ratio * 100f).toInt()
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -547,8 +557,17 @@ fun WatchScreen(
     val cid = nav.watchId
     if (showComments && cid != null) CommentsSheet(videoId = cid, knownToken = info?.commentsToken, onDismiss = { showComments = false })
     if (showAbout && cid != null) {
-        val likesText = votes?.let { ReturnYouTubeDislike.compact(it.likes) } ?: info?.likeCount ?: "Unavailable"
-        val dislikesText = votes?.let { ReturnYouTubeDislike.compact(it.dislikes) } ?: if (rydOn) "Unavailable" else "Turn on RYD in Settings"
+        val ytLikesAbout = info?.likeCount?.takeIf { it.isNotBlank() && it != "0" }
+        val rydLikesAbout = votes?.likes?.takeIf { it > 0L }
+        val rydRawLikesAbout = votes?.rawLikes?.takeIf { it > 0L }
+        val likesText = when {
+            rydLikesAbout != null -> ReturnYouTubeDislike.compact(rydLikesAbout)
+            ytLikesAbout != null -> ytLikesAbout
+            rydRawLikesAbout != null -> "${ReturnYouTubeDislike.compact(rydRawLikesAbout)} (RYD)"
+            else -> "Hidden"
+        }
+        val dislikesText = votes?.displayDislikes?.takeIf { it > 0L }?.let { ReturnYouTubeDislike.compact(it) }
+            ?: if (rydOn) "Hidden / Unavailable" else "Turn on RYD in Settings"
         val commentsText = info?.commentCount ?: "Tap Comments to view"
         AlertDialog(
             onDismissRequest = { showAbout = false },

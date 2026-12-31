@@ -293,18 +293,22 @@ object InnerTubeClient {
     private fun findLikeCount(root: JSONObject): String? {
         runCatching {
             val vm = findFirst(root, "segmentedLikeDislikeButtonViewModel")
-            val title = vm?.optJSONObject("likeButtonViewModel")
+            val toggle = vm?.optJSONObject("likeButtonViewModel")
                 ?.optJSONObject("likeButtonViewModel")
                 ?.optJSONObject("toggleButtonViewModel")
                 ?.optJSONObject("toggleButtonViewModel")
-                ?.optJSONObject("defaultButtonViewModel")
-                ?.optJSONObject("buttonViewModel")
-                ?.optString("title")
-                ?.takeIf { it.isNotBlank() && !it.equals("like", true) }
-            if (title != null) return title
+            for (branch in listOf("defaultButtonViewModel", "toggledButtonViewModel")) {
+                val title = toggle?.optJSONObject(branch)
+                    ?.optJSONObject("buttonViewModel")
+                    ?.optString("title")
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() && it != "0" && !it.equals("like", true) && it.any { ch -> ch.isDigit() } }
+                if (title != null) return title
+            }
             val seg = findFirst(root, "segmentedLikeDislikeButtonRenderer")
             val legacy = text(seg?.optJSONObject("likeButton")?.optJSONObject("toggleButtonRenderer")?.optJSONObject("defaultText"))
-                ?.takeIf { it.isNotBlank() && !it.equals("like", true) }
+                ?.trim()
+                ?.takeIf { it.isNotBlank() && it != "0" && !it.equals("like", true) && it.any { ch -> ch.isDigit() } }
             if (legacy != null) return legacy
         }
         return null

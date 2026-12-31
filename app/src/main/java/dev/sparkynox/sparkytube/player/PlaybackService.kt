@@ -1,5 +1,6 @@
 package dev.sparkynox.sparkytube.player
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -7,6 +8,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -35,9 +37,12 @@ import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.google.common.collect.ImmutableList
 import dev.sparkynox.sparkytube.fx.LunoAudioProcessor
 import dev.sparkynox.sparkytube.fx.LunoFx
 import dev.sparkynox.sparkytube.fx.LunoVideoFx
@@ -101,7 +106,7 @@ class PlaybackService : MediaSessionService() {
             if (alive) {
                 instance?.let { svc ->
                     mainHandler.post {
-                        if (svc.shouldStayForeground()) svc.ensureForegroundNotification()
+                        if (svc.shouldStayForeground()) svc.repinCurrentNotification()
                     }
                 }
             }
@@ -146,6 +151,8 @@ class PlaybackService : MediaSessionService() {
             pendingStatus = ""
             instance?.let { svc ->
                 val drop = {
+                    svc.cancelPendingRepin()
+                    svc.lastMediaNotification = null
                     if (!svc.shouldStayForeground()) {
                         svc.fallbackFgActive = false
                         runCatching { ServiceCompat.stopForeground(svc, ServiceCompat.STOP_FOREGROUND_REMOVE) }
@@ -215,8 +222,59 @@ class PlaybackService : MediaSessionService() {
     private var switchPollRunnable: Runnable? = null
     private val retiringPlayers = mutableListOf<ExoPlayer>()
 
+    @Volatile private var lastMediaNotification: Notification? = null
+    private var repinRunnable: Runnable? = null
+
+    private fun cancelPendingRepin() {
+        repinRunnable?.let { mainHandler.removeCallbacks(it) }
+        repinRunnable = null
+    }
+
+    private fun repinCurrentNotification(): Boolean {
+        val n = lastMediaNotification ?: return ensureForegroundNotification()
+        return try {
+            if (shouldStayForeground()) {
+                n.flags = n.flags or Notification.FLAG_ONGOING_EVENT
+            }
+            val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            } else {
+                0
+            }
+            ServiceCompat.startForeground(
+                this,
+                DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID,
+                n,
+                fgType,
+            )
+            fallbackFgActive = false
+            true
+        } catch (t: Throwable) {
+            LogRecorder.w("Player", "repin startForeground failed: ${t.javaClass.simpleName}")
+            ensureForegroundNotification()
+        }
+    }
+
+    private fun repinForegroundSoon() {
+        cancelPendingRepin()
+        val r = Runnable {
+            repinRunnable = null
+            if (shouldStayForeground()) repinCurrentNotification()
+        }
+        repinRunnable = r
+        mainHandler.postDelayed(r, 120L)
+    }
+
     private val widgetListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) = NowPlayingWidget.refresh(this@PlaybackService)
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            NowPlayingWidget.refresh(this@PlaybackService)
+            if (!playWhenReady && shouldStayForeground()) {
+                // Re-assert foreground priority after pause so heavy foreground apps (e.g. games)
+                // cannot trigger LMK to kill the paused playback process.
+                repinForegroundSoon()
+            }
+        }
         override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) = NowPlayingWidget.refresh(this@PlaybackService)
     }
 
@@ -345,9 +403,32 @@ class PlaybackService : MediaSessionService() {
             .setBitmapLoader(thumbs)
             .build()
 
-        setMediaNotificationProvider(
-            DefaultMediaNotificationProvider.Builder(this).build()
-        )
+        val baseProvider = DefaultMediaNotificationProvider.Builder(this).build()
+        setMediaNotificationProvider(object : MediaNotification.Provider {
+            override fun createNotification(
+                mediaSession: MediaSession,
+                customLayout: ImmutableList<CommandButton>,
+                actionFactory: MediaNotification.ActionFactory,
+                onNotificationChangedCallback: MediaNotification.Provider.Callback,
+            ): MediaNotification {
+                val wrappedCallback = MediaNotification.Provider.Callback { updated ->
+                    if (shouldStayForeground()) {
+                        updated.notification.flags = updated.notification.flags or Notification.FLAG_ONGOING_EVENT
+                    }
+                    lastMediaNotification = updated.notification
+                    onNotificationChangedCallback.onNotificationChanged(updated)
+                }
+                val mn = baseProvider.createNotification(mediaSession, customLayout, actionFactory, wrappedCallback)
+                if (shouldStayForeground()) {
+                    mn.notification.flags = mn.notification.flags or Notification.FLAG_ONGOING_EVENT
+                }
+                lastMediaNotification = mn.notification
+                return mn
+            }
+
+            override fun handleCustomCommand(session: MediaSession, action: String, extras: Bundle): Boolean =
+                baseProvider.handleCustomCommand(session, action, extras)
+        })
         // Warm Android's MediaCodecList + Media3's decoder info cache off the main thread so the first play skips codec lookup delay without keeping unused hardware decoders in RAM.
         mainHandler.postDelayed({ warmCodecCache() }, 300L)
     }
@@ -792,9 +873,12 @@ class PlaybackService : MediaSessionService() {
         }
         try {
             super.onUpdateNotification(session, wantForeground)
+            if (wantForeground && p != null && !p.playWhenReady) {
+                repinForegroundSoon()
+            }
         } catch (t: Throwable) {
             LogRecorder.w("Player", "onUpdateNotification failed: ${t.javaClass.simpleName}")
-            if (wantForeground) ensureForegroundNotification()
+            if (wantForeground) repinCurrentNotification()
         }
     }
 
@@ -810,6 +894,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        cancelPendingRepin()
+        lastMediaNotification = null
         cancelPendingSwitchInternal()
         for (p in retiringPlayers.toList()) {
             retiringPlayers.remove(p)
