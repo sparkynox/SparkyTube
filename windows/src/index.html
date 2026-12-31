@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="mica">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SparkyTube</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <button class="brand" id="brandHome" title="Home">
+        <img src="icon.png" alt="SparkyTube" class="brand-icon" />
+        <span class="brand-text"><span class="accent">Sparky</span>Tube</span>
+        <span class="badge-win">Win11</span>
+      </button>
+
+      <form class="search-bar" id="searchForm">
+        <svg viewBox="0 0 24 24" class="icon"><path d="M10 4a6 6 0 1 1 0 12 6 6 0 0 1 0-12m0-2a8 8 0 1 0 4.9 14.32l5.39 5.39 1.42-1.42-5.39-5.39A8 8 0 0 0 10 2z"/></svg>
+        <input id="searchInput" type="text" placeholder="Search YouTube… (press /)" autocomplete="off" />
+        <button type="submit" class="search-go">Search</button>
+      </form>
+
+      <div class="topbar-actions">
+        <button class="pill-btn" id="incognitoBtn" title="Toggle Incognito Mode">
+          <svg viewBox="0 0 24 24" class="icon"><path d="M12 2a5 5 0 0 0-5 5v2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2h-2V7a5 5 0 0 0-5-5zm-3 5a3 3 0 0 1 6 0v2H9V7zm3 6a2 2 0 0 1 1 3.73V19h-2v-2.27A2 2 0 0 1 12 13z"/></svg>
+          <span id="incognitoLabel">Incognito</span>
+        </button>
+        <button class="icon-btn" id="refreshBtn" title="Refresh feed">
+          <svg viewBox="0 0 24 24" class="icon"><path d="M17.65 6.35A8 8 0 1 0 19.73 14h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <nav class="nav-rail" aria-label="Primary">
+        <button class="nav-item active" data-view="home">
+          <svg viewBox="0 0 24 24" class="icon"><path d="M12 3 3 10.5V21h6v-6h6v6h6V10.5L12 3z"/></svg>
+          <span>Home</span>
+        </button>
+        <button class="nav-item" data-view="subs">
+          <svg viewBox="0 0 24 24" class="icon"><path d="M4 6h16v2H4V6zm2-4h12v2H6V2zm14 8H4a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2zm-10 8v-6l5 3-5 3z"/></svg>
+          <span>Subs</span>
+        </button>
+        <button class="nav-item" data-view="history">
+          <svg viewBox="0 0 24 24" class="icon"><path d="M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 2.05 4.95l-1.42 1.42A9 9 0 1 0 13 3zm-1 5v5l4.25 2.52.75-1.23-3.5-2.08V8H12z"/></svg>
+          <span>History</span>
+        </button>
+        <button class="nav-item" data-view="saved">
+          <svg viewBox="0 0 24 24" class="icon"><path d="M6 2h12a2 2 0 0 1 2 2v18l-8-4-8 4V4a2 2 0 0 1 2-2z"/></svg>
+          <span>Saved</span>
+        </button>
+        <div class="nav-spacer"></div>
+        <button class="nav-item" data-view="settings">
+          <svg viewBox="0 0 24 24" class="icon"><path d="M19.14 12.94a7.5 7.5 0 0 0 .06-.94 7.5 7.5 0 0 0-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7 7 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54a7 7 0 0 0-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.7 8.84a.5.5 0 0 0 .12.64l2.03 1.58a7.5 7.5 0 0 0-.06.94 7.5 7.5 0 0 0 .06.94L2.82 14.52a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .6.22l2.39-.96c.5.39 1.04.71 1.62.94l.36 2.54a.5.5 0 0 0 .5.42h3.84a.5.5 0 0 0 .5-.42l.36-2.54a7 7 0 0 0 1.62-.94l2.39.96a.5.5 0 0 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 15.5 12 3.5 3.5 0 0 1 12 15.5z"/></svg>
+          <span>Settings</span>
+        </button>
+      </nav>
+
+      <main class="content" id="content">
+        <section id="feedView" class="view active">
+          <div class="chips" id="chipsBar"></div>
+          <div class="status-banner hidden" id="feedBanner"></div>
+          <div class="section-heading hidden" id="searchHeading"></div>
+          <div class="video-grid" id="videoGrid"></div>
+          <div class="empty-state hidden" id="feedEmpty"></div>
+        </section>
+
+        <section id="watchView" class="view">
+          <div class="watch-layout" id="watchLayout">
+            <div class="watch-primary">
+              <div class="player-frame-wrap">
+                <iframe
+                  id="playerFrame"
+                  title="SparkyTube Player"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                  allowfullscreen
+                ></iframe>
+              </div>
+
+              <div class="sb-bar hidden" id="sbBar"></div>
+
+              <h1 class="watch-title" id="watchTitle">Loading…</h1>
+              <div class="watch-meta-row">
+                <div class="watch-channel">
+                  <img id="watchAvatar" class="avatar-lg hidden" alt="" />
+                  <div>
+                    <div class="watch-channel-name" id="watchChannel">—</div>
+                    <div class="watch-channel-sub" id="watchSubs"></div>
+                  </div>
+                  <button class="pill-btn primary-soft" id="subBtn">Subscribe</button>
+                </div>
+
+                <div class="watch-actions">
+                  <button class="pill-btn" id="likeBtn">Like</button>
+                  <button class="pill-btn" id="dislikeBtn">Dislike</button>
+                  <button class="pill-btn" id="saveBtn">Save</button>
+                  <button class="pill-btn" id="blockBtn">Block</button>
+                  <button class="pill-btn" id="theaterBtn" title="Theater mode (T)">Theater</button>
+                  <button class="pill-btn" id="fullscreenBtn" title="Fullscreen (F)">Fullscreen</button>
+                  <button class="pill-btn" id="copyBtn">Copy link</button>
+                  <button class="pill-btn" id="openYtBtn">YouTube</button>
+                </div>
+              </div>
+
+              <div class="ratio-wrap hidden" id="ratioWrap">
+                <div class="ratio-track"><div class="ratio-fill" id="ratioFill"></div></div>
+                <span id="ratioLabel"></span>
+              </div>
+
+              <div class="desc-card">
+                <div class="desc-stats" id="watchStats"></div>
+                <p class="desc-text" id="watchDesc"></p>
+              </div>
+
+              <div class="comments-card">
+                <div class="comments-header">
+                  <h2>Comments</h2>
+                  <button class="pill-btn" id="loadCommentsBtn">Load comments</button>
+                </div>
+                <div id="commentsList" class="comments-list"></div>
+              </div>
+            </div>
+
+            <aside class="watch-related">
+              <div class="related-header">
+                <h3>Up Next</h3>
+              </div>
+              <div id="relatedList" class="related-list"></div>
+            </aside>
+          </div>
+        </section>
+
+        <section id="libraryView" class="view">
+          <div class="page-head">
+            <h1 id="libraryTitle">Library</h1>
+            <button class="pill-btn hidden" id="clearHistoryBtn">Clear history</button>
+          </div>
+          <div id="libraryBody"></div>
+        </section>
+
+        <section id="settingsView" class="view">
+          <div class="page-head"><h1>Settings</h1></div>
+          <div class="settings-grid">
+            <div class="settings-card">
+              <h2>Appearance</h2>
+              <p class="muted">Live Fluent themes inspired by SparkyTube Android.</p>
+              <div class="theme-picker" id="themePicker">
+                <button class="theme-chip" data-theme-pick="mica">Mica Win11</button>
+                <button class="theme-chip" data-theme-pick="obsidian">Obsidian M3</button>
+                <button class="theme-chip" data-theme-pick="glass">Glass Pro</button>
+                <button class="theme-chip" data-theme-pick="pastel">Pastel Anime</button>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <h2>Playback &amp; Integrations</h2>
+              <label class="toggle-row">
+                <span>Return YouTube Dislike (with hidden-like <code>rawLikes</code> fallback)</span>
+                <input type="checkbox" id="optRyd" />
+              </label>
+              <label class="toggle-row">
+                <span>SponsorBlock segment alerts</span>
+                <input type="checkbox" id="optSb" />
+              </label>
+              <label class="toggle-row">
+                <span>Autoplay / quick next queue</span>
+                <input type="checkbox" id="optAutoplay" />
+              </label>
+              <label class="toggle-row">
+                <span>Data Saver thumbnails (skip heavy avatars)</span>
+                <input type="checkbox" id="optDataSaver" />
+              </label>
+            </div>
+
+            <div class="settings-card settings-span">
+              <div class="page-head">
+                <h2>Channel Blacklist</h2>
+                <span class="muted" id="blacklistCount">0 blocked</span>
+              </div>
+              <form class="inline-form" id="blockForm">
+                <input id="blockInput" type="text" placeholder="Add channel name or @handle to block…" />
+                <button type="submit" class="pill-btn primary-soft">Block</button>
+              </form>
+              <div id="blacklistBody" class="chip-list"></div>
+            </div>
+
+            <div class="settings-card settings-span">
+              <h2>Keyboard Shortcuts</h2>
+              <div class="shortcuts-row">
+                <span><kbd>/</kbd> Search</span>
+                <span><kbd>T</kbd> Theater Mode</span>
+                <span><kbd>F</kbd> Fullscreen</span>
+                <span><kbd>Esc</kbd> Back / Unfocus</span>
+              </div>
+              <p class="muted" style="margin-top:12px;">SparkyTube Windows 11 v3.0.1 — Tauri v2 (Rust + WebView2). Data stored locally in <code>%APPDATA%\SparkyTube\data.json</code>.</p>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>
