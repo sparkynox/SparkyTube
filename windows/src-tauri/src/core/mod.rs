@@ -1,4 +1,5 @@
 pub mod addons;
+pub mod extractor;
 pub mod innertube;
 pub mod store;
 

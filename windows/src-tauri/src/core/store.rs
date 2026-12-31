@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -22,25 +23,56 @@ pub struct ChannelEntry {
     pub avatar: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppStats {
+    pub videos_watched: u64,
+    pub watch_seconds: u64,
+    pub sb_segments_skipped: u64,
+    pub sb_seconds_skipped: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
     pub theme: String,
+    pub accent: String,
+    pub card_layout: String,
+    pub nav_style: String,
+    pub border_glow: bool,
+    pub lite_motion: bool,
     pub sponsorblock: bool,
+    pub sb_autoskip: bool,
     pub ryd: bool,
     pub autoplay: bool,
     pub data_saver: bool,
+    pub music_mode: bool,
+    pub playback_speed: f64,
+    pub default_quality: u32,
+    pub custom_aria_url: String,
+    pub custom_aria_key: String,
     pub sb_categories: Vec<String>,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            theme: "mica".to_string(),
+            theme: "obsidian".to_string(),
+            accent: String::new(),
+            card_layout: "rounded".to_string(),
+            nav_style: "rail".to_string(),
+            border_glow: true,
+            lite_motion: false,
             sponsorblock: true,
+            sb_autoskip: true,
             ryd: true,
             autoplay: true,
             data_saver: false,
+            music_mode: false,
+            playback_speed: 1.0,
+            default_quality: 720,
+            custom_aria_url: String::new(),
+            custom_aria_key: String::new(),
             sb_categories: vec![
                 "sponsor".to_string(),
                 "selfpromo".to_string(),
@@ -60,6 +92,8 @@ pub struct LibraryData {
     pub saved: Vec<HistoryEntry>,
     pub subs: Vec<ChannelEntry>,
     pub blacklist: Vec<ChannelEntry>,
+    pub positions: HashMap<String, f64>,
+    pub stats: AppStats,
     pub settings: AppSettings,
 }
 
@@ -133,10 +167,14 @@ impl AppStore {
     pub fn record_history(&self, mut entry: HistoryEntry) -> LibrarySnapshot {
         if !self.is_incognito() {
             if let Ok(mut g) = self.state.lock() {
+                let is_new = !g.history.iter().any(|h| h.video_id == entry.video_id);
                 entry.watched_at = now_secs();
                 g.history.retain(|h| h.video_id != entry.video_id);
                 g.history.insert(0, entry);
-                g.history.truncate(200);
+                g.history.truncate(250);
+                if is_new {
+                    g.stats.videos_watched = g.stats.videos_watched.saturating_add(1);
+                }
                 self.save_locked(&g);
             }
         }
@@ -146,7 +184,45 @@ impl AppStore {
     pub fn clear_history(&self) -> LibrarySnapshot {
         if let Ok(mut g) = self.state.lock() {
             g.history.clear();
+            g.positions.clear();
             self.save_locked(&g);
+        }
+        self.snapshot()
+    }
+
+    pub fn save_position(&self, video_id: &str, seconds: f64) {
+        if self.is_incognito() || video_id.trim().is_empty() || !seconds.is_finite() {
+            return;
+        }
+        if let Ok(mut g) = self.state.lock() {
+            if seconds < 5.0 {
+                g.positions.remove(video_id);
+            } else {
+                g.positions.insert(video_id.to_string(), seconds);
+                if g.positions.len() > 250 {
+                    if let Some(first_key) = g.positions.keys().next().cloned() {
+                        g.positions.remove(&first_key);
+                    }
+                }
+            }
+            self.save_locked(&g);
+        }
+    }
+
+    pub fn add_stats(
+        &self,
+        watch_delta_sec: u64,
+        sb_segments: u64,
+        sb_seconds: u64,
+    ) -> LibrarySnapshot {
+        if !self.is_incognito() {
+            if let Ok(mut g) = self.state.lock() {
+                g.stats.watch_seconds = g.stats.watch_seconds.saturating_add(watch_delta_sec);
+                g.stats.sb_segments_skipped =
+                    g.stats.sb_segments_skipped.saturating_add(sb_segments);
+                g.stats.sb_seconds_skipped = g.stats.sb_seconds_skipped.saturating_add(sb_seconds);
+                self.save_locked(&g);
+            }
         }
         self.snapshot()
     }
@@ -190,7 +266,8 @@ impl AppStore {
         if !key.is_empty() {
             if let Ok(mut g) = self.state.lock() {
                 let exists = g.blacklist.iter().any(|b| {
-                    b.channel_id.eq_ignore_ascii_case(&key) || b.name.eq_ignore_ascii_case(&channel.name)
+                    b.channel_id.eq_ignore_ascii_case(&key)
+                        || b.name.eq_ignore_ascii_case(&channel.name)
                 });
                 if !exists {
                     g.blacklist.insert(
@@ -211,16 +288,17 @@ impl AppStore {
     pub fn unblock_channel(&self, id_or_name: &str) -> LibrarySnapshot {
         let q = id_or_name.trim().to_lowercase();
         if let Ok(mut g) = self.state.lock() {
-            g.blacklist.retain(|b| {
-                b.channel_id.to_lowercase() != q && b.name.to_lowercase() != q
-            });
+            g.blacklist
+                .retain(|b| b.channel_id.to_lowercase() != q && b.name.to_lowercase() != q);
             self.save_locked(&g);
         }
         self.snapshot()
     }
 
     pub fn is_blocked(&self, channel_id: Option<&str>, name: &str) -> bool {
-        let Ok(g) = self.state.lock() else { return false };
+        let Ok(g) = self.state.lock() else {
+            return false;
+        };
         let n = name.trim().to_lowercase();
         g.blacklist.iter().any(|b| {
             (!n.is_empty() && b.name.trim().eq_ignore_ascii_case(&n))

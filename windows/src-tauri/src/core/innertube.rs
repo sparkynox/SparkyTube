@@ -106,7 +106,11 @@ fn read_text(v: Option<&Value>) -> String {
 }
 
 fn last_thumb(v: Option<&Value>) -> Option<String> {
-    let arr = v?.get("thumbnails")?.as_array()?;
+    let obj = v?;
+    let arr = obj
+        .get("thumbnails")
+        .or_else(|| obj.get("sources"))
+        .and_then(|x| x.as_array())?;
     let raw = arr.last()?.get("url")?.as_str()?;
     if raw.is_empty() {
         return None;
@@ -347,6 +351,97 @@ pub async fn search_videos(client: &reqwest::Client, query: &str) -> Result<Vec<
     let mut items = Vec::new();
     let mut seen = std::collections::HashSet::new();
     collect_videos(&root, &mut items, &mut seen);
+    Ok(items)
+}
+
+fn collect_shorts(node: &Value, out: &mut Vec<VideoCard>, seen: &mut std::collections::HashSet<String>) {
+    match node {
+        Value::Object(map) => {
+            if let Some(reel) = map.get("reelItemRenderer") {
+                if let Some(vid) = reel.get("videoId").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+                    if seen.insert(vid.to_string()) {
+                        let title = read_text(reel.get("headline"));
+                        let views = read_text(reel.get("viewCountText"));
+                        let thumb = last_thumb(reel.get("thumbnail"))
+                            .unwrap_or_else(|| format!("https://i.ytimg.com/vi/{vid}/hqdefault.jpg"));
+                        out.push(VideoCard {
+                            video_id: vid.to_string(),
+                            title: if title.is_empty() { "YouTube Short".to_string() } else { title },
+                            channel: "Shorts".to_string(),
+                            channel_id: None,
+                            channel_avatar: None,
+                            views,
+                            published: String::new(),
+                            duration: "SHORT".to_string(),
+                            thumbnail: thumb,
+                            is_live: false,
+                        });
+                    }
+                }
+            }
+            if let Some(svm) = map.get("shortsLockupViewModel") {
+                let vid = svm
+                    .get("onTap")
+                    .and_then(|x| x.get("innertubeCommand"))
+                    .and_then(|x| x.get("reelWatchEndpoint"))
+                    .and_then(|x| x.get("videoId"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("");
+                if !vid.is_empty() && seen.insert(vid.to_string()) {
+                    let meta = svm.get("overlayMetadata");
+                    let title = read_text(meta.and_then(|m| m.get("primaryText")));
+                    let views = read_text(meta.and_then(|m| m.get("secondaryText")));
+                    let thumb = last_thumb(svm.get("thumbnail"))
+                        .unwrap_or_else(|| format!("https://i.ytimg.com/vi/{vid}/hqdefault.jpg"));
+                    out.push(VideoCard {
+                        video_id: vid.to_string(),
+                        title: if title.is_empty() { "YouTube Short".to_string() } else { title },
+                        channel: "Shorts".to_string(),
+                        channel_id: None,
+                        channel_avatar: None,
+                        views,
+                        published: String::new(),
+                        duration: "SHORT".to_string(),
+                        thumbnail: thumb,
+                        is_live: false,
+                    });
+                }
+            }
+            if let Some(vr) = map.get("videoRenderer") {
+                if let Some(mut card) = parse_video_renderer(vr) {
+                    if seen.insert(card.video_id.clone()) {
+                        if card.duration.is_empty() {
+                            card.duration = "SHORT".to_string();
+                        }
+                        out.push(card);
+                    }
+                }
+            }
+            for v in map.values() {
+                collect_shorts(v, out, seen);
+            }
+        }
+        Value::Array(arr) => {
+            for v in arr {
+                collect_shorts(v, out, seen);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub async fn fetch_shorts(client: &reqwest::Client) -> Result<Vec<VideoCard>, String> {
+    let mut items = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    if let Ok(root) = post(client, "search", json!({ "query": "#shorts trending gaming music anime" })).await {
+        collect_shorts(&root, &mut items, &mut seen);
+    }
+    if items.len() < 8 {
+        if let Ok(root) = post(client, "browse", json!({ "browseId": "FEwhat_to_watch" })).await {
+            collect_shorts(&root, &mut items, &mut seen);
+        }
+    }
+    items.truncate(30);
     Ok(items)
 }
 

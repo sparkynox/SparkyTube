@@ -17,11 +17,11 @@
         "minHeight": 600,
         "center": true,
         "theme": "Dark",
-        "backgroundColor": "#0f1116"
+        "backgroundColor": "#000000"
       }
     ],
     "security": {
-      "csp": "default-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.ytimg.com https://*.ggpht.com https://*.googleusercontent.com https://yt3.ggpht.com; frame-src https://www.youtube-nocookie.com https://www.youtube.com; connect-src 'self' ipc: http://ipc.localhost; media-src 'self' https:"
+      "csp": "default-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; frame-src https://www.youtube-nocookie.com https://www.youtube.com; connect-src 'self' ipc: http://ipc.localhost https: http:; media-src 'self' https: http: blob:;"
     }
   },
   "bundle": {

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="mica">
+<html lang="en" data-theme="obsidian" data-layout="rounded" data-nav="rail">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,36 +7,50 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <div class="ambient-bg" aria-hidden="true"></div>
   <div class="app-shell">
+    <!-- Top Header -->
     <header class="topbar">
       <button class="brand" id="brandHome" title="Home">
-        <img src="icon.png" alt="SparkyTube" class="brand-icon" />
+        <div class="brand-icon-wrap">
+          <img src="icon.png" alt="SparkyTube" class="brand-icon" />
+        </div>
         <span class="brand-text"><span class="accent">Sparky</span>Tube</span>
-        <span class="badge-win">Win11</span>
+        <span class="badge-win">v3.0.1</span>
       </button>
 
       <form class="search-bar" id="searchForm">
-        <svg viewBox="0 0 24 24" class="icon"><path d="M10 4a6 6 0 1 1 0 12 6 6 0 0 1 0-12m0-2a8 8 0 1 0 4.9 14.32l5.39 5.39 1.42-1.42-5.39-5.39A8 8 0 0 0 10 2z"/></svg>
-        <input id="searchInput" type="text" placeholder="Search YouTube… (press /)" autocomplete="off" />
+        <svg viewBox="0 0 24 24" class="icon muted-icon"><path d="M10 4a6 6 0 1 1 0 12 6 6 0 0 1 0-12m0-2a8 8 0 1 0 4.9 14.32l5.39 5.39 1.42-1.42-5.39-5.39A8 8 0 0 0 10 2z"/></svg>
+        <input id="searchInput" type="text" placeholder="Search videos, music, channels… (/)" autocomplete="off" />
+        <button type="button" class="clear-x hidden" id="searchClear" title="Clear">×</button>
         <button type="submit" class="search-go">Search</button>
       </form>
 
       <div class="topbar-actions">
+        <button class="pill-btn ghost-glow" id="quickActionsBtn" title="Quick Actions">
+          <svg viewBox="0 0 24 24" class="icon"><path d="M4 6h16v2H4V6zm0 5h16v2H4v-2zm0 5h10v2H4v-2z"/></svg>
+          <span class="hide-sm">Quick</span>
+        </button>
         <button class="pill-btn" id="incognitoBtn" title="Toggle Incognito Mode">
           <svg viewBox="0 0 24 24" class="icon"><path d="M12 2a5 5 0 0 0-5 5v2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2h-2V7a5 5 0 0 0-5-5zm-3 5a3 3 0 0 1 6 0v2H9V7zm3 6a2 2 0 0 1 1 3.73V19h-2v-2.27A2 2 0 0 1 12 13z"/></svg>
-          <span id="incognitoLabel">Incognito</span>
+          <span id="incognitoLabel" class="hide-sm">Incognito</span>
         </button>
-        <button class="icon-btn" id="refreshBtn" title="Refresh feed">
+        <button class="icon-btn" id="refreshBtn" title="Refresh">
           <svg viewBox="0 0 24 24" class="icon"><path d="M17.65 6.35A8 8 0 1 0 19.73 14h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
         </button>
       </div>
     </header>
 
     <div class="workspace">
-      <nav class="nav-rail" aria-label="Primary">
+      <!-- Primary Navigation (Left Rail or Floating Bottom Pill via CSS) -->
+      <nav class="nav-rail" id="primaryNav" aria-label="Primary">
         <button class="nav-item active" data-view="home">
           <svg viewBox="0 0 24 24" class="icon"><path d="M12 3 3 10.5V21h6v-6h6v6h6V10.5L12 3z"/></svg>
           <span>Home</span>
+        </button>
+        <button class="nav-item" data-view="shorts">
+          <svg viewBox="0 0 24 24" class="icon"><path d="M17.77 10.32l-1.2-.5L18 9.06a3.74 3.74 0 0 0-3.5-6.62L6 6.94a3.74 3.74 0 0 0 .23 6.74l1.2.49L6 14.93a3.75 3.75 0 0 0 3.5 6.63l8.5-4.5a3.74 3.74 0 0 0-.23-6.74zM10 14.65v-5.3L15 12l-5 2.65z"/></svg>
+          <span>Shorts</span>
         </button>
         <button class="nav-item" data-view="subs">
           <svg viewBox="0 0 24 24" class="icon"><path d="M4 6h16v2H4V6zm2-4h12v2H6V2zm14 8H4a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2zm-10 8v-6l5 3-5 3z"/></svg>
@@ -50,6 +64,10 @@
           <svg viewBox="0 0 24 24" class="icon"><path d="M6 2h12a2 2 0 0 1 2 2v18l-8-4-8 4V4a2 2 0 0 1 2-2z"/></svg>
           <span>Saved</span>
         </button>
+        <button class="nav-item" data-view="stats">
+          <svg viewBox="0 0 24 24" class="icon"><path d="M5 9.2h3V19H5V9.2zM10.6 5h2.8v14h-2.8V5zm5.6 8H19v6h-2.8v-6z"/></svg>
+          <span>Stats</span>
+        </button>
         <div class="nav-spacer"></div>
         <button class="nav-item" data-view="settings">
           <svg viewBox="0 0 24 24" class="icon"><path d="M19.14 12.94a7.5 7.5 0 0 0 .06-.94 7.5 7.5 0 0 0-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7 7 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54a7 7 0 0 0-1.62.94l-2.39-.96a.5.5 0 0 0-.6.22L2.7 8.84a.5.5 0 0 0 .12.64l2.03 1.58a7.5 7.5 0 0 0-.06.94 7.5 7.5 0 0 0 .06.94L2.82 14.52a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .6.22l2.39-.96c.5.39 1.04.71 1.62.94l.36 2.54a.5.5 0 0 0 .5.42h3.84a.5.5 0 0 0 .5-.42l.36-2.54a7 7 0 0 0 1.62-.94l2.39.96a.5.5 0 0 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 15.5 12 3.5 3.5 0 0 1 12 15.5z"/></svg>
@@ -57,27 +75,155 @@
         </button>
       </nav>
 
+      <!-- Main Scrollable Viewport -->
       <main class="content" id="content">
+        <!-- HOME / SEARCH FEED -->
         <section id="feedView" class="view active">
           <div class="chips" id="chipsBar"></div>
-          <div class="status-banner hidden" id="feedBanner"></div>
+          <div class="hero-card hidden" id="heroCard"></div>
+          <div class="incog-banner hidden" id="incogBanner">
+            <span>Incognito Mode is ON — history, resume positions, stats, saves, and subscriptions are paused and reset on restart.</span>
+          </div>
           <div class="section-heading hidden" id="searchHeading"></div>
           <div class="video-grid" id="videoGrid"></div>
           <div class="empty-state hidden" id="feedEmpty"></div>
         </section>
 
+        <!-- SHORTS VIEW -->
+        <section id="shortsView" class="view">
+          <div class="page-head">
+            <div>
+              <h1>Shorts</h1>
+              <p class="muted">Vertical feed powered by InnerTube • Click any Short to launch immersive playback</p>
+            </div>
+            <button class="pill-btn" id="refreshShortsBtn">Refresh Shorts</button>
+          </div>
+          <div class="shorts-grid" id="shortsGrid"></div>
+          <div class="empty-state hidden" id="shortsEmpty"></div>
+        </section>
+
+        <!-- WATCH VIEW -->
         <section id="watchView" class="view">
           <div class="watch-layout" id="watchLayout">
             <div class="watch-primary">
-              <div class="player-frame-wrap">
+              <div class="player-shell" id="playerShell">
+                <img id="playerPoster" class="player-poster" alt="" />
+                <div class="player-glow-bg" id="playerGlowBg"></div>
+
+                <!-- Native HTML5 Video + optional synced adaptive Audio (NO crossorigin attribute!) -->
+                <video id="videoEl" class="player-video" playsinline preload="auto"></video>
+                <audio id="audioEl" preload="auto"></audio>
+
+                <!-- Music Mode Visualizer Overlay -->
+                <div class="music-stage hidden" id="musicStage">
+                  <div class="vinyl-wrap" id="vinylWrap">
+                    <img id="musicArt" alt="" />
+                    <div class="vinyl-hole"></div>
+                  </div>
+                  <div class="music-meta">
+                    <span class="music-tag">MUSIC MODE • AUDIO ONLY</span>
+                    <div class="music-title" id="musicTitle">—</div>
+                    <div class="music-channel" id="musicChannel">—</div>
+                    <div class="eq-bars" id="eqBars">
+                      <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Fallback Embed Iframe (strict-origin-when-cross-origin!) -->
                 <iframe
                   id="playerFrame"
-                  title="SparkyTube Player"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                  class="player-iframe hidden"
+                  title="SparkyTube Embed Player"
+                  referrerpolicy="strict-origin-when-cross-origin"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
                   allowfullscreen
                 ></iframe>
+
+                <!-- Loading / Stream Resolving Overlay -->
+                <div class="player-loading hidden" id="playerLoading">
+                  <div class="spinner"></div>
+                  <div id="playerLoadingText">Resolving direct stream…</div>
+                </div>
+
+                <!-- Autoplay Next Countdown Overlay -->
+                <div class="autoplay-overlay hidden" id="autoplayOverlay">
+                  <div class="autoplay-card">
+                    <div class="muted">Up Next in <span id="autoplaySec">5</span>s</div>
+                    <div class="autoplay-title" id="autoplayTitle"></div>
+                    <div class="autoplay-btns">
+                      <button class="pill-btn primary-soft" id="autoplayNowBtn">Play now</button>
+                      <button class="pill-btn" id="autoplayCancelBtn">Cancel</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Top Stream Source Pill -->
+                <div class="player-top-badges">
+                  <span class="source-pill" id="sourcePill">Idle</span>
+                  <span class="sleep-pill hidden" id="sleepPill"></span>
+                </div>
+
+                <!-- Custom SparkyTube Controls -->
+                <div class="player-controls" id="playerControls">
+                  <div class="seek-row">
+                    <div class="seek-track" id="seekTrack">
+                      <div class="seek-buffer" id="seekBuffer"></div>
+                      <div class="seek-sb-layer" id="seekSbLayer"></div>
+                      <div class="seek-fill" id="seekFill"></div>
+                      <div class="seek-thumb" id="seekThumb"></div>
+                    </div>
+                    <div class="seek-tip hidden" id="seekTip">0:00</div>
+                  </div>
+
+                  <div class="ctrl-row">
+                    <div class="ctrl-left">
+                      <button class="ctrl-btn" id="ctrlPlay" title="Play/Pause (Space)">
+                        <svg viewBox="0 0 24 24" class="icon" id="playIcon"><path d="M8 5v14l11-7z"/></svg>
+                      </button>
+                      <button class="ctrl-btn" id="ctrlBack10" title="-10s (J)">-10</button>
+                      <button class="ctrl-btn" id="ctrlFwd10" title="+10s (L)">+10</button>
+                      <button class="ctrl-btn" id="ctrlNext" title="Next video">
+                        <svg viewBox="0 0 24 24" class="icon"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+                      </button>
+                      <button class="ctrl-btn" id="ctrlMute" title="Mute (M)">
+                        <svg viewBox="0 0 24 24" class="icon"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02z"/></svg>
+                      </button>
+                      <input type="range" id="ctrlVol" class="vol-slider" min="0" max="1" step="0.05" value="1" />
+                      <span class="time-label" id="timeLabel">0:00 / 0:00</span>
+                    </div>
+
+                    <div class="ctrl-right">
+                      <button class="ctrl-chip" id="ctrlQuality" title="Quality">Auto</button>
+                      <button class="ctrl-chip" id="ctrlSpeed" title="Speed">1x</button>
+                      <button class="ctrl-chip" id="ctrlMusic" title="Music Mode (Audio Only)">Music</button>
+                      <button class="ctrl-chip" id="ctrlFx" title="VideoFX & AudioFX">FX</button>
+                      <button class="ctrl-chip" id="ctrlSleep" title="Sleep Timer">Sleep</button>
+                      <button class="ctrl-chip" id="ctrlPip" title="Picture-in-Picture">PiP</button>
+                      <button class="ctrl-chip" id="ctrlTheater" title="Theater (T)">Wide</button>
+                      <button class="ctrl-chip" id="ctrlFull" title="Fullscreen (F)">Full</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Floating Player Popovers -->
+                <div class="player-pop hidden" id="qualityPop"></div>
+                <div class="player-pop hidden" id="speedPop"></div>
+                <div class="player-pop hidden" id="sleepPop"></div>
               </div>
 
+              <!-- Embed Fallback / Recovery Strip (Never silent black screen!) -->
+              <div class="recovery-bar hidden" id="recoveryBar">
+                <span id="recoveryText">Playing via YouTube embed fallback.</span>
+                <div class="recovery-actions">
+                  <button class="pill-btn" id="retryDirectBtn">Retry Stream</button>
+                  <button class="pill-btn" id="retryAriaBtn">Try LazyAria</button>
+                  <button class="pill-btn" id="reloadEmbedBtn">Reload Embed</button>
+                  <button class="pill-btn primary-soft" id="recoveryBrowserBtn">Open in Browser</button>
+                </div>
+              </div>
+
+              <!-- SponsorBlock Quick Pills -->
               <div class="sb-bar hidden" id="sbBar"></div>
 
               <h1 class="watch-title" id="watchTitle">Loading…</h1>
@@ -95,10 +241,11 @@
                   <button class="pill-btn" id="likeBtn">Like</button>
                   <button class="pill-btn" id="dislikeBtn">Dislike</button>
                   <button class="pill-btn" id="saveBtn">Save</button>
+                  <button class="pill-btn" id="downloadBtn">Download</button>
+                  <button class="pill-btn" id="transcriptBtn">Transcript</button>
+                  <button class="pill-btn" id="aboutBtn">About</button>
                   <button class="pill-btn" id="blockBtn">Block</button>
-                  <button class="pill-btn" id="theaterBtn" title="Theater mode (T)">Theater</button>
-                  <button class="pill-btn" id="fullscreenBtn" title="Fullscreen (F)">Fullscreen</button>
-                  <button class="pill-btn" id="copyBtn">Copy link</button>
+                  <button class="pill-btn" id="copyBtn">Copy</button>
                   <button class="pill-btn" id="openYtBtn">YouTube</button>
                 </div>
               </div>
@@ -106,6 +253,45 @@
               <div class="ratio-wrap hidden" id="ratioWrap">
                 <div class="ratio-track"><div class="ratio-fill" id="ratioFill"></div></div>
                 <span id="ratioLabel"></span>
+              </div>
+
+              <!-- VideoFX & AudioFX Drawer -->
+              <div class="fx-panel hidden" id="fxPanel">
+                <div class="page-head">
+                  <h2>VideoFX &amp; AudioFX Studio</h2>
+                  <button class="pill-btn" id="fxResetBtn">Reset all</button>
+                </div>
+                <div class="fx-grid">
+                  <div>
+                    <h3>Video Color Grade</h3>
+                    <label class="slider-row"><span>Brightness</span><input type="range" id="fxBright" min="0.5" max="1.8" step="0.05" value="1" /></label>
+                    <label class="slider-row"><span>Contrast</span><input type="range" id="fxContrast" min="0.5" max="1.8" step="0.05" value="1" /></label>
+                    <label class="slider-row"><span>Saturation</span><input type="range" id="fxSat" min="0" max="2.2" step="0.05" value="1" /></label>
+                    <label class="slider-row"><span>Hue</span><input type="range" id="fxHue" min="-180" max="180" step="5" value="0" /></label>
+                  </div>
+                  <div>
+                    <h3>Audio EQ (Optional WebAudio)</h3>
+                    <label class="toggle-row compact">
+                      <span>Enable EQ (turn off if a stream mutes due to CORS)</span>
+                      <input type="checkbox" id="fxAudioOn" />
+                    </label>
+                    <label class="slider-row"><span>Bass Boost</span><input type="range" id="fxBass" min="-12" max="12" step="1" value="0" /></label>
+                    <label class="slider-row"><span>Mid</span><input type="range" id="fxMid" min="-12" max="12" step="1" value="0" /></label>
+                    <label class="slider-row"><span>Treble</span><input type="range" id="fxTreble" min="-12" max="12" step="1" value="0" /></label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Transcript Drawer -->
+              <div class="desc-card hidden" id="transcriptCard">
+                <div class="comments-header">
+                  <h2>Transcript</h2>
+                  <div class="row-gap">
+                    <select id="transcriptLang" class="select-pill"></select>
+                    <button class="pill-btn" id="transcriptCloseBtn">Close</button>
+                  </div>
+                </div>
+                <div id="transcriptBody" class="transcript-list"></div>
               </div>
 
               <div class="desc-card">
@@ -124,13 +310,15 @@
 
             <aside class="watch-related">
               <div class="related-header">
-                <h3>Up Next</h3>
+                <h3>Up Next Queue</h3>
+                <label class="mini-toggle"><input type="checkbox" id="autoplayQuick" /> Autoplay</label>
               </div>
               <div id="relatedList" class="related-list"></div>
             </aside>
           </div>
         </section>
 
+        <!-- LIBRARY VIEW (Subs / History / Saved) -->
         <section id="libraryView" class="view">
           <div class="page-head">
             <h1 id="libraryTitle">Library</h1>
@@ -139,38 +327,82 @@
           <div id="libraryBody"></div>
         </section>
 
+        <!-- STATS & IMPACT VIEW -->
+        <section id="statsView" class="view">
+          <div class="page-head">
+            <div>
+              <h1>Stats &amp; Impact</h1>
+              <p class="muted">Your local SparkyTube Windows 11 activity — zero cloud tracking.</p>
+            </div>
+            <button class="pill-btn" id="openDownloadsBtn">Open Downloads</button>
+          </div>
+          <div class="stats-grid" id="statsGrid"></div>
+          <div class="settings-card">
+            <h2>Why SparkyTube Win11 Feels Faster</h2>
+            <p class="muted">Native Rust stream resolution (direct MP4 + dynamic LazyAria fallback), local SponsorBlock auto-skip, RYD hidden-like recovery, zero Electron bloat (~10 MB binary).</p>
+          </div>
+        </section>
+
+        <!-- SETTINGS & UI STUDIO -->
         <section id="settingsView" class="view">
-          <div class="page-head"><h1>Settings</h1></div>
+          <div class="page-head"><h1>Settings &amp; UI Studio</h1></div>
           <div class="settings-grid">
             <div class="settings-card">
-              <h2>Appearance</h2>
-              <p class="muted">Live Fluent themes inspired by SparkyTube Android.</p>
+              <h2>UI Studio — Theme</h2>
+              <p class="muted">Flagship SparkyTube Android themes tuned for Windows 11.</p>
               <div class="theme-picker" id="themePicker">
-                <button class="theme-chip" data-theme-pick="mica">Mica Win11</button>
-                <button class="theme-chip" data-theme-pick="obsidian">Obsidian M3</button>
-                <button class="theme-chip" data-theme-pick="glass">Glass Pro</button>
-                <button class="theme-chip" data-theme-pick="pastel">Pastel Anime</button>
+                <button class="theme-chip" data-theme-pick="obsidian"><i class="dot" style="background:#ff4f79"></i>Obsidian M3</button>
+                <button class="theme-chip" data-theme-pick="mica"><i class="dot" style="background:#60cdff"></i>Mica Win11</button>
+                <button class="theme-chip" data-theme-pick="glass"><i class="dot" style="background:#9b8cff"></i>Glass Pro</button>
+                <button class="theme-chip" data-theme-pick="pastel"><i class="dot" style="background:#ff9ec6"></i>Pastel Anime</button>
               </div>
+              <h3 class="sub-head">Accent Override</h3>
+              <div class="swatch-row" id="accentSwatches"></div>
+              <h3 class="sub-head">Card Layout</h3>
+              <div class="seg-row" id="layoutPicker">
+                <button class="seg-btn" data-layout-pick="rounded">Rounded</button>
+                <button class="seg-btn" data-layout-pick="compact">Compact</button>
+                <button class="seg-btn" data-layout-pick="edge">Edge-to-edge</button>
+              </div>
+              <h3 class="sub-head">Navigation Style</h3>
+              <div class="seg-row" id="navPicker">
+                <button class="seg-btn" data-nav-pick="rail">Left Rail</button>
+                <button class="seg-btn" data-nav-pick="pill">Floating Pill</button>
+              </div>
+              <label class="toggle-row"><span>Border glow highlights</span><input type="checkbox" id="optGlow" /></label>
+              <label class="toggle-row"><span>Lite Motion (smoother on emulators / low-end GPUs)</span><input type="checkbox" id="optLiteMotion" /></label>
             </div>
 
             <div class="settings-card">
               <h2>Playback &amp; Integrations</h2>
-              <label class="toggle-row">
-                <span>Return YouTube Dislike (with hidden-like <code>rawLikes</code> fallback)</span>
-                <input type="checkbox" id="optRyd" />
-              </label>
-              <label class="toggle-row">
-                <span>SponsorBlock segment alerts</span>
-                <input type="checkbox" id="optSb" />
-              </label>
-              <label class="toggle-row">
-                <span>Autoplay / quick next queue</span>
-                <input type="checkbox" id="optAutoplay" />
-              </label>
-              <label class="toggle-row">
-                <span>Data Saver thumbnails (skip heavy avatars)</span>
-                <input type="checkbox" id="optDataSaver" />
-              </label>
+              <label class="toggle-row"><span>Return YouTube Dislike (hidden-like <code>rawLikes</code> fallback)</span><input type="checkbox" id="optRyd" /></label>
+              <label class="toggle-row"><span>SponsorBlock segments</span><input type="checkbox" id="optSb" /></label>
+              <label class="toggle-row"><span>SponsorBlock auto-skip on playback</span><input type="checkbox" id="optSbAuto" /></label>
+              <label class="toggle-row"><span>Autoplay next video</span><input type="checkbox" id="optAutoplay" /></label>
+              <label class="toggle-row"><span>Music Mode (audio-only visualizer)</span><input type="checkbox" id="optMusic" /></label>
+              <label class="toggle-row"><span>Data Saver (skip heavy avatars)</span><input type="checkbox" id="optDataSaver" /></label>
+              <div class="select-row">
+                <span>Default Quality</span>
+                <select id="optQuality" class="select-pill">
+                  <option value="1080">1080p HD</option>
+                  <option value="720">720p HD</option>
+                  <option value="480">480p</option>
+                  <option value="360">360p (Fastest / Low RAM)</option>
+                  <option value="240">240p</option>
+                </select>
+              </div>
+              <h3 class="sub-head">SponsorBlock Categories</h3>
+              <div class="sb-cat-chips" id="sbCatChips"></div>
+            </div>
+
+            <div class="settings-card settings-span">
+              <h2>Custom LazyAria Stream Server (Optional)</h2>
+              <p class="muted">By default, SparkyTube Windows 11 tries direct public MP4 streams and automatically falls back to SparkyTube's remote LazyAria config. Override it here if you self-host your own server.</p>
+              <form class="inline-form wrap" id="ariaForm">
+                <input id="ariaUrlInput" type="text" placeholder="https://your-aria-server.example.com" />
+                <input id="ariaKeyInput" type="password" placeholder="Optional API key" />
+                <button type="submit" class="pill-btn primary-soft">Save Server</button>
+              </form>
             </div>
 
             <div class="settings-card settings-span">
@@ -182,22 +414,94 @@
                 <input id="blockInput" type="text" placeholder="Add channel name or @handle to block…" />
                 <button type="submit" class="pill-btn primary-soft">Block</button>
               </form>
-              <div id="blacklistBody" class="chip-list"></div>
+              <div id="blacklistBody" class="blacklist-grid"></div>
             </div>
 
             <div class="settings-card settings-span">
-              <h2>Keyboard Shortcuts</h2>
+              <h2>Keyboard Shortcuts &amp; About</h2>
               <div class="shortcuts-row">
                 <span><kbd>/</kbd> Search</span>
-                <span><kbd>T</kbd> Theater Mode</span>
+                <span><kbd>Space</kbd>/<kbd>K</kbd> Play/Pause</span>
+                <span><kbd>J</kbd>/<kbd>L</kbd> -10s / +10s</span>
+                <span><kbd>M</kbd> Mute</span>
+                <span><kbd>T</kbd> Theater</span>
                 <span><kbd>F</kbd> Fullscreen</span>
-                <span><kbd>Esc</kbd> Back / Unfocus</span>
+                <span><kbd>Esc</kbd> Back</span>
               </div>
-              <p class="muted" style="margin-top:12px;">SparkyTube Windows 11 v3.0.1 — Tauri v2 (Rust + WebView2). Data stored locally in <code>%APPDATA%\SparkyTube\data.json</code>.</p>
+              <p class="muted" style="margin-top:12px;">SparkyTube Windows 11 v3.0.1 — Tauri v2 (Rust + WebView2). Local data: <code>%APPDATA%\SparkyTube\data.json</code> • Downloads: <code>%USERPROFILE%\Downloads\SparkyTube</code></p>
             </div>
           </div>
         </section>
       </main>
+    </div>
+
+    <!-- Persistent Bottom Mini-Player -->
+    <div class="mini-player hidden" id="miniPlayer">
+      <div class="mini-progress"><div id="miniFill"></div></div>
+      <div class="mini-inner" id="miniRestore">
+        <img id="miniThumb" alt="" />
+        <div class="mini-info">
+          <div class="mini-title" id="miniTitle">—</div>
+          <div class="mini-chan" id="miniChan">—</div>
+        </div>
+        <button class="icon-btn" id="miniPlayBtn" title="Play/Pause">▶</button>
+        <button class="icon-btn" id="miniNextBtn" title="Next">⏭</button>
+        <button class="icon-btn" id="miniCloseBtn" title="Close player">×</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quick Actions Sheet -->
+  <div class="modal-backdrop hidden" id="quickModal">
+    <div class="modal-card">
+      <div class="page-head">
+        <h2>Quick Actions</h2>
+        <button class="icon-btn" data-close="quickModal">×</button>
+      </div>
+      <div class="quick-grid">
+        <button class="quick-tile" id="qaIncognito">Incognito Mode<small id="qaIncogState">OFF</small></button>
+        <button class="quick-tile" id="qaMusic">Music Mode<small id="qaMusicState">OFF</small></button>
+        <button class="quick-tile" id="qaSleep">Sleep Timer<small id="qaSleepState">OFF</small></button>
+        <button class="quick-tile" id="qaStats">Stats &amp; Impact<small>Activity</small></button>
+        <button class="quick-tile" id="qaDownloads">Downloads<small>Open folder</small></button>
+        <button class="quick-tile" id="qaStudio">UI Studio<small>Themes &amp; Layout</small></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- About Video Modal -->
+  <div class="modal-backdrop hidden" id="aboutModal">
+    <div class="modal-card">
+      <div class="page-head">
+        <h2>About this video</h2>
+        <button class="icon-btn" data-close="aboutModal">×</button>
+      </div>
+      <div id="aboutBody" class="about-list"></div>
+    </div>
+  </div>
+
+  <!-- Shorts Immersive Modal -->
+  <div class="modal-backdrop hidden" id="shortsModal">
+    <div class="shorts-modal-card">
+      <div class="shorts-modal-top">
+        <span class="source-pill" id="shortSourcePill">Short</span>
+        <button class="icon-btn" id="shortsCloseBtn">×</button>
+      </div>
+      <div class="shorts-player-box">
+        <img id="shortPoster" class="shorts-poster" alt="" />
+        <video id="shortVideo" class="shorts-video hidden" playsinline loop controls></video>
+        <iframe id="shortIframe" class="shorts-iframe hidden" referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>
+        <div class="player-loading hidden" id="shortLoading"><div class="spinner"></div><div>Loading Short…</div></div>
+      </div>
+      <div class="shorts-modal-meta">
+        <div class="card-title" id="shortTitle">—</div>
+        <div class="card-meta" id="shortMeta">—</div>
+      </div>
+      <div class="shorts-modal-nav">
+        <button class="pill-btn" id="shortPrevBtn">↑ Prev</button>
+        <button class="pill-btn primary-soft" id="shortOpenFullBtn">Full Watch</button>
+        <button class="pill-btn" id="shortNextBtn">↓ Next</button>
+      </div>
     </div>
   </div>
 

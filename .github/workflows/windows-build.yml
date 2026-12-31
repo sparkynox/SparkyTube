@@ -41,11 +41,17 @@ jobs:
         working-directory: windows
         run: npx tauri build --bundles nsis
 
+      - name: Stage flat installer & portable EXEs
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path windows/dist | Out-Null
+          Copy-Item windows/src-tauri/target/release/sparkytube-win11.exe windows/dist/SparkyTube-Portable.exe -Force
+          Copy-Item windows/src-tauri/target/release/bundle/nsis/*-setup.exe windows/dist/ -Force
+          Get-ChildItem windows/dist
+
       - name: Upload Windows 11 build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: SparkyTube-Windows11-x64
-          path: |
-            windows/src-tauri/target/release/sparkytube-win11.exe
-            windows/src-tauri/target/release/bundle/nsis/*.exe
+          path: windows/dist/*.exe
           if-no-files-found: error
