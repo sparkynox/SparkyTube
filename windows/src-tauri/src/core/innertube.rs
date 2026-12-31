@@ -324,7 +324,8 @@ pub async fn fetch_feed(client: &reqwest::Client, category: &str) -> Result<Vec<
         return search_videos(client, "popular music gaming tech 2026").await;
     }
 
-    let query = match cat.to_lowercase().as_str() {
+    let cat_lower = cat.to_lowercase();
+    let query = match cat_lower.as_str() {
         "music" => "official music videos trending",
         "gaming" => "gaming highlights gameplay trending",
         "tech" => "technology review gadgets coding",
