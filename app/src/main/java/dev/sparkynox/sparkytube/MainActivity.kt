@@ -5034,6 +5034,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             cm.flush()
             dev.sparkynox.sparkytube.auth.AccountStore.finishAdd()
             dev.sparkynox.sparkytube.logs.LogRecorder.i("Login", "signed in, session saved (visitor data: ${visitor.isNotEmpty()})")
+            dev.sparkynox.sparkytube.extractor.PoTokenService.warm(this)
             nav.resetForAccountChange()
             homeFeedVm.onLoggedIn()
             showComposeHost()

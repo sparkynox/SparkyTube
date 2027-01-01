@@ -61,7 +61,7 @@ object StreamProbe {
         val req = Request.Builder()
             .url(targetUrl)
             .apply {
-                if (!hasRangeQuery) header("Range", "bytes=0-0")
+                if (!hasRangeQuery) header("Range", "bytes=0-1023")
                 if (!ua.isNullOrBlank()) header("User-Agent", ua)
             }
             .build()

@@ -332,7 +332,7 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
 
     private companion object {
         const val TAG = "PoToken"
-        const val IDLE_MS = 30_000L
+        const val IDLE_MS = 180_000L
         const val REQUEST_KEY = "O43z0dpjhgX20SCx4KAo"
         const val API_KEY = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw"
         const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +

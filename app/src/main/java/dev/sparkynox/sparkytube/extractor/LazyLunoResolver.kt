@@ -38,8 +38,9 @@ object LazyLunoResolver {
     // ANDROID_APP and ANDROID_VR run without login/PO token and can be reordered or re-enabled via RemoteConfig.
     private val UPGRADE_CLIENTS = listOf("ANDROID_VR", "ANDROID_APP")
 
-    // googlevideo refused the streams of these videos: no direct clients for 10 minutes
+    // googlevideo refused the streams of these videos: track refused clients and skip direct clients for 10 min
     private val refused = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val refusedClientsByVideo = java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
     private val signedInTried = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val signedInRefused = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
@@ -49,15 +50,22 @@ object LazyLunoResolver {
         fastStreams.remove(videoId)
         val hasPot = failingUrl?.contains("pot=") == true
         val client = failingUrl?.let { Regex("[?&]c=([^&]+)").find(it)?.groupValues?.get(1) } ?: "unknown"
-        if (client != "unknown") ClientHealth.recordRefused(appContext, client, 403)
+        if (client != "unknown") {
+            val norm = ClientHealth.normalizeClient(client)
+            refusedClientsByVideo.computeIfAbsent(videoId) { java.util.concurrent.ConcurrentHashMap.newKeySet() }.add(norm)
+            ClientHealth.recordRefused(appContext, norm, 403)
+        }
         if (hasPot || client.startsWith("TV")) {
             signedInRefused[videoId] = until
             val reason = if (hasPot) "with PO token" else "signed-in TV stream"
-            LogRecorder.i(TAG, "googlevideo refused $client stream ($reason) of $videoId, skipping LazyLuno for 10 min")
+            LogRecorder.i(TAG, "googlevideo refused $client stream ($reason) of $videoId, trying rescue clients")
         } else {
-            LogRecorder.i(TAG, "googlevideo refused $client stream (pot=0) of $videoId, direct clients skipped for 10 min")
+            LogRecorder.i(TAG, "googlevideo refused $client stream (pot=0) of $videoId, pivoting to rescue clients")
         }
     }
+
+    private fun refusedClientsFor(videoId: String): Set<String> =
+        if (isRefused(videoId)) refusedClientsByVideo[videoId].orEmpty() else emptySet()
 
     private fun isRefused(videoId: String) = (refused[videoId] ?: 0L) > System.currentTimeMillis()
     private fun isSignedInTried(videoId: String) = (signedInTried[videoId] ?: 0L) > System.currentTimeMillis()
@@ -121,9 +129,9 @@ object LazyLunoResolver {
         }
         return try {
             val task = running ?: mine
-            if (clients == "AGE") task.get(8L, java.util.concurrent.TimeUnit.SECONDS) else task.get()
+            if (clients == "AGE") task.get(13L, java.util.concurrent.TimeUnit.SECONDS) else task.get()
         } catch (e: java.util.concurrent.TimeoutException) {
-            LogRecorder.w(TAG, "resolve($videoId, $clients) timed out after 8s, moving to fallback")
+            LogRecorder.w(TAG, "resolve($videoId, $clients) timed out after 13s, moving to fallback")
             null
         } catch (_: Exception) { null }
     }
@@ -472,8 +480,40 @@ object LazyLunoResolver {
             return resolve(ctx, videoId, "")
         }
         if (isRefused(videoId)) {
-            return if (!isSignedInRefused(videoId) && !isSignedInTried(videoId) && !isCancelled()) {
-                rescueSignedIn(ctx, videoId)?.let { verifyRescue(ctx, videoId, it, isCancelled) }
+            val excluded = remoteDisabled + refusedClientsFor(videoId)
+            val rescueList = ClientHealth.rank(ctx, RESCUE_CLIENTS, excluded)
+            val hasCookie = activeCookie().isNotEmpty()
+            val tryAge = hasCookie && !isSignedInRefused(videoId) && !isSignedInTried(videoId) && !isCancelled()
+            if (tryAge && rescueList.isNotEmpty()) {
+                val combined = java.util.concurrent.LinkedBlockingQueue<Pair<String, List<StreamExtractor.ResolvedStream>>>()
+                racePool.execute {
+                    val res = try {
+                        rescueSignedIn(ctx, videoId)?.let { verifyRescue(ctx, videoId, it, isCancelled) }
+                    } catch (_: Throwable) { null }
+                    combined.put("AGE" to (if (res != null) listOf(res) else emptyList()))
+                }
+                racePool.execute {
+                    val res = try {
+                        race(ctx, videoId, rescueList, isCancelled = isCancelled)
+                    } catch (_: Throwable) { null }
+                    combined.put("RESCUE" to (if (res != null) listOf(res) else emptyList()))
+                }
+                val deadline = System.currentTimeMillis() + if (isSlowNetwork(ctx)) 13_000L else 10_000L
+                var doneCount = 0
+                while (!isCancelled() && doneCount < 2 && System.currentTimeMillis() < deadline) {
+                    val wait = minOf(deadline - System.currentTimeMillis(), 250L)
+                    if (wait <= 0) break
+                    val got = combined.poll(wait, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
+                    doneCount++
+                    if (got.second.isNotEmpty()) return got.second[0]
+                }
+                return null
+            }
+            if (tryAge) {
+                rescueSignedIn(ctx, videoId)?.let { verifyRescue(ctx, videoId, it, isCancelled) }?.let { return it }
+            }
+            return if (rescueList.isNotEmpty() && !isCancelled()) {
+                race(ctx, videoId, rescueList, isCancelled = isCancelled)
             } else null
         }
         val slowNet = isSlowNetwork(ctx)
@@ -493,7 +533,9 @@ object LazyLunoResolver {
         }
         if (isCancelled()) return null
         // Direct clients didn't finish within the fast deadline (often busy solving WEB_EMBEDDED_PLAYER JS).
-        // Race signed-in rescue against the still-running direct calls so whichever succeeds first wins immediately!
+        // Race signed-in rescue + healthy RESCUE_CLIENTS against the still-running direct calls!
+        val rescueExcluded = remoteDisabled + refusedClientsFor(videoId)
+        val rankedRescue = ClientHealth.rank(ctx, RESCUE_CLIENTS, rescueExcluded)
         if (!isSignedInRefused(videoId)) {
             if (isCancelled()) return null
             val hasCookie = activeCookie().isNotEmpty()
@@ -517,18 +559,28 @@ object LazyLunoResolver {
                     } catch (_: Throwable) { null }
                     combined.put("AGE" to (if (res != null) listOf(res) else emptyList()))
                 }
-                val rescueDeadline = System.currentTimeMillis() + if (slowNet) 12_000L else 10_000L
+                if (rankedRescue.isNotEmpty()) {
+                    racePool.execute {
+                        val res = try {
+                            race(ctx, videoId, rankedRescue, isCancelled = isCancelled)
+                        } catch (_: Throwable) { null }
+                        combined.put("RESCUE" to (if (res != null) listOf(res) else emptyList()))
+                    }
+                }
+                val rescueDeadline = System.currentTimeMillis() + if (slowNet) 13_000L else 10_000L
                 var ageDone = false
+                var rescueDone = rankedRescue.isEmpty()
                 try {
                     while (!isCancelled() && System.currentTimeMillis() < rescueDeadline) {
                         val wait = minOf(rescueDeadline - System.currentTimeMillis(), 250L)
                         if (wait <= 0) break
                         val got = combined.poll(wait, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
                         if (got.first == "AGE") ageDone = true
+                        if (got.first == "RESCUE") rescueDone = true
                         if (got.second.isNotEmpty()) {
                             return got.second[0]
                         }
-                        if (ageDone && isSignedInTried(videoId)) break
+                        if (ageDone && rescueDone && isSignedInTried(videoId)) break
                     }
                 } finally {
                     directAlive.set(false)
@@ -545,7 +597,6 @@ object LazyLunoResolver {
             if (checked.stream != null) return checked.stream
         }
         if (isCancelled()) return null
-        val rankedRescue = ClientHealth.rank(ctx, RESCUE_CLIENTS, remoteDisabled)
         return if (rankedRescue.isNotEmpty()) race(ctx, videoId, rankedRescue, isCancelled = isCancelled) else null
     }
 
@@ -612,7 +663,8 @@ object LazyLunoResolver {
                     return@execute
                 }
                 val p0 = System.currentTimeMillis()
-                val check = StreamProbe.verifyOrPromoteMuxed(r, c)
+                val riskyClient = actualFromUrl == "ANDROID_VR" || actualFromUrl == "VISIONOS"
+                val check = StreamProbe.verifyOrPromoteMuxed(r, c, requireOk = riskyClient)
                 val probeMs = System.currentTimeMillis() - p0
                 if (check.stream != null) {
                     val actualClient = ClientHealth.clientFromUrl(check.stream.url) ?: actualFromUrl
@@ -624,8 +676,12 @@ object LazyLunoResolver {
                     emit(c to listOf(check.stream))
                 } else {
                     val badClient = check.refusedClient ?: actualFromUrl
-                    ClientHealth.recordRefused(ctx, badClient, check.refusedCode)
-                    LogRecorder.i(TAG, "probe rejected $badClient (HTTP ${check.refusedCode}) in $probeMs ms for $videoId, trying next client")
+                    if (check.refusedCode > 0) {
+                        ClientHealth.recordRefused(ctx, badClient, check.refusedCode)
+                        LogRecorder.i(TAG, "probe rejected $badClient (HTTP ${check.refusedCode}) in $probeMs ms for $videoId, trying next client")
+                    } else {
+                        LogRecorder.i(TAG, "probe unverified/timed out for $badClient in $probeMs ms for $videoId, trying next client")
+                    }
                     emit(c to emptyList())
                 }
             }
