@@ -64,9 +64,12 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
         private set
     @Volatile var lastStats = ""
         private set
+    @Volatile var lastTtlSec: Long = 0L
+        private set
     @Volatile private var pageLoaded = CompletableDeferred<Unit>()
     @Volatile private var minterReady = false
     @Volatile private var validUntil = 0L
+    val lastValidUntil: Long get() = validUntil
 
     private val destroyer: Runnable = object : Runnable {
         override fun run() {
@@ -183,6 +186,7 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
     private suspend fun reset() {
         minterReady = false
         validUntil = 0
+        lastTtlSec = 0L
         minted.clear()
         reinaBooted = false
         val re = reinaEngine
@@ -248,6 +252,7 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
         minterReady = false
         minted.clear()
         lastStats = ""
+        lastTtlSec = 0L
         if (useReina) {
             startReina()
             engineUsed = ReinaEngine.ENGINE_NAME
@@ -277,6 +282,7 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
         val integrity = it.optString(0).takeIf { s -> s.isNotEmpty() && s != "null" }
             ?: throw IllegalStateException("BotGuard rejected snapshot (no integrity token, engine=$engineUsed)")
         val ttlSec = it.optLong(1, 3600)
+        lastTtlSec = ttlSec
         js("return await setupMinter(${JSONObject.quote(integrity)})", 8_000, "setupMinter")
 
         // refresh a bit before it really expires
@@ -358,7 +364,15 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
             pageLoaded = CompletableDeferred()
             val loaded = pageLoaded
             val wv = WebView(app)
-            wv.settings.javaScriptEnabled = true
+            wv.settings.apply {
+                javaScriptEnabled = true
+                blockNetworkLoads = true
+                loadsImagesAutomatically = false
+                blockNetworkImage = true
+                cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
+                mediaPlaybackRequiresUserGesture = true
+                setSupportZoom(false)
+            }
             wv.addJavascriptInterface(Bridge(), "Android")
             wv.webChromeClient = object : android.webkit.WebChromeClient() {
                 override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {

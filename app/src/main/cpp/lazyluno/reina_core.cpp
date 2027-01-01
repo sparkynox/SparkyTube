@@ -540,6 +540,66 @@ static const char* kReinaBootstrapJs = R"JS(
     Object.assign(this, p);
     this.searchParams = new g.URLSearchParams(p.search);
   };
+  g.URL.prototype.toString = function () { return this.href; };
+
+  // Safe structuredClone implementation for sandboxed QuickJS scripts
+  if (typeof g.structuredClone !== 'function') {
+    g.structuredClone = function structuredClone(value) {
+      var seen = new WeakMap();
+      function clone(v) {
+        if (v === null || typeof v !== 'object') return v;
+        if (seen.has(v)) return seen.get(v);
+        if (v instanceof Date) return new Date(v.getTime());
+        if (v instanceof RegExp) return new RegExp(v.source, v.flags);
+        if (v instanceof ArrayBuffer) return v.slice(0);
+        if (ArrayBuffer.isView(v)) {
+          var bufCopy = v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength);
+          return new v.constructor(bufCopy);
+        }
+        if (v instanceof Map) {
+          var m = new Map();
+          seen.set(v, m);
+          v.forEach(function (val, key) { m.set(clone(key), clone(val)); });
+          return m;
+        }
+        if (v instanceof Set) {
+          var s = new Set();
+          seen.set(v, s);
+          v.forEach(function (val) { s.add(clone(val)); });
+          return s;
+        }
+        if (Array.isArray(v)) {
+          var arr = [];
+          seen.set(v, arr);
+          for (var i = 0; i < v.length; i++) arr[i] = clone(v[i]);
+          return arr;
+        }
+        var out = {};
+        seen.set(v, out);
+        var keys = Object.keys(v);
+        for (var j = 0; j < keys.length; j++) out[keys[j]] = clone(v[keys[j]]);
+        return out;
+      }
+      return clone(value);
+    };
+  }
+
+  // Minimal DOMParser stub for lightweight XML/HTML scripts
+  g.DOMParser = function DOMParser() {};
+  g.DOMParser.prototype.parseFromString = function (raw) {
+    var text = String(raw == null ? '' : raw);
+    var parsedDoc = new Node(9, '#document');
+    var pRoot = new Element('HTML');
+    var pBody = new Element('BODY');
+    pBody.textContent = text.replace(/<[^>]*>/g, '');
+    pRoot.appendChild(pBody);
+    parsedDoc.documentElement = pRoot;
+    parsedDoc.body = pBody;
+    parsedDoc.querySelector = function () { return null; };
+    parsedDoc.querySelectorAll = function () { return []; };
+    parsedDoc.getElementsByTagName = function (t) { return pRoot.getElementsByTagName(t); };
+    return parsedDoc;
+  };
 
   var _origin = __REINA_ORIGIN__ || 'https://www.youtube.com/';
   var _ua = __REINA_UA__ || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36';

@@ -218,7 +218,7 @@ void ensure(const std::string& js, const std::vector<std::string>& sigs, const s
     std::string out, err;
     bool ok = false;
     runBig([&] {
-        Run run(fromPlayer ? 640 : 160, fromPlayer ? 120000 : 30000);
+        Run run(fromPlayer ? 256 : 96, fromPlayer ? 120000 : 30000);
         ok = run.eval(script(dumpJson(data), libRef, coreRef), out, err);
     });
 

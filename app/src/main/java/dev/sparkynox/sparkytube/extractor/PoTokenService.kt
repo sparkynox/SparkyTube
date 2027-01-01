@@ -20,11 +20,19 @@ import java.util.concurrent.atomic.AtomicBoolean
 object PoTokenService {
 
     private const val TAG = "PoToken"
-    private const val VALID_MS = 20 * 60 * 1000L
+    private const val PREFS_NAME = "sparky_potoken"
+    private const val MIN_TOKEN_TTL_MS = 20 * 60 * 1000L
+    private const val MAX_TOKEN_TTL_MS = 6 * 60 * 60 * 1000L
+    private const val TOKEN_EXPIRY_MARGIN_MS = 10 * 60 * 1000L
+    private const val PREF_GVS_TOK = "gvs_tok"
+    private const val PREF_GVS_VD = "gvs_vd"
+    private const val PREF_GVS_UNTIL = "gvs_until"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val warming = AtomicBoolean(false)
     private var provider: BotGuardTokenProvider? = null
+    @Volatile private var appCtx: Context? = null
+    @Volatile private var hydrated = false
 
     @Synchronized
     private fun provider(ctx: Context) = provider ?: BotGuardTokenProvider(ctx).also { provider = it }
@@ -38,6 +46,35 @@ object PoTokenService {
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
 
+    /** Restores a still-valid persisted GVS token + visitorData from private prefs without launching WebView. */
+    fun hydrate(context: Context) {
+        val ctx = context.applicationContext
+        appCtx = ctx
+        if (hydrated) return
+        synchronized(this) {
+            if (hydrated) return
+            hydrated = true
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val savedTok = prefs.getString(PREF_GVS_TOK, null)
+            val savedVd = prefs.getString(PREF_GVS_VD, null)
+            val savedUntil = prefs.getLong(PREF_GVS_UNTIL, 0L)
+            val curVd = prefs.getString("visitor", null)
+            val now = System.currentTimeMillis()
+            if (!savedTok.isNullOrEmpty() && !savedVd.isNullOrEmpty() &&
+                (curVd.isNullOrEmpty() || savedVd == curVd) &&
+                now < savedUntil
+            ) {
+                visitorData = savedVd
+                token = savedTok
+                until = savedUntil
+                val remMin = ((savedUntil - now) / 60_000L).coerceAtLeast(1L)
+                LogRecorder.i(TAG, "GVS token restored from cache (~${remMin}m left, skipped WebView)")
+            } else if (savedUntil > 0L && now >= savedUntil) {
+                prefs.edit().remove(PREF_GVS_TOK).remove(PREF_GVS_VD).remove(PREF_GVS_UNTIL).apply()
+            }
+        }
+    }
+
     /** visitorData to put in the player request + the token for the stream urls, or null if not ready yet. */
     fun ready(): Pair<String, String>? {
         val v = visitorData
@@ -50,10 +87,36 @@ object PoTokenService {
         provider?.trimIdle()
     }
 
-    /** Starts the attestation if there is no valid token. Returns right away. */
+    /** Clears cached PO tokens (memory + persisted prefs) and invalidates any active attestation. */
+    fun clearCache(context: Context? = null, clearVisitor: Boolean = false) {
+        val ctx = context?.applicationContext ?: appCtx
+        visitorData = null
+        token = null
+        until = 0L
+        hydrated = false
+        videoTokenCache.clear()
+        if (ctx != null) {
+            val ed = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .remove(PREF_GVS_TOK)
+                .remove(PREF_GVS_VD)
+                .remove(PREF_GVS_UNTIL)
+            if (clearVisitor) {
+                ed.remove("visitor").remove("visitor_at")
+            }
+            ed.apply()
+        }
+        val p = provider
+        if (p != null) {
+            scope.launch { runCatching { p.invalidateAttestation() } }
+        }
+    }
+
+    /** Starts the attestation if there is no valid cached or persisted token. Returns right away. */
     fun warm(context: Context) {
-        if (ready() != null || !warming.compareAndSet(false, true)) return
         val ctx = context.applicationContext
+        hydrate(ctx)
+        if (ready() != null || !warming.compareAndSet(false, true)) return
         scope.launch {
             val t0 = System.currentTimeMillis()
             try {
@@ -68,10 +131,26 @@ object PoTokenService {
                     LogRecorder.w(TAG, "attestation gave no token")
                     return@launch
                 }
+                val now = System.currentTimeMillis()
+                val remainingFromProvider = if (p.lastValidUntil > now) p.lastValidUntil - now else 0L
+                val ttlMs = when {
+                    remainingFromProvider > 0L -> remainingFromProvider.coerceAtMost(MAX_TOKEN_TTL_MS)
+                    p.lastTtlSec > 0L -> (p.lastTtlSec * 1000L - TOKEN_EXPIRY_MARGIN_MS)
+                        .coerceIn(5 * 60 * 1000L, MAX_TOKEN_TTL_MS)
+                    else -> MIN_TOKEN_TTL_MS
+                }
+                val expiry = now + ttlMs
                 visitorData = vd
                 token = tok
-                until = System.currentTimeMillis() + VALID_MS
-                LogRecorder.i(TAG, "GVS token ready in ${System.currentTimeMillis() - t0} ms")
+                until = expiry
+                hydrated = true
+                ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(PREF_GVS_TOK, tok)
+                    .putString(PREF_GVS_VD, vd)
+                    .putLong(PREF_GVS_UNTIL, expiry)
+                    .apply()
+                LogRecorder.i(TAG, "GVS token ready in ${now - t0} ms (cached ~${ttlMs / 60_000L}m)")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -92,13 +171,14 @@ object PoTokenService {
      */
     // gvsBinding: what the streaming token is tied to. Signed-in requests are tied to the account's id, anonymous ones to visitorData
     fun forVideo(context: Context, videoId: String, gvsBinding: String? = null): Triple<String, String, String>? {
+        val ctx = context.applicationContext
+        appCtx = ctx
         val key = "$videoId|${gvsBinding.orEmpty()}"
         val now = System.currentTimeMillis()
         videoTokenCache[key]?.let { (untilMs, triple) ->
             if (now < untilMs) return triple
             videoTokenCache.remove(key)
         }
-        val ctx = context.applicationContext
         val mine = java.util.concurrent.FutureTask {
             kotlinx.coroutines.runBlocking {
                 kotlinx.coroutines.withTimeoutOrNull(10_000) {
@@ -128,29 +208,26 @@ object PoTokenService {
 
     fun getEngineMode(context: Context): EngineMode {
         val raw = context.applicationContext
-            .getSharedPreferences("sparky_potoken", Context.MODE_PRIVATE)
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(PREF_ENGINE_MODE, EngineMode.WEBVIEW.name)
         return runCatching { EngineMode.valueOf(raw ?: EngineMode.WEBVIEW.name) }.getOrDefault(EngineMode.WEBVIEW)
     }
 
     fun setEngineMode(context: Context, mode: EngineMode) {
         val ctx = context.applicationContext
-        ctx.getSharedPreferences("sparky_potoken", Context.MODE_PRIVATE)
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(PREF_ENGINE_MODE, mode.name)
             .apply()
-        until = 0L
-        token = null
-        videoTokenCache.clear()
-        val p = provider
-        if (p != null) {
-            scope.launch { runCatching { p.invalidateAttestation() } }
-        }
+        clearCache(ctx, clearVisitor = false)
         LogRecorder.i(TAG, "PO token engine switched to ${mode.label}")
     }
 
+    /** Runs the lightweight sandbox self-test on Reina Core v1.0.0 / Reina Engine v1.0.0. */
+    suspend fun runReinaSelfTest(): String = ReinaEngine.selfTest()
+
     /**
-     * Settings "Test PO token" / "Quick Test Reina": one clean attestation + mint with the chosen engine.
+     * Settings "Test active PO token engine": one clean attestation + mint with the chosen engine.
      * The details (heap MB, shim misses, errors) are in the app log under PoToken / ReinaEngine.
      */
     suspend fun diagnose(context: Context, forceMode: EngineMode? = null): String {
@@ -165,7 +242,7 @@ object PoTokenService {
                 val ms = System.currentTimeMillis() - t0
                 val stats = p.lastStats.takeIf { it.isNotBlank() }?.let { " | $it" } ?: ""
                 if (pair == null) "Failed (${p.engineUsed})$stats — check Logs"
-                else "OK with ${p.engineUsed} in $ms ms (len ${pair.second.length})$stats"
+                else "OK with ${p.engineUsed} in $ms ms (len ${pair.second.length}, ttl ${p.lastTtlSec}s)$stats"
             } finally {
                 p.close()
             }

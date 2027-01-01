@@ -16,8 +16,10 @@ object Session {
     const val ORIGIN = "https://www.youtube.com"
 
     private lateinit var sp: SharedPreferences
+    @Volatile private var appCtx: Context? = null
 
     fun init(ctx: Context) {
+        appCtx = ctx.applicationContext
         sp = ctx.applicationContext.getSharedPreferences("sparky_session", Context.MODE_PRIVATE)
     }
 
@@ -79,6 +81,8 @@ object Session {
     fun save(cookie: String, visitor: String, sync: String, clientVersion: String, authUser: String = "0") {
         restoringUntil = 0L
         invalidateCookieCache()
+        val oldVisitor = stored("visitor")
+        val oldSync = stored("sync")
         val cleanIndex = authUser.trim().takeIf { it.isNotEmpty() && it.all { ch -> ch.isDigit() } } ?: "0"
         sp.edit()
             .putString("cookie", cookie)
@@ -89,6 +93,9 @@ object Session {
             .apply()
         cachedCookie = cookie
         cachedCookieAtMs = android.os.SystemClock.elapsedRealtime()
+        if (oldVisitor != visitor.ifBlank { null } || oldSync != sync.ifBlank { null }) {
+            dev.sparkynox.sparkytube.extractor.PoTokenService.clearCache(appCtx, clearVisitor = true)
+        }
     }
 
     /** Everything about the signed-in account as it is right now (null when signed out). */
@@ -110,6 +117,8 @@ object Session {
     fun restore(a: Snapshot) {
         restoringUntil = android.os.SystemClock.elapsedRealtime() + 5_000L
         invalidateCookieCache()
+        val oldVisitor = stored("visitor")
+        val oldSync = stored("sync")
         val cleanIndex = a.authUser.trim().takeIf { it.isNotEmpty() && it.all { ch -> ch.isDigit() } } ?: "0"
         sp.edit().clear()
             .putString("cookie", a.cookie)
@@ -123,6 +132,9 @@ object Session {
             .apply()
         cachedCookie = a.cookie
         cachedCookieAtMs = android.os.SystemClock.elapsedRealtime()
+        if (oldVisitor != a.visitor.ifBlank { null } || oldSync != a.sync.ifBlank { null }) {
+            dev.sparkynox.sparkytube.extractor.PoTokenService.clearCache(appCtx, clearVisitor = true)
+        }
         runCatching {
             val cm = CookieManager.getInstance()
             cm.removeAllCookies {
@@ -172,6 +184,7 @@ object Session {
         restoringUntil = 0L
         invalidateCookieCache()
         sp.edit().clear().apply()
+        dev.sparkynox.sparkytube.extractor.PoTokenService.clearCache(appCtx, clearVisitor = true)
         // the WebView shares this cookie jar, so it is logged out as well
         runCatching {
             CookieManager.getInstance().removeAllCookies(null)

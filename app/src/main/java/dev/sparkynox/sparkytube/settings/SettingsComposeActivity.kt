@@ -333,15 +333,15 @@ class SettingsComposeActivity : AppCompatActivity() {
                     },
                     sub = {
                         when (it) {
-                            "REINA" -> "Reina Core v1.0.0 / Reina Engine v1.0.0 only (lightweight QuickJS worker, test mode)"
-                            "AUTO" -> "Tries Reina Engine v1.0.0 first, falls back to WebView automatically"
-                            else -> "Standard Android WebView (default)"
+                            "REINA" -> "Experimental QuickJS sandbox (~1 MB RAM). BotGuard PO tokens normally require WebView."
+                            "AUTO" -> "Tries Reina Engine v1.0.0 first, then falls back to lightweight WebView automatically"
+                            else -> "Lightweight hidden WebView (default, recommended for PO tokens)"
                         }
                     },
                 ),
                 link("potest", "Test active PO token engine", "play", {
                     val m = dev.sparkynox.sparkytube.extractor.PoTokenService.getEngineMode(this)
-                    "Runs on ${m.label}, details in Logs (PoToken / ReinaEngine)"
+                    "Runs on ${m.label} • 6h cached TTL, details in Logs"
                 }) {
                     android.widget.Toast.makeText(this, "Testing active engine…", android.widget.Toast.LENGTH_SHORT).show()
                     lifecycleScope.launch {
@@ -350,14 +350,11 @@ class SettingsComposeActivity : AppCompatActivity() {
                     }
                 },
                 link("reinatest", "Quick test: Reina Engine v1.0.0", "zap", {
-                    "Reina Core v1.0.0 (64 MB QuickJS sandbox) • Checks heap & shim misses"
+                    "Reina Core v1.0.0 (16 MB QuickJS sandbox) • Verifies Web APIs, timers & heap"
                 }) {
-                    android.widget.Toast.makeText(this, "Testing Reina Engine v1.0.0…", android.widget.Toast.LENGTH_SHORT).show()
+                    android.widget.Toast.makeText(this, "Running Reina Core v1.0.0 self-test…", android.widget.Toast.LENGTH_SHORT).show()
                     lifecycleScope.launch {
-                        val r = dev.sparkynox.sparkytube.extractor.PoTokenService.diagnose(
-                            this@SettingsComposeActivity,
-                            forceMode = dev.sparkynox.sparkytube.extractor.PoTokenService.EngineMode.REINA,
-                        )
+                        val r = dev.sparkynox.sparkytube.extractor.PoTokenService.runReinaSelfTest()
                         android.widget.Toast.makeText(this@SettingsComposeActivity, r, android.widget.Toast.LENGTH_LONG).show()
                     }
                 },

@@ -116,5 +116,57 @@ class ReinaEngine(
         }
 
         fun available(): Boolean = loaded
+
+        /** Spins up a clean 16 MB Reina Core v1.0.0 instance and runs core Web API + event-loop checks. */
+        suspend fun selfTest(): String {
+            if (!available()) return "$CORE_NAME unavailable (liblazyluno.so not loaded)"
+            val t0 = System.currentTimeMillis()
+            val engine = ReinaEngine(memLimitMb = 16)
+            return try {
+                engine.start()
+                val script = """
+                    var passed = 0, failed = [];
+                    function check(name, ok) { if (ok) passed++; else failed.push(name); }
+                    var el = document.createElement('div');
+                    el.setAttribute('id', 'reina-test');
+                    el.classList.add('ok');
+                    el.textContent = 'hi';
+                    document.body.appendChild(el);
+                    check('dom', document.getElementById('reina-test') === el && el.classList.contains('ok') && el.textContent === 'hi');
+                    el.remove();
+                    var u = new URL('/watch?v=abc&t=10', 'https://www.youtube.com');
+                    check('url', URL.prototype.toString.call(u).indexOf('https://www.youtube.com/watch') === 0 && u.searchParams.get('v') === 'abc' && u.searchParams.get('t') === '10');
+                    var txt = 'SparkyTube ✓';
+                    check('utf8', new TextDecoder().decode(new TextEncoder().encode(txt)) === txt);
+                    check('b64', atob(btoa('reina-core')) === 'reina-core');
+                    var uuid = crypto.randomUUID();
+                    check('crypto', /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(uuid));
+                    var orig = { a: [1, 2], d: new Date(1700000000000) };
+                    orig.self = orig;
+                    var cp = structuredClone(orig);
+                    check('clone', cp !== orig && cp.self === cp && cp.a[1] === 2 && cp.d instanceof Date && cp.d.getTime() === 1700000000000);
+                    var doc = new DOMParser().parseFromString('<p>hello</p>', 'text/html');
+                    check('domparser', doc && doc.body && doc.body.textContent === 'hello');
+                    var asyncOk = await new Promise(function (resolve) { setTimeout(function () { resolve(true); }, 15); });
+                    check('timer', asyncOk === true);
+                    return (failed.length === 0 ? 'pass=' : 'fail=' + failed.join(',') + ' ') + passed + '/8';
+                """.trimIndent()
+                val res = engine.eval(script, timeoutMs = 4_000, step = "selfTest")
+                val ms = System.currentTimeMillis() - t0
+                val stats = engine.statsSummary()
+                val msg = "$ENGINE_NAME self-test: $res in $ms ms | $stats"
+                LogRecorder.i(TAG, msg)
+                msg
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                val msg = "$ENGINE_NAME self-test failed: ${e.message?.take(180)}"
+                LogRecorder.w(TAG, msg)
+                msg
+            } finally {
+                runCatching { engine.destroy() }
+                engine.shutdownExecutor()
+            }
+        }
     }
 }

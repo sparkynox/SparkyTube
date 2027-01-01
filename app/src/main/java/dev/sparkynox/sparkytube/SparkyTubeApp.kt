@@ -79,6 +79,7 @@ class SparkyTubeApp : Application(), ImageLoaderFactory {
         // YouTube login state (cookie + visitor data), initialized before RemoteConfig reads Session.accountHandle.
         dev.sparkynox.sparkytube.auth.Session.init(this)
         dev.sparkynox.sparkytube.auth.AccountStore.init(this)
+        PoTokenService.hydrate(this)
         dev.sparkynox.sparkytube.net.RemoteConfig.init(this)
         dev.sparkynox.sparkytube.net.PanelClient.sync(this)
         dev.sparkynox.sparkytube.net.NetCache.init(this)
