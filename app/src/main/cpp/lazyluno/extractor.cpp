@@ -136,6 +136,37 @@ struct Extractor::Impl {
 
     explicit Impl(ExtractorConfig c) : cfg(std::move(c)) {}
 
+    // Fetch tiny /iframe_api (~1 KB) first (same trick as Echo-Music & NewPipeExtractor) instead of the ~1 MB homepage.
+    std::string fetchCurrentPlayerJsUrl() {
+        try {
+            std::string api = httpGet("https://www.youtube.com/iframe_api", cfg.connectTimeoutMs, cfg.requestTimeoutMs,
+                                      "iframe_api");
+            static const std::string marker = "/s/player/";
+            auto p = api.find(marker);
+            if (p != std::string::npos) {
+                p += marker.size();
+                auto slash = api.find('/', p);
+                if (slash != std::string::npos && slash > p) {
+                    std::string id = api.substr(p, slash - p);
+                    bool valid = id.size() >= 6 && id.size() <= 16;
+                    for (char ch : id) {
+                        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                              (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')) {
+                            valid = false;
+                            break;
+                        }
+                    }
+                    if (valid) {
+                        return "https://www.youtube.com/s/player/" + id + "/player_ias.vflset/en_US/base.js";
+                    }
+                }
+            }
+        } catch (const std::exception&) {
+        }
+        return findPlayerJsUrl(httpGet("https://www.youtube.com", cfg.connectTimeoutMs, cfg.requestTimeoutMs,
+                                       "youtube homepage"));
+    }
+
     // urlOverride: a player url found elsewhere (the embed page), becomes the current one
     std::string playerJs(const std::string& urlOverride = {}, bool makeCurrent = true) {
         auto& pc = playerCache();
@@ -152,8 +183,7 @@ struct Extractor::Impl {
             }
         }
         if (url.empty())
-            url = findPlayerJsUrl(httpGet("https://www.youtube.com", cfg.connectTimeoutMs, cfg.requestTimeoutMs,
-                                          "youtube homepage"));
+            url = fetchCurrentPlayerJsUrl();
         // Check disk cache before downloading ~2 MB over mobile data.
         std::string js = loadPlayerDisk(url);
         if (js.empty()) {
@@ -183,8 +213,7 @@ struct Extractor::Impl {
             base = pc.url;
         }
         if (base.empty())
-            base = findPlayerJsUrl(httpGet("https://www.youtube.com", cfg.connectTimeoutMs, cfg.requestTimeoutMs,
-                                           "youtube homepage"));
+            base = fetchCurrentPlayerJsUrl();
         auto p = base.find("/s/player/");
         if (p == std::string::npos) throw std::runtime_error("no player id in " + base.substr(0, 60));
         p += 10;
@@ -248,7 +277,8 @@ struct Extractor::Impl {
         // a ciphered stream is "s=..&url=.." or "url=..&s=..", a usable one starts with http
         auto ciphered = [](const Stream& s) { return !s.url.empty() && s.url.compare(0, 4, "http") != 0; };
         // these clients get throttled to a crawl without the n param solved, the app style ones don't care
-        const bool nClient = client != "ANDROID" && client != "IOS" && client != "ANDROID_VR" && client != "VISIONOS";
+        const bool nClient = client != "ANDROID" && client != "IOS" && client != "IOS_PRODUCER" &&
+                             client != "ANDROID_VR" && client != "VISIONOS";
         auto hasN = [](const Stream& s) {
             return s.url.find("&n=") != std::string::npos || s.url.find("?n=") != std::string::npos;
         };
@@ -322,10 +352,11 @@ struct Extractor::Impl {
             }
         }
         // the player sends the UA of this client with the url, marked so ChunkedDataSource can pick it
-        if (spoof.usedTvDowngraded) {
+        if (spoof.usedTvDowngraded || spoof.usedTvSamsung) {
+            const char* marker = spoof.usedTvDowngraded ? "&lzua=tvd" : "&lzua=tvs";
             for (auto* v : {&info.adaptiveStreams, &info.muxedStreams})
                 for (auto& st : *v)
-                    if (st.url.compare(0, 4, "http") == 0) st.url += "&lzua=tvd";
+                    if (st.url.compare(0, 4, "http") == 0) st.url += marker;
         }
         // anything still ciphered is unusable, drop it instead of handing the player a broken url
         auto dead = [&](const Stream& s) { return s.url.empty() || ciphered(s); };

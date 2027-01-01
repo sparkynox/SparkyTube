@@ -35,23 +35,21 @@ object StreamProbe {
     private fun buildProbeTarget(cleanUrl: String): Pair<String, Boolean> {
         val uri = android.net.Uri.parse(cleanUrl)
         val host = uri.host ?: return cleanUrl to false
+        val clen = uri.getQueryParameter("clen")?.toLongOrNull() ?: return cleanUrl to false
         val canChunk = host.endsWith("googlevideo.com") &&
             uri.getQueryParameter("ratebypass") != "yes" &&
-            uri.getQueryParameter("clen") != null &&
+            clen > 0L &&
             uri.getQueryParameter("range") == null
         if (!canChunk) return cleanUrl to false
-        // Match ChunkedDataSource's ?range=...&rn=1 shape so googlevideo evaluates the same request path ExoPlayer uses.
-        val b = android.net.Uri.Builder()
-            .scheme(uri.scheme)
-            .encodedAuthority(uri.encodedAuthority)
-            .encodedPath(uri.encodedPath)
-        for (name in uri.queryParameterNames) {
-            if (name == "range" || name == "rn") continue
-            for (v in uri.getQueryParameters(name)) b.appendQueryParameter(name, v)
-        }
-        b.appendQueryParameter("range", "0-1023")
-        b.appendQueryParameter("rn", "1")
-        return b.build().toString() to true
+        // Probe the last byte (same technique as Echo-Music) while preserving exact query encoding
+        // so both HTTP 403 refusals and ~1 MiB preview-capped streams are caught pre-flight.
+        val rangeVal = if (clen > 1024L) "${clen - 1}-${clen - 1}" else "0-${clen - 1}"
+        val target = dev.sparkynox.sparkytube.net.rewriteGoogleVideoQuery(
+            uri,
+            removeKeys = setOf("range", "rn"),
+            appendRaw = listOf("range" to rangeVal, "rn" to "1"),
+        )
+        return target.toString() to true
     }
 
     fun probeUrl(rawUrl: String): ProbeResult {

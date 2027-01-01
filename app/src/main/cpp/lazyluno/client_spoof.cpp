@@ -33,6 +33,7 @@ const char* clientKeyFor(ClientType type) {
     case ClientType::ANDROID_VR:     return "ANDROID_VR";
     case ClientType::TV_SAMSUNG:     return "TV_SAMSUNG";
     case ClientType::TV_DOWNGRADED:  return "TV_DOWNGRADED";
+    case ClientType::IOS_PRODUCER:   return "IOS_PRODUCER";
     }
     return "";
 }
@@ -227,9 +228,9 @@ ClientProfile baseClientProfile(ClientType type) {
             .clientVersion  = "2.20260708.05.00",
             .clientId       = "2",
             .platform       = "MOBILE",
-            .userAgent      = "Mozilla/5.0 (Linux; Android 11; Pixel 5) "
-                              "AppleWebKit/537.36 (KHTML, like Gecko) "
-                              "Chrome/137.0.0.0 Mobile Safari/537.36",
+            .userAgent      = "Mozilla/5.0 (iPad; CPU OS 16_7_10 like Mac OS X) "
+                              "AppleWebKit/605.1.15 (KHTML, like Gecko) "
+                              "Version/16.6 Mobile/15E148 Safari/604.1,gzip(gfe)",
             .apiKey         = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8",
             .innertubeHost  = "www.youtube.com",
             .requiresPoToken   = true,   // added in 2024, required now
@@ -283,7 +284,7 @@ ClientProfile baseClientProfile(ClientType type) {
         };
 
     // ── TV_SAMSUNG ────────────────────────────────────────────────────────────
-    // yt-dlp's default client (tv_samsung): TVHTML5 as a Samsung Tizen TV.
+    // yt-dlp's default client (tv_samsung): TVHTML5 as a Samsung Tizen TV with matching Tizen 2.4.0 UA.
     case ClientType::TV_SAMSUNG:
         return {
             .type           = ClientType::TV_SAMSUNG,
@@ -295,13 +296,35 @@ ClientProfile baseClientProfile(ClientType type) {
             .deviceMake     = "Samsung",
             .deviceModel    = "UKS9800",
             .platform       = "TV",
-            // same UA as TVHTML5: both come back as c=TVHTML5 and the player sends one UA per client name
-            .userAgent      = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold "
-                              "(unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)",
+            .userAgent      = "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) "
+                              "AppleWebKit/538.1 (KHTML, like Gecko) "
+                              "Version/2.4.0 TV Safari/538.1",
             .apiKey         = "",
             .innertubeHost  = "www.youtube.com",
             .requiresPoToken   = false,
             .supportsAgeBypass = true,
+            .needsEmbedUrl     = false,
+        };
+
+    // ── IOS_PRODUCER ──────────────────────────────────────────────────────────
+    // yt-dlp profile (H.264 + mp4a, no JS player or PO token needed; handles kids videos VR/visionOS miss).
+    case ClientType::IOS_PRODUCER:
+        return {
+            .type           = ClientType::IOS_PRODUCER,
+            .clientName     = "IOS_PRODUCER",
+            .clientVersion  = "0.147.945",
+            .clientId       = "92",
+            .osName         = "iPhone",
+            .osVersion      = "18.3.2.22D82",
+            .deviceMake     = "Apple",
+            .deviceModel    = "iPhone16,2",
+            .platform       = "MOBILE",
+            .userAgent      = "com.google.ios.youtubeproducer/0.147.945 "
+                              "(iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+            .apiKey         = "AIzaSyB-63vPrdThhKuerbB2N_l7Kwwcxj6yUAc",
+            .innertubeHost  = "www.youtube.com",
+            .requiresPoToken   = false,
+            .supportsAgeBypass = false,
             .needsEmbedUrl     = false,
         };
 
@@ -357,10 +380,12 @@ std::string buildInnertubeContext(const ClientProfile& p,
     nlohmann::json ctx;
     auto& client = ctx["context"]["client"];
 
-    client["clientName"]    = p.clientName;
-    client["clientVersion"] = p.clientVersion;
-    client["hl"]            = hl;
-    client["gl"]            = gl;
+    client["clientName"]       = p.clientName;
+    client["clientVersion"]    = p.clientVersion;
+    client["hl"]               = hl;
+    client["gl"]               = gl;
+    client["timeZone"]         = "UTC";
+    client["utcOffsetMinutes"] = 0;
 
     if (!p.osName.empty())     client["osName"]     = p.osName;
     if (!p.osVersion.empty())  client["osVersion"]  = p.osVersion;

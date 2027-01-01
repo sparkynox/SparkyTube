@@ -13,11 +13,11 @@ import java.util.concurrent.TimeUnit
  */
 object SharedHttp {
     private val sharedDispatcher = Dispatcher().apply {
-        maxRequests = 32
-        maxRequestsPerHost = 12
+        maxRequests = 64
+        maxRequestsPerHost = 24
     }
 
-    private val sharedPool = ConnectionPool(8, 2, TimeUnit.MINUTES)
+    private val sharedPool = ConnectionPool(12, 5, TimeUnit.MINUTES)
 
     val base: OkHttpClient by lazy {
         OkHttpClient.Builder()

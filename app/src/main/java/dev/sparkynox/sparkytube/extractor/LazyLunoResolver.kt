@@ -550,7 +550,7 @@ object LazyLunoResolver {
     }
 
     private val RACE_CLIENTS = listOf("ANDROID_APP", "ANDROID_VR")
-    private val RESCUE_CLIENTS = listOf("TV_EMBEDDED", "TV_SAMSUNG", "TVHTML5_SIMPLY", "TVHTML5", "IOS", "WEB_CREATOR", "MWEB")
+    private val RESCUE_CLIENTS = listOf("TV_EMBEDDED", "TV_SAMSUNG", "IOS_PRODUCER", "TVHTML5_SIMPLY", "TVHTML5", "IOS", "WEB_CREATOR", "MWEB")
     private val racePool = java.util.concurrent.Executors.newCachedThreadPool()
 
     /**
@@ -731,7 +731,7 @@ object LazyLunoResolver {
                 LogRecorder.i(TAG, "no PO token yet, started getting one")
             } else {
                 val (vd, pot) = tok
-                for (c in listOf("ANDROID_APP")) {
+                for (c in listOf("MWEB")) {
                     try {
                         val raw = LazyLuno.resolveJson(videoId, cookie, "en", country, c, vd) ?: continue
                         val o = JSONObject(raw)

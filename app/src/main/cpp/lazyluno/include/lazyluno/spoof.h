@@ -11,7 +11,7 @@ namespace lazyluno {
 
 enum class ClientType {
     WEB, ANDROID_APP, IOS, TVHTML5, TV_EMBEDDED, TVHTML5_SIMPLY, MWEB, VISIONOS, WEB_CREATOR, ANDROID_VR, TV_SAMSUNG,
-    TV_DOWNGRADED,
+    TV_DOWNGRADED, IOS_PRODUCER,
 };
 
 // field order matters, client_spoof.cpp uses designated initializers
@@ -48,8 +48,9 @@ struct SpoofConfig {
     std::string               poToken;
     // signatureTimestamp of the tcl player, needed by TV_DOWNGRADED (signed in age-restricted route)
     std::string               sts;
-    // set by the request code: the answer came from TV_DOWNGRADED
+    // set by the request code: the answer came from TV_DOWNGRADED / TV_SAMSUNG
     mutable bool              usedTvDowngraded = false;
+    mutable bool              usedTvSamsung    = false;
 
     static SpoofConfig defaultConfig() {
         SpoofConfig c;

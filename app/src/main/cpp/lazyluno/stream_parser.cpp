@@ -107,8 +107,13 @@ VideoInfo parsePlayerResponse(const std::string& body) {
         info.description = str(d, "shortDescription");
         info.durationMs = num(d, "lengthSeconds") * 1000;
         info.viewCount = num(d, "viewCount");
-        if (d.contains("isLiveContent") && d["isLiveContent"].is_boolean()) info.isLive = d["isLiveContent"];
-        if (d.contains("isLive") && d["isLive"].is_boolean() && d["isLive"].get<bool>()) info.isLive = true;
+        if (d.contains("isLive") && d["isLive"].is_boolean()) {
+            info.isLive = d["isLive"].get<bool>();
+        } else if (d.contains("isLiveContent") && d["isLiveContent"].is_boolean() &&
+                   d["isLiveContent"].get<bool>() && info.durationMs == 0) {
+            // Ended livestreams keep isLiveContent=true with a non-zero durationMs; only treat 0s streams as live.
+            info.isLive = true;
+        }
         if (d.contains("keywords") && d["keywords"].is_array())
             for (auto& k : d["keywords"]) if (k.is_string()) info.tags.push_back(k);
         if (d.contains("thumbnail") && d["thumbnail"].contains("thumbnails"))

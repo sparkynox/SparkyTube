@@ -141,9 +141,10 @@ object NetCache {
         if (!prewarmStarted.compareAndSet(false, true)) return
         Thread {
             try {
-                // Prewarm core YouTube hosts alongside Cronet & SimpleCache so first browse/play skips cold DNS.
+                // Prewarm core YouTube + CDN hosts alongside Cronet & SimpleCache so first browse/play skips cold DNS.
                 NativeNet.prewarmDns("youtubei.googleapis.com")
                 NativeNet.prewarmDns("i.ytimg.com")
+                NativeNet.prewarmDns("googlevideo.com")
                 cronetEngine()
                 getCache()
             } catch (t: Throwable) {

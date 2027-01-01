@@ -4,6 +4,7 @@
 
 #include "lazyluno/lazyluno.h"
 
+#include <chrono>
 #include <mutex>
 #include <random>
 #include <string>
@@ -104,13 +105,15 @@ static bool playabilityAgeGated(const std::string& j) {
            seg.find("desktopLegacyAgeGateReason") != std::string::npos;
 }
 
-// visitorData for the clients that refuse to answer without one. One per process, fetched once
+// visitorData for the clients that refuse to answer without one. Cached for 30 min so sessions stay fresh.
 static std::string fetchVisitorData(const ClientProfile& profile, int connectMs, int timeoutMs, const std::string& hl,
                                     const std::string& gl) {
     static std::mutex mu;
     static std::string cached;
+    static std::chrono::steady_clock::time_point cachedAt;
     std::lock_guard<std::mutex> l(mu);
-    if (!cached.empty()) return cached;
+    auto now = std::chrono::steady_clock::now();
+    if (!cached.empty() && now - cachedAt < std::chrono::minutes(30)) return cached;
 
     std::string body = buildInnertubeContext(profile, "", "", hl, gl);
     http::Request req;
@@ -121,11 +124,15 @@ static std::string fetchVisitorData(const ClientProfile& profile, int connectMs,
     req.connectTimeoutMs = connectMs;
     req.timeoutMs = timeoutMs;
     auto resp = http::perform(req);
-    if (!resp.ok()) return {};
+    if (!resp.ok()) return cached;
     auto p = resp.body.find("\"visitorData\":\"");
-    if (p == std::string::npos) return {};
+    if (p == std::string::npos) return cached;
     p += 15;
-    cached = resp.body.substr(p, resp.body.find('"', p) - p);
+    std::string fresh = resp.body.substr(p, resp.body.find('"', p) - p);
+    if (!fresh.empty()) {
+        cached = std::move(fresh);
+        cachedAt = now;
+    }
     return cached;
 }
 
@@ -172,7 +179,7 @@ std::string playerRequest(const std::string& videoId, const SpoofConfig& spoof, 
         auto profile = getClientProfile(t);
         // the player PO token only goes to the clients that check it
         const bool wantsPot = !spoof.poToken.empty() && t != ClientType::ANDROID_APP && t != ClientType::IOS &&
-                              t != ClientType::ANDROID_VR;
+                              t != ClientType::IOS_PRODUCER && t != ClientType::ANDROID_VR;
         std::string vd = visitorData;
         if (vd.empty() && profile.needsVisitorData) vd = fetchVisitorData(profile, connectTimeoutMs, requestTimeoutMs, hl, gl);
         std::string body = buildInnertubeContext(profile, vd, wantsPot ? spoof.poToken : std::string{}, hl, gl);
@@ -217,6 +224,7 @@ std::string playerRequest(const std::string& videoId, const SpoofConfig& spoof, 
         if (usedClient) *usedClient = profile.clientName;
         if (usedAuth) *usedAuth = withAuth && auth && auth->hasAuth();
         spoof.usedTvDowngraded = (t == ClientType::TV_DOWNGRADED);
+        spoof.usedTvSamsung = (t == ClientType::TV_SAMSUNG);
         return resp.body;
     };
 

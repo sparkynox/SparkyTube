@@ -30,6 +30,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource
@@ -288,12 +289,12 @@ class PlaybackService : MediaSessionService() {
         val lite = SettingsPrefs.isLiteMotionEnabled(this)
         return DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                // Buffer deeply ahead (25s-75s normal, 15s-45s Lite) while still rendering the first
-                // frame quickly (~250ms) so slow networks keep playing seamlessly past the playhead.
-                /* minBufferMs = */ if (lite) 15_000 else 25_000,
-                /* maxBufferMs = */ if (lite) 45_000 else 75_000,
-                /* bufferForPlaybackMs = */ 250,
-                /* bufferForPlaybackAfterRebufferMs = */ 900,
+                // Deeper forward buffer cushion (35s-90s normal, 20s-50s Lite) with sub-half-second
+                // startup and a 2s rebuffer floor so flaky cellular links don't oscillate in stall loops.
+                /* minBufferMs = */ if (lite) 20_000 else 35_000,
+                /* maxBufferMs = */ if (lite) 50_000 else 90_000,
+                /* bufferForPlaybackMs = */ if (lite) 650 else 450,
+                /* bufferForPlaybackAfterRebufferMs = */ if (lite) 2_500 else 2_000,
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .setTargetBufferBytes(if (lite) 16 * 1024 * 1024 else 32 * 1024 * 1024)
@@ -308,9 +309,14 @@ class PlaybackService : MediaSessionService() {
                 enableFloatOutput: Boolean,
                 enableAudioTrackPlaybackParams: Boolean,
             ): AudioSink? {
+                val pcmBuffer = DefaultAudioTrackBufferSizeProvider.Builder()
+                    .setMinPcmBufferDurationUs(600_000)
+                    .setMaxPcmBufferDurationUs(1_200_000)
+                    .build()
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(false)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioTrackBufferSizeProvider(pcmBuffer)
                     .setAudioProcessors(arrayOf(LunoAudioProcessor()))
                     .build()
             }
@@ -733,6 +739,7 @@ class PlaybackService : MediaSessionService() {
                 }
 
                 val videoSource = ProgressiveMediaSource.Factory(dataSourceFactory)
+                    .setContinueLoadingCheckIntervalBytes(64 * 1024)
                     .setLoadErrorHandlingPolicy(failFast)
                     .createMediaSource(mediaItem)
 
@@ -744,6 +751,7 @@ class PlaybackService : MediaSessionService() {
                 // Adaptive stream (480p+) — video-only, mux in the separate audio track.
                 val audioItem = MediaItem.fromUri(Uri.parse(audioUrl))
                 val audioSource = ProgressiveMediaSource.Factory(dataSourceFactory)
+                    .setContinueLoadingCheckIntervalBytes(64 * 1024)
                     .setLoadErrorHandlingPolicy(failFast)
                     .createMediaSource(audioItem)
 

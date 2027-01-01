@@ -147,27 +147,38 @@ object PoTokenService {
     /** Blocking: visitorData from the memory / prefs, else one request. ANDROID_VR and VISIONOS refuse a request without it. */
     fun visitorDataBlocking(context: Context): String? = visitorData ?: loadVisitorData(context.applicationContext)
 
+    private const val VISITOR_TTL_MS = 6 * 60 * 60 * 1000L
+
     private fun loadVisitorData(ctx: Context): String? {
         val prefs = ctx.getSharedPreferences("sparky_potoken", Context.MODE_PRIVATE)
-        prefs.getString("visitor", null)?.let { return it }
+        val cached = prefs.getString("visitor", null)
+        val cachedAt = prefs.getLong("visitor_at", 0L)
+        if (!cached.isNullOrEmpty() && cachedAt > 0L && System.currentTimeMillis() - cachedAt < VISITOR_TTL_MS) {
+            return cached
+        }
         return try {
-            val body = """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20250101.00.00","hl":"en","gl":"US"}}}"""
+            val body = """{"context":{"client":{"clientName":"WEB","clientVersion":"2.20260805.01.00","hl":"en","gl":"US"}}}"""
             val req = Request.Builder()
                 .url("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")
-                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36")
                 .post(body.toRequestBody("application/json".toMediaType()))
                 .build()
             http.newCall(req).execute().use { r ->
                 if (!r.isSuccessful) {
                     LogRecorder.w(TAG, "visitor_id HTTP ${r.code}")
-                    return null
+                    return cached
                 }
                 val vd = JSONObject(r.body?.string().orEmpty()).optJSONObject("responseContext")?.optString("visitorData")
-                if (vd.isNullOrEmpty()) null else vd.also { prefs.edit().putString("visitor", it).apply() }
+                if (vd.isNullOrEmpty()) cached else vd.also {
+                    prefs.edit()
+                        .putString("visitor", it)
+                        .putLong("visitor_at", System.currentTimeMillis())
+                        .apply()
+                }
             }
         } catch (e: Exception) {
             LogRecorder.w(TAG, "visitor_id failed: ${e.javaClass.simpleName} ${e.message}")
-            null
+            cached
         }
     }
 }
