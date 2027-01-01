@@ -45,6 +45,7 @@ add_library(lazyluno SHARED
     lazyluno/jsplayer.cpp
     lazyluno/ejs_scripts.cpp
     lazyluno/embedded.cpp
+    lazyluno/reina_core.cpp
     third_party/quickjs/quickjs.c
     third_party/quickjs/dtoa.c
     third_party/quickjs/libregexp.c

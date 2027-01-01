@@ -118,21 +118,54 @@ object PoTokenService {
         return try { (running ?: mine).get() } catch (_: Exception) { null }
     }
 
-    /**
-     * Settings "Test PO token": one clean attestation + mint with the chosen engine, a short report back.
-     * The details (shim misses, errors) are in the app log under PoToken.
-     */
-    suspend fun diagnose(context: Context): String {
+    enum class EngineMode(val label: String) {
+        WEBVIEW("WebView (default)"),
+        AUTO("Auto (Reina -> WebView)"),
+        REINA("Reina Engine v1.0.0 (QuickJS)"),
+    }
+
+    private const val PREF_ENGINE_MODE = "engine_mode"
+
+    fun getEngineMode(context: Context): EngineMode {
+        val raw = context.applicationContext
+            .getSharedPreferences("sparky_potoken", Context.MODE_PRIVATE)
+            .getString(PREF_ENGINE_MODE, EngineMode.WEBVIEW.name)
+        return runCatching { EngineMode.valueOf(raw ?: EngineMode.WEBVIEW.name) }.getOrDefault(EngineMode.WEBVIEW)
+    }
+
+    fun setEngineMode(context: Context, mode: EngineMode) {
         val ctx = context.applicationContext
+        ctx.getSharedPreferences("sparky_potoken", Context.MODE_PRIVATE)
+            .edit()
+            .putString(PREF_ENGINE_MODE, mode.name)
+            .apply()
+        until = 0L
+        token = null
+        videoTokenCache.clear()
+        val p = provider
+        if (p != null) {
+            scope.launch { runCatching { p.invalidateAttestation() } }
+        }
+        LogRecorder.i(TAG, "PO token engine switched to ${mode.label}")
+    }
+
+    /**
+     * Settings "Test PO token" / "Quick Test Reina": one clean attestation + mint with the chosen engine.
+     * The details (heap MB, shim misses, errors) are in the app log under PoToken / ReinaEngine.
+     */
+    suspend fun diagnose(context: Context, forceMode: EngineMode? = null): String {
+        val ctx = context.applicationContext
+        val mode = forceMode ?: getEngineMode(ctx)
         val t0 = System.currentTimeMillis()
         return try {
             val vd = visitorData ?: loadVisitorData(ctx) ?: return "No visitorData, check the connection"
             val p = BotGuardTokenProvider(ctx)
             try {
-                val pair = p.mintPair("jNQXAC9IVRw", vd)
+                val pair = p.mintPair("jNQXAC9IVRw", vd, vd, forceMode = mode)
                 val ms = System.currentTimeMillis() - t0
-                if (pair == null) "Failed (${p.engineUsed}), see Logs, tag PoToken"
-                else "OK with ${p.engineUsed} in $ms ms, token length ${pair.second.length}"
+                val stats = p.lastStats.takeIf { it.isNotBlank() }?.let { " | $it" } ?: ""
+                if (pair == null) "Failed (${p.engineUsed})$stats — check Logs"
+                else "OK with ${p.engineUsed} in $ms ms (len ${pair.second.length})$stats"
             } finally {
                 p.close()
             }

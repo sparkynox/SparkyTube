@@ -314,11 +314,50 @@ class SettingsComposeActivity : AppCompatActivity() {
                     if (dev.sparkynox.sparkytube.privacy.Privacy.panicSet(this)) "Set" else "A second code that wipes the app data"
                 }) { lockDialog = "panic" },
             )),
-            Section("youtube", "YouTube", "ext", "Related videos, PO token", listOf(
-                link("potest", "Test PO token", "play", { "Makes one WebView PO token, details in Logs" }) {
-                    android.widget.Toast.makeText(this, "Testing, this can take a few seconds", android.widget.Toast.LENGTH_SHORT).show()
+            Section("youtube", "YouTube", "ext", "Reina Core v1.0.0, PO token engine, related videos", listOf(
+                choice(
+                    "potengine",
+                    "JS / PO Token Engine",
+                    "sliders",
+                    listOf(
+                        "WEBVIEW" to "WebView (default)",
+                        "AUTO" to "Auto (Reina -> WebView)",
+                        "REINA" to "Reina Engine v1.0.0 (QuickJS)",
+                    ),
+                    { dev.sparkynox.sparkytube.extractor.PoTokenService.getEngineMode(this).name },
+                    { picked ->
+                        val mode = dev.sparkynox.sparkytube.extractor.PoTokenService.EngineMode.valueOf(picked)
+                        dev.sparkynox.sparkytube.extractor.PoTokenService.setEngineMode(this, mode)
+                        tick++
+                        android.widget.Toast.makeText(this, "Switched to ${mode.label}", android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                    sub = {
+                        when (it) {
+                            "REINA" -> "Reina Core v1.0.0 / Reina Engine v1.0.0 only (lightweight QuickJS worker, test mode)"
+                            "AUTO" -> "Tries Reina Engine v1.0.0 first, falls back to WebView automatically"
+                            else -> "Standard Android WebView (default)"
+                        }
+                    },
+                ),
+                link("potest", "Test active PO token engine", "play", {
+                    val m = dev.sparkynox.sparkytube.extractor.PoTokenService.getEngineMode(this)
+                    "Runs on ${m.label}, details in Logs (PoToken / ReinaEngine)"
+                }) {
+                    android.widget.Toast.makeText(this, "Testing active engine…", android.widget.Toast.LENGTH_SHORT).show()
                     lifecycleScope.launch {
                         val r = dev.sparkynox.sparkytube.extractor.PoTokenService.diagnose(this@SettingsComposeActivity)
+                        android.widget.Toast.makeText(this@SettingsComposeActivity, r, android.widget.Toast.LENGTH_LONG).show()
+                    }
+                },
+                link("reinatest", "Quick test: Reina Engine v1.0.0", "zap", {
+                    "Reina Core v1.0.0 (64 MB QuickJS sandbox) • Checks heap & shim misses"
+                }) {
+                    android.widget.Toast.makeText(this, "Testing Reina Engine v1.0.0…", android.widget.Toast.LENGTH_SHORT).show()
+                    lifecycleScope.launch {
+                        val r = dev.sparkynox.sparkytube.extractor.PoTokenService.diagnose(
+                            this@SettingsComposeActivity,
+                            forceMode = dev.sparkynox.sparkytube.extractor.PoTokenService.EngineMode.REINA,
+                        )
                         android.widget.Toast.makeText(this@SettingsComposeActivity, r, android.widget.Toast.LENGTH_LONG).show()
                     }
                 },

@@ -56,9 +56,13 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
     private val minted = ConcurrentHashMap<String, Pair<String, Long>>()
 
     @Volatile private var webView: WebView? = null
+    @Volatile private var reinaEngine: ReinaEngine? = null
+    @Volatile private var reinaBooted = false
 
-    /** which engine made the current attestation: "WebView" or "none" */
+    /** which engine made the current attestation: "WebView", "Reina Engine v1.0.0", or "none" */
     @Volatile var engineUsed = "none"
+        private set
+    @Volatile var lastStats = ""
         private set
     @Volatile private var pageLoaded = CompletableDeferred<Unit>()
     @Volatile private var minterReady = false
@@ -74,7 +78,13 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
             try {
                 webView?.destroy()
                 webView = null
+                val re = reinaEngine
+                reinaEngine = null
+                reinaBooted = false
                 minterReady = false
+                if (re != null) {
+                    re.shutdownExecutor()
+                }
                 LogRecorder.i(TAG, "engine released (idle)")
             } finally {
                 mutex.unlock()
@@ -98,8 +108,9 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (e.message?.contains("rejected snapshot") == true) throw e
-                    // stale minter or dead webview: one clean retry
+                    if (e.message?.contains("rejected snapshot") == true &&
+                        PoTokenService.getEngineMode(app) != PoTokenService.EngineMode.AUTO
+                    ) throw e
                     LogRecorder.w(TAG, "mint failed (${e.message}), retrying with a fresh attestation")
                     reset()
                     tokens(videoId, visitorData)
@@ -116,19 +127,26 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
     }
 
     /** Player token (bound to the video) and GVS token (bound to the visitor, or to the account id when signed in), as plain strings for LazyLuno. */
-    suspend fun mintPair(videoId: String, visitorData: String, gvsBinding: String = visitorData): Pair<String, String>? {
+    suspend fun mintPair(
+        videoId: String,
+        visitorData: String,
+        gvsBinding: String = visitorData,
+        forceMode: PoTokenService.EngineMode? = null,
+    ): Pair<String, String>? {
         return try {
             mutex.withLock {
                 try {
-                    ensureReady()
+                    ensureReady(forceMode)
                     mint(videoId) to mint(gvsBinding)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (e.message?.contains("rejected snapshot") == true) throw e
+                    if (e.message?.contains("rejected snapshot") == true &&
+                        (forceMode ?: PoTokenService.getEngineMode(app)) != PoTokenService.EngineMode.AUTO
+                    ) throw e
                     LogRecorder.w(TAG, "mint failed (${e.message}), retrying with a fresh attestation")
                     reset()
-                    ensureReady()
+                    ensureReady(forceMode)
                     mint(videoId) to mint(gvsBinding)
                 }
             }
@@ -166,6 +184,13 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
         minterReady = false
         validUntil = 0
         minted.clear()
+        reinaBooted = false
+        val re = reinaEngine
+        reinaEngine = null
+        if (re != null) {
+            runCatching { re.destroy() }
+            re.shutdownExecutor()
+        }
         withContext(Dispatchers.Main) {
             main.removeCallbacks(destroyer)
             webView?.destroy()
@@ -193,21 +218,47 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
 
     // ---- attestation ----
 
-    private suspend fun ensureReady() {
-        if (minterReady && System.currentTimeMillis() < validUntil && webView != null) return
-        attest()
+    private suspend fun ensureReady(forceMode: PoTokenService.EngineMode? = null) {
+        val mode = forceMode ?: PoTokenService.getEngineMode(app)
+        val wantReina = mode == PoTokenService.EngineMode.REINA
+        val activeOk = minterReady && System.currentTimeMillis() < validUntil &&
+            ((reinaEngine != null && engineUsed == ReinaEngine.ENGINE_NAME) ||
+                (webView != null && engineUsed == "WebView"))
+        if (activeOk && (forceMode == null || (wantReina == (engineUsed == ReinaEngine.ENGINE_NAME)))) return
+
+        if (mode == PoTokenService.EngineMode.REINA) {
+            attestWithEngine(useReina = true)
+        } else if (mode == PoTokenService.EngineMode.AUTO) {
+            try {
+                attestWithEngine(useReina = true)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LogRecorder.w(TAG, "${ReinaEngine.ENGINE_NAME} failed (${e.message}), falling back to WebView")
+                reset()
+                attestWithEngine(useReina = false)
+            }
+        } else {
+            attestWithEngine(useReina = false)
+        }
     }
 
-    private suspend fun attest() {
+    private suspend fun attestWithEngine(useReina: Boolean) {
         val t0 = System.currentTimeMillis()
         minterReady = false
         minted.clear()
-        startWebView()
-        engineUsed = "WebView"
+        lastStats = ""
+        if (useReina) {
+            startReina()
+            engineUsed = ReinaEngine.ENGINE_NAME
+        } else {
+            startWebView()
+            engineUsed = "WebView"
+        }
 
-        LogRecorder.i(TAG, "attestation started")
+        LogRecorder.i(TAG, "attestation started ($engineUsed)")
         val challenge = parseChallenge(post("Create", "[\"$REQUEST_KEY\"]"))
-        LogRecorder.i(TAG, "challenge ok in ${System.currentTimeMillis() - t0} ms")
+        LogRecorder.i(TAG, "challenge ok in ${System.currentTimeMillis() - t0} ms ($engineUsed)")
 
         js(
             "return await initVm(${JSONObject.quote(challenge.interpreter)}, " +
@@ -215,7 +266,12 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
             10_000, "initVm"
         )
         val snapshot = js("return await takeSnapshot()", 12_000, "snapshot")
-        LogRecorder.i(TAG, "snapshot ok in ${System.currentTimeMillis() - t0} ms")
+        LogRecorder.i(TAG, "snapshot ok in ${System.currentTimeMillis() - t0} ms ($engineUsed)")
+
+        if (useReina) {
+            lastStats = reinaEngine?.statsSummary().orEmpty()
+            if (lastStats.isNotEmpty()) LogRecorder.i(ReinaEngine.TAG, lastStats)
+        }
 
         val it = JSONArray(post("GenerateIT", JSONArray().put(REQUEST_KEY).put(snapshot).toString()))
         val integrity = it.optString(0).takeIf { s -> s.isNotEmpty() && s != "null" }
@@ -226,6 +282,10 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
         // refresh a bit before it really expires
         validUntil = System.currentTimeMillis() + (ttlSec - 600).coerceAtLeast(300) * 1000
         minterReady = true
+        if (useReina) {
+            lastStats = reinaEngine?.statsSummary().orEmpty()
+            if (lastStats.isNotEmpty()) LogRecorder.i(ReinaEngine.TAG, lastStats)
+        }
         LogRecorder.i(TAG, "BotGuard ready in ${System.currentTimeMillis() - t0} ms (ttl ${ttlSec}s, $engineUsed)")
     }
 
@@ -272,6 +332,22 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
         }
     }
 
+    // ---- Reina Core v1.0.0 / Reina Engine v1.0.0 (QuickJS worker) ----
+
+    private suspend fun startReina() {
+        main.removeCallbacks(destroyer)
+        val existing = reinaEngine
+        if (existing != null && existing.isAlive() && reinaBooted) return
+        val engine = existing ?: ReinaEngine(
+            origin = "https://www.youtube.com/",
+            userAgent = UA,
+            memLimitMb = 64,
+        ).also { reinaEngine = it }
+        engine.start()
+        engine.evalGlobal(JS_CORE, 5_000, "bootstrap")
+        reinaBooted = true
+    }
+
     // ---- webview ----
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -304,6 +380,10 @@ class BotGuardTokenProvider(context: Context) : TokenProvider {
     }
 
     private suspend fun js(body: String, timeoutMs: Long, step: String = "js"): String {
+        val re = reinaEngine
+        if (engineUsed == ReinaEngine.ENGINE_NAME && re != null && re.isAlive()) {
+            return re.eval(body, timeoutMs.toInt(), step)
+        }
         val id = ids.incrementAndGet()
         val d = CompletableDeferred<String>()
         pending[id] = d
