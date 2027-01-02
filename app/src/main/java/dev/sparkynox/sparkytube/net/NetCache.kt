@@ -248,15 +248,24 @@ object NetCache {
         worker.execute { NativeNet.prewarmDns(host) }
     }
 
-    // how much of the start of the next video to grab, scaled to the measured speed
-    private fun prefetchBytes(): Long {
+    private fun isMeteredNetwork(ctx: Context): Boolean = runCatching {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        cm?.isActiveNetworkMetered == true
+    }.getOrDefault(true)
+
+    // Keep prefetch lean so unused "next" videos don't burn megabytes on mobile data.
+    private fun prefetchBytes(ctx: Context): Long {
+        val metered = isMeteredNetwork(ctx)
         val bps = NativeNet.bytesPerSecond()
-        if (bps <= 0) return 640L * 1024
+        if (metered) {
+            return if (bps in 1..200_000L) 128L * 1024 else 256L * 1024
+        }
+        if (bps <= 0) return 384L * 1024
         if (bps <= 200_000L) return 192L * 1024
-        return (bps * 4).coerceIn(512L * 1024, 3L * 1024 * 1024)
+        return (bps * 2).coerceIn(256L * 1024, 512L * 1024)
     }
 
-    /** downloads the first chunk of the next video (and its audio) into the disk cache */
+    /** downloads a tiny starting header of the next video (and its audio) into the disk cache */
     fun prefetch(stream: StreamExtractor.ResolvedStream) {
         val ctx = appContext ?: return
         if (stream.isHls || stream.isLive) return
@@ -267,13 +276,15 @@ object NetCache {
                 ?: stream.downloadAudios.firstOrNull { it.url.isNotBlank() }?.url
         } else null
         val urls = if (musicAudio != null) listOf(musicAudio) else listOfNotNull(stream.url, stream.defaultAudioUrl)
+        val dataSaver = dev.sparkynox.sparkytube.settings.SettingsPrefs.isDataSaverEnabled(ctx)
+        val meteredLowRam = isMeteredNetwork(ctx) && dev.sparkynox.sparkytube.settings.SettingsPrefs.isLowRamHardware(ctx)
         val bps = NativeNet.bytesPerSecond()
-        if (bps in 1..100_000L) {
+        if (dataSaver || meteredLowRam || bps in 1..100_000L) {
             for (u in urls) if (u.startsWith("http") && !u.contains(".m3u8")) warm(u)
-            LogRecorder.d(TAG, "prefetch bytes skipped (slow net ${bps / 1024} KB/s)")
+            LogRecorder.d(TAG, "prefetch bytes skipped (dataSaver=$dataSaver meteredLowRam=$meteredLowRam net=${bps / 1024} KB/s)")
             return
         }
-        val len = prefetchBytes()
+        val len = prefetchBytes(ctx)
         for (u in urls) {
             if (!u.startsWith("http") || u.contains(".m3u8")) continue
             warm(u)

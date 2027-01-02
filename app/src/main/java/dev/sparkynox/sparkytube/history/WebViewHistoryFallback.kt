@@ -17,7 +17,7 @@ import dev.sparkynox.sparkytube.privacy.IncognitoMode
  */
 object WebViewHistoryFallback {
     private const val TAG = "History"
-    private const val MAX_DWELL_MS = 18_000L
+    private const val MAX_DWELL_MS = 8_000L
 
     private val main = Handler(Looper.getMainLooper())
     private val triedIds = LinkedHashSet<String>()
@@ -27,9 +27,13 @@ object WebViewHistoryFallback {
     private val cleanupRunnable = Runnable { destroyActive("done") }
 
     @SuppressLint("SetJavaScriptEnabled")
-    fun record(context: Context, videoId: String) {
+    fun record(context: Context, videoId: String, isShort: Boolean = false) {
         if (videoId.isBlank() || !Session.loggedIn || IncognitoMode.enabled) return
         val app = context.applicationContext
+        if (dev.sparkynox.sparkytube.settings.SettingsPrefs.isDataSaverEnabled(app)) {
+            LogRecorder.d(TAG, "WebView fallback skipped for $videoId (Data Saver)")
+            return
+        }
         synchronized(triedIds) {
             if (!triedIds.add(videoId)) return
             if (triedIds.size > 200) triedIds.remove(triedIds.first())
@@ -39,21 +43,28 @@ object WebViewHistoryFallback {
             destroyActive("replaced")
             try {
                 val wv = WebView(app)
-                wv.settings.javaScriptEnabled = true
-                wv.settings.mediaPlaybackRequiresUserGesture = false
-                wv.settings.domStorageEnabled = true
+                wv.settings.apply {
+                    javaScriptEnabled = true
+                    mediaPlaybackRequiresUserGesture = false
+                    domStorageEnabled = true
+                    loadsImagesAutomatically = false
+                    blockNetworkImage = true
+                    cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
+                }
                 wv.webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView?, url: String?) {
+                        // Start muted briefly so watch tracking registers, then pause fast so it doesn't stream the whole video.
                         view?.evaluateJavascript(
-                            "(function(){var v=document.querySelector('video');if(v){v.muted=true;v.play().catch(function(){});}})();",
+                            "(function(){var v=document.querySelector('video');if(v){v.muted=true;v.volume=0;v.preload='metadata';v.play().catch(function(){});setTimeout(function(){try{v.pause();v.removeAttribute('src');v.load();}catch(e){}},1500);}})();",
                             null,
                         )
                     }
                 }
                 activeWebView = wv
                 activeVideoId = videoId
-                LogRecorder.i(TAG, "WebView fallback started for $videoId (InnerTube failed)")
-                wv.loadUrl("https://m.youtube.com/watch?v=$videoId")
+                LogRecorder.i(TAG, "WebView fallback started for $videoId (data-light, short=$isShort)")
+                val url = if (isShort) "https://m.youtube.com/shorts/$videoId" else "https://m.youtube.com/watch?v=$videoId"
+                wv.loadUrl(url)
                 main.postDelayed(cleanupRunnable, MAX_DWELL_MS)
             } catch (e: Throwable) {
                 LogRecorder.w(TAG, "WebView fallback failed for $videoId: ${e.javaClass.simpleName}")

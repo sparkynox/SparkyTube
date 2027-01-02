@@ -33,6 +33,17 @@ object PluginHooks {
         val subscribed: Boolean,
     )
 
+    interface ChannelManagerCallbacks {
+        fun getBlocked(): List<ChannelEntry>
+        fun block(entry: ChannelEntry)
+        fun unblock(entry: ChannelEntry)
+    }
+
+    @JvmStatic
+    fun openChannelManagerCompose(context: Context, title: String, callbacks: ChannelManagerCallbacks) {
+        throw RuntimeException("Stub!")
+    }
+
     @JvmStatic
     fun notifyDataChanged() {
         throw RuntimeException("Stub!")

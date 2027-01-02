@@ -111,7 +111,7 @@ class InnerTubeHistory(
                 fetching = false
             }
         }
-        val watchtimeIntervalMs = if (lastSentSec == 0L) 15_000L else 30_000L
+        val watchtimeIntervalMs = if (lastSentSec == 0L) 3_000L else 30_000L
         if (started && c.isPlaying && now - lastWatchtimeAt >= watchtimeIntervalMs) {
             lastWatchtimeAt = now
             sendWatchtime(final = false)
@@ -208,10 +208,15 @@ class InnerTubeHistory(
         @Volatile private var preferredClient: ClientSpec = TVHTML5
 
         /** Blocking. Null when no client returned tracking urls (logged out, blocked, or unplayable video). */
-        fun fetch(videoId: String, ctx: Context? = null): Tracking? {
+        fun fetch(videoId: String, ctx: Context? = null, isShort: Boolean = false): Tracking? {
             if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return null
-            val first = preferredClient
-            val candidates = listOf(first) + ALL_CLIENTS.filterNot { it.name == first.name }
+            val candidates = if (isShort) {
+                // Shorts work far more reliably on MWEB/WEB than TVHTML5 (which often returns UNPLAYABLE).
+                listOf(MWEB, WEB, TVHTML5, WEB_EMBEDDED)
+            } else {
+                val first = preferredClient
+                listOf(first) + ALL_CLIENTS.filterNot { it.name == first.name }
+            }
             // Signed-in requests require the account-bound player PO token (NOT the anonymous visitor GVS token).
             val accountId = Session.dataSyncId?.substringBefore("||")?.takeIf { it.isNotBlank() }
             val playerPot = if (ctx != null && Session.loggedIn) {
@@ -225,7 +230,17 @@ class InnerTubeHistory(
             for (cs in candidates) {
                 if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return null
                 try {
-                    val body = JSONObject().put("videoId", videoId).put("contentCheckOk", true).put("racyCheckOk", true)
+                    val body = JSONObject()
+                        .put("videoId", videoId)
+                        .put("contentCheckOk", true)
+                        .put("racyCheckOk", true)
+                        .put(
+                            "playbackContext",
+                            JSONObject().put(
+                                "contentPlaybackContext",
+                                JSONObject().put("html5Preference", "HTML5_PREF_WANTS"),
+                            ),
+                        )
                     val pot = if (cs.usePoToken) playerPot else null
                     val root = InnerTubeClient.postCustom(
                         path = "player",
@@ -250,7 +265,7 @@ class InnerTubeHistory(
                         LogRecorder.d("History", "${cs.name} player response had no playbackTracking ($detail)")
                         continue
                     }
-                    preferredClient = cs
+                    if (!isShort) preferredClient = cs
                     val wt = pt?.optJSONObject("videostatsWatchtimeUrl")?.optString("baseUrl")?.takeIf { it.isNotBlank() }
                     val len = root.optJSONObject("videoDetails")?.optString("lengthSeconds")?.toLongOrNull() ?: 0L
                     return Tracking(pb, wt, newCpn(), len, cs.name, cs.ua, cs.version)
@@ -263,26 +278,32 @@ class InnerTubeHistory(
 
         private fun join(base: String, params: String) = base + (if (base.contains('?')) "&" else "?") + params
 
-        fun playback(t: Tracking): Boolean {
+        private fun countryCode(): String = java.util.Locale.getDefault().country.ifBlank { "US" }
+
+        fun playback(t: Tracking, el: String = "detailpage"): Boolean {
             if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return false
             val extra = buildString {
-                append("ver=2&cpn=${t.cpn}&cmt=0&c=${t.clientName}&hl=en")
+                append("ver=2&ns=yt&el=$el&cpn=${t.cpn}&cmt=0&lact=1000&cr=${countryCode()}&c=${t.clientName}&hl=en")
                 if (!t.clientVersion.isNullOrBlank()) append("&cver=${t.clientVersion}")
             }
             val code = InnerTubeClient.rawGet(join(t.playbackUrl, extra), t.ua)
-            LogRecorder.d("History", "InnerTube playback (${t.clientName}) -> $code")
+            LogRecorder.d("History", "InnerTube playback (${t.clientName}, $el) -> $code")
             return code in 200..299
         }
 
-        fun watchtime(t: Tracking, st: Long, et: Long, final: Boolean): Boolean {
+        fun watchtime(t: Tracking, st: Long, et: Long, final: Boolean, el: String = "detailpage"): Boolean {
             if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return false
             val base = t.watchtimeUrl ?: return false
-            val p = StringBuilder("ver=2&cpn=${t.cpn}&cmt=$et&st=$st&et=$et&state=${if (final) "paused" else "playing"}&hl=en&c=${t.clientName}")
+            val safeEt = et.coerceAtLeast(st)
+            val p = StringBuilder(
+                "ver=2&ns=yt&el=$el&cpn=${t.cpn}&cmt=$safeEt&st=$st&et=$safeEt" +
+                    "&lact=1000&cr=${countryCode()}&state=${if (final) "paused" else "playing"}&hl=en&c=${t.clientName}"
+            )
             if (!t.clientVersion.isNullOrBlank()) p.append("&cver=${t.clientVersion}")
             if (t.lengthSec > 0) p.append("&len=${t.lengthSec}")
             if (final) p.append("&final=1")
             val code = InnerTubeClient.rawGet(join(base, p.toString()), t.ua)
-            LogRecorder.d("History", "InnerTube watchtime $st-$et final=$final -> $code")
+            LogRecorder.d("History", "InnerTube watchtime ($el) $st-$safeEt final=$final -> $code")
             return code in 200..299
         }
 
@@ -293,14 +314,15 @@ class InnerTubeHistory(
     companion object {
         private val seededTracking = java.util.concurrent.ConcurrentHashMap<String, Api.Tracking>()
         private val shortsDone = LinkedHashSet<String>()
+        private val shortsInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
         private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-        /** Called by LazyLunoResolver when an authenticated web/TV /player response already included playbackTracking URLs. */
+        /** Called by LazyLunoResolver or ShortsApi when an authenticated web/TV response included playbackTracking URLs. */
         fun seedTracking(videoId: String, playbackUrl: String, watchtimeUrl: String?, lengthSec: Long, clientName: String) {
             if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return
             if (videoId.isBlank() || playbackUrl.isBlank()) return
             val spec = Api.clientSpecFor(clientName)
-            if (seededTracking.size > 12) seededTracking.clear()
+            if (seededTracking.size > 16) seededTracking.clear()
             seededTracking[videoId] = Api.Tracking(
                 playbackUrl = playbackUrl,
                 watchtimeUrl = watchtimeUrl,
@@ -318,19 +340,43 @@ class InnerTubeHistory(
 
         private fun takeSeeded(videoId: String): Api.Tracking? = seededTracking.remove(videoId)
 
-        /** A Short that stayed on screen for a moment: add it to the history (once per Short per session). */
-        fun markShort(ctx: Context, videoId: String) {
+        /**
+         * A Short that stayed on screen for a moment: send BOTH playback AND watchtime pings with el=shortspage
+         * so YouTube records it in History and stops repeating the same Short. Falls back to light WebView only
+         * if all InnerTube clients fail.
+         */
+        fun markShort(ctx: Context, videoId: String, watchedSec: Int = 4) {
             if (!SettingsPrefs.isInnerTubeHistoryEnabled(ctx) || !Session.loggedIn || dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return
             synchronized(shortsDone) {
-                if (!shortsDone.add(videoId)) return
-                if (shortsDone.size > 300) shortsDone.remove(shortsDone.first())
+                if (videoId in shortsDone) return
             }
+            if (!shortsInFlight.add(videoId)) return
+            val app = ctx.applicationContext
             ioScope.launch {
-                if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return@launch
-                val t = takeSeeded(videoId) ?: Api.fetch(videoId, ctx.applicationContext)
-                if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return@launch
-                val ok = t?.let { Api.playback(it) } ?: false
-                LogRecorder.i("History", "InnerTube: short $videoId marked watched ok=$ok")
+                try {
+                    if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return@launch
+                    val t = takeSeeded(videoId) ?: Api.fetch(videoId, app, isShort = true)
+                    if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return@launch
+                    if (t == null) {
+                        LogRecorder.w("History", "InnerTube: short $videoId had no tracking urls, using light WebView fallback")
+                        WebViewHistoryFallback.record(app, videoId, isShort = true)
+                        return@launch
+                    }
+                    val pbOk = Api.playback(t, el = "shortspage")
+                    val wtOk = if (pbOk) {
+                        val end = if (t.lengthSec > 0L) minOf(watchedSec.toLong().coerceAtLeast(3L), t.lengthSec) else watchedSec.toLong().coerceAtLeast(3L)
+                        Api.watchtime(t, 0L, end, final = true, el = "shortspage")
+                    } else false
+                    if (pbOk) {
+                        synchronized(shortsDone) {
+                            shortsDone.add(videoId)
+                            if (shortsDone.size > 400) shortsDone.remove(shortsDone.first())
+                        }
+                    }
+                    LogRecorder.i("History", "InnerTube: short $videoId marked watched pbOk=$pbOk wtOk=$wtOk")
+                } finally {
+                    shortsInFlight.remove(videoId)
+                }
             }
         }
     }

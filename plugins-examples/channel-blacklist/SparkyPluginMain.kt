@@ -110,11 +110,36 @@ class SparkyPluginMain : SparkyPlugin() {
             },
             "player",
             PluginHooks.ContextAction { ctx ->
-                mainHandler.post { openManagerDialog(ctx) }
+                mainHandler.post {
+                    try {
+                        PluginHooks.openChannelManagerCompose(ctx, "Channel BlackList", makeCallbacks())
+                    } catch (_: LinkageError) {
+                        openManagerDialog(ctx)
+                    } catch (t: Throwable) {
+                        host?.log("compose manager failed, using fallback dialog: ${t.message}")
+                        openManagerDialog(ctx)
+                    }
+                }
             },
         )
 
         PluginHooks.refreshSubscribedChannelsAsync(null)
+    }
+
+    private fun makeCallbacks(): PluginHooks.ChannelManagerCallbacks = object : PluginHooks.ChannelManagerCallbacks {
+        override fun getBlocked(): List<PluginHooks.ChannelEntry> = synchronized(lock) {
+            blockedByKey.values.map {
+                PluginHooks.ChannelEntry(it.id, it.name, it.handle, it.avatarUrl, it.subscribed)
+            }
+        }
+
+        override fun block(entry: PluginHooks.ChannelEntry) {
+            blockChannel(DisplayChannel(entry.id, entry.name, entry.handle, entry.avatarUrl, entry.subscribed, blocked = false))
+        }
+
+        override fun unblock(entry: PluginHooks.ChannelEntry) {
+            unblockChannel(DisplayChannel(entry.id, entry.name, entry.handle, entry.avatarUrl, entry.subscribed, blocked = true))
+        }
     }
 
     override fun onUnload() {
@@ -212,7 +237,7 @@ class SparkyPluginMain : SparkyPlugin() {
                         .put("i", c.id)
                         .put("n", c.name)
                         .put("h", c.handle)
-                        .put("a", if (c.avatarUrl.length <= 260) c.avatarUrl else "")
+                        .put("a", if (c.avatarUrl.length <= 1024) c.avatarUrl else "")
                         .put("s", c.subscribed),
                 )
             }
@@ -756,7 +781,8 @@ class SparkyPluginMain : SparkyPlugin() {
             .show()
     }
 
-    private fun loadCircularAvatar(url: String, target: ImageView, placeholder: View, sizePx: Int) {
+    private fun loadCircularAvatar(rawUrl: String, target: ImageView, placeholder: View, sizePx: Int) {
+        val url = if (rawUrl.startsWith("//")) "https:$rawUrl" else rawUrl
         target.tag = url
         val cached = avatarCache.get(url)
         if (cached != null && !cached.isRecycled) {
@@ -773,6 +799,7 @@ class SparkyPluginMain : SparkyPlugin() {
                         connectTimeout = 5000
                         readTimeout = 5000
                         instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) SparkyTube")
                     }
                     try {
                         if (conn.responseCode in 200..299) {

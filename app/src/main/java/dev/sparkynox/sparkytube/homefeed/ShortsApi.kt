@@ -21,6 +21,16 @@ object ShortsApi {
                 .put("playerRequest", JSONObject().put("videoId", videoId).put("params", "8AEB"))
                 .put("params", "CA8%3D")
             val root = InnerTubeClient.post("reel/reel_item_watch", body)
+            if (dev.sparkynox.sparkytube.auth.Session.loggedIn && !dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) {
+                val pr = root.optJSONObject("playerResponse")
+                val pt = pr?.optJSONObject("playbackTracking")
+                val pb = pt?.optJSONObject("videostatsPlaybackUrl")?.optString("baseUrl")?.takeIf { it.isNotBlank() }
+                if (pb != null) {
+                    val wt = pt.optJSONObject("videostatsWatchtimeUrl")?.optString("baseUrl")?.takeIf { it.isNotBlank() }
+                    val len = pr.optJSONObject("videoDetails")?.optString("lengthSeconds")?.toLongOrNull() ?: 0L
+                    dev.sparkynox.sparkytube.history.InnerTubeHistory.seedTracking(videoId, pb, wt, len, "WEB")
+                }
+            }
             val token = root.optString("sequenceContinuation").takeIf { it.isNotBlank() }
             if (token == null) {
                 LogRecorder.w(TAG, "no sequence token for $videoId")

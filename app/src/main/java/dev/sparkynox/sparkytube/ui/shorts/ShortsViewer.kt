@@ -143,10 +143,11 @@ fun ShortsViewer(nav: NavViewModel, onDownload: (HomeFeedItem) -> Unit, onClose:
             key = { shorts.getOrNull(it)?.videoId ?: it },
         ) { page ->
             val item = shorts[page]
+            val dataSaver = remember(ctx) { dev.sparkynox.sparkytube.settings.SettingsPrefs.isDataSaverEnabled(ctx) }
             ShortPage(
                 item = item,
                 active = pager.currentPage == page,
-                preload = page == pager.currentPage + 1,
+                preload = page == pager.currentPage + 1 && !dataSaver,
                 appPaused = appPaused,
                 muted = muted,
                 onMute = { muted = !muted },
@@ -206,7 +207,7 @@ private fun ShortPage(
     DisposableEffect(clip, want) {
         val c = clip
         if (c != null && want) {
-            val p = buildPlayer(ctx, c)
+            val p = buildPlayer(ctx, c, isPreload = !active)
             val l = object : Player.Listener {
                 override fun onRenderedFirstFrame() { firstFrame = true }
             }
@@ -242,11 +243,11 @@ private fun ShortPage(
         }
     }
 
-    // a short that has been on screen for a moment counts as watched
+    // a short that has been on screen for a moment counts as watched (sends playback + watchtime)
     LaunchedEffect(active, id) {
         if (active) {
             delay(2500)
-            InnerTubeHistory.markShort(ctx, id)
+            InnerTubeHistory.markShort(ctx, id, watchedSec = 4)
         }
     }
 
@@ -399,17 +400,23 @@ private fun ShortAction(icon: Int, label: String, highlight: Boolean = false, on
     }
 }
 
-private fun buildPlayer(ctx: Context, c: ShortsResolver.Clip): ExoPlayer {
+private fun buildPlayer(ctx: Context, c: ShortsResolver.Clip, isPreload: Boolean = false): ExoPlayer {
     NetCache.init(ctx)
     val lowRam = dev.sparkynox.sparkytube.settings.SettingsPrefs.isLowRamHardware(ctx)
     val load = DefaultLoadControl.Builder()
         .setBufferDurationsMs(
-            if (lowRam) 1_500 else 2_000,
-            if (lowRam) 15_000 else 20_000,
+            if (isPreload) 1_000 else if (lowRam) 1_500 else 2_000,
+            if (isPreload) 4_000 else if (lowRam) 15_000 else 20_000,
             if (lowRam) 350 else 250,
             if (lowRam) 1_000 else 700,
         )
-        .setTargetBufferBytes(if (lowRam) 8 * 1024 * 1024 else C.LENGTH_UNSET)
+        .setTargetBufferBytes(
+            when {
+                isPreload -> 2 * 1024 * 1024
+                lowRam -> 8 * 1024 * 1024
+                else -> C.LENGTH_UNSET
+            }
+        )
         .setPrioritizeTimeOverSizeThresholds(true)
         .build()
     val renderers = androidx.media3.exoplayer.DefaultRenderersFactory(ctx)

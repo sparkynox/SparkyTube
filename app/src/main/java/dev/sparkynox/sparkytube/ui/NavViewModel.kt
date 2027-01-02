@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.sparkynox.sparkytube.homefeed.FeedState
+import dev.sparkynox.sparkytube.homefeed.HiddenVideos
 import dev.sparkynox.sparkytube.homefeed.HomeFeedItem
 import dev.sparkynox.sparkytube.homefeed.InnerTubeClient
 import dev.sparkynox.sparkytube.lunokit.channels.ChannelState
@@ -166,7 +167,7 @@ class NavViewModel : ViewModel() {
 
     private fun merge(items: List<HomeFeedItem>): Int {
         val seen = viewerShorts.mapTo(HashSet()) { it.videoId }
-        val add = items.filter { it.videoId != null && it.videoId !in seen }
+        val add = items.filter { it.videoId != null && it.videoId !in seen && !HiddenVideos.isHidden(it) }
         if (add.isNotEmpty()) viewerShorts = viewerShorts + add
         return add.size
     }
@@ -561,25 +562,32 @@ class NavViewModel : ViewModel() {
         }
     }
 
-    /** What autoplay moves on to when the current video ends. */
+    /** What autoplay moves on to when the current video ends (skips blocked/hidden channels). */
     fun nextVideo(): HomeFeedItem? {
-        userQueue.firstOrNull()?.let { return it }
+        userQueue.firstOrNull { !HiddenVideos.isHidden(it) }?.let { return it }
         val q = queue
         if (q.isNotEmpty()) {
             val i = q.indexOfFirst { it.videoId == watchId }
-            q.getOrNull(i + 1)?.let { return it }
+            if (i >= 0) {
+                q.drop(i + 1).firstOrNull { it.videoId != null && !HiddenVideos.isHidden(it) }?.let { return it }
+            }
         }
-        // plain video with a Mix under it: carry on inside the Mix, like the YouTube site does
+        // plain video with a Mix under it: carry on inside the Mix, skipping any blocked channels
         if (!panelDismissed && q.isEmpty() && autoMix.isNotEmpty()) {
             val i = autoMix.indexOfFirst { it.videoId == watchId }
-            if (i >= 0) autoMix.getOrNull(i + 1)?.let { return it }
+            if (i >= 0) {
+                autoMix.drop(i + 1).firstOrNull { it.videoId != null && !HiddenVideos.isHidden(it) }?.let { return it }
+            }
         }
         resume?.let { r ->
             val i = r.items.indexOfFirst { it.videoId == r.fromId }
-            if (i >= 0) r.items.getOrNull(i + 1)?.let { return it }
+            if (i >= 0) {
+                r.items.drop(i + 1).firstOrNull { it.videoId != null && !HiddenVideos.isHidden(it) }?.let { return it }
+            }
         }
         return nextRelated()
     }
 
-    private fun nextRelated(): HomeFeedItem? = related.firstOrNull { it.videoId != null && it.videoId != watchId }
+    private fun nextRelated(): HomeFeedItem? =
+        related.firstOrNull { it.videoId != null && it.videoId != watchId && !HiddenVideos.isHidden(it) }
 }

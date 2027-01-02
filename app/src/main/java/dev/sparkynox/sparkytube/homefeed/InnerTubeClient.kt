@@ -403,14 +403,22 @@ object InnerTubeClient {
                     n.optJSONObject("playlistPanelVideoRenderer")?.let { r ->
                         val id = r.optString("videoId").takeIf { it.isNotBlank() } ?: return@let
                         val title = text(r.optJSONObject("title")) ?: return@let
+                        val chName = text(r.optJSONObject("shortBylineText"))
+                            ?: text(r.optJSONObject("longBylineText")) ?: ""
+                        val chId = findChannelId(r)
+                        val av = normUrl(preferredThumb(r.optJSONObject("channelThumbnail")?.optJSONArray("thumbnails"), 176))
+                        if (chId != null && chName.isNotBlank()) {
+                            dev.sparkynox.sparkytube.plugins.api.PluginHooks.recordChannel(chId, chName, null, av, false)
+                        }
                         out.add(
                             HomeFeedItem(
                                 videoId = id, playlistId = playlistId, title = title,
-                                channelName = text(r.optJSONObject("shortBylineText")) ?: "",
-                                thumbnailUrl = lastThumb(r.optJSONObject("thumbnail")?.optJSONArray("thumbnails")) ?: "",
+                                channelName = chName,
+                                thumbnailUrl = preferredThumb(r.optJSONObject("thumbnail")?.optJSONArray("thumbnails"), 540) ?: "",
+                                channelAvatarUrl = av,
                                 durationText = text(r.optJSONObject("lengthText")) ?: "",
                                 viewCountText = "",
-                                channelId = findChannelId(r),
+                                channelId = chId,
                             )
                         )
                     }
@@ -1040,12 +1048,17 @@ object InnerTubeClient {
             ?: text(r.optJSONObject("videoInfo")) ?: ""
         val age = text(r.optJSONObject("publishedTimeText")) ?: ""
 
-        val avatar = r.optJSONObject("channelThumbnailSupportedRenderers")
-            ?.optJSONObject("channelThumbnailWithLinkRenderer")
-            ?.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
-            ?.optJSONObject(0)?.optString("url")?.takeIf { it.isNotBlank() }
-            ?: r.optJSONObject("channelThumbnail")?.optJSONArray("thumbnails")?.optJSONObject(0)?.optString("url")?.takeIf { it.isNotBlank() }
-            ?: r.optJSONObject("ownerThumbnail")?.optJSONArray("thumbnails")?.optJSONObject(0)?.optString("url")?.takeIf { it.isNotBlank() }
+        val avatar = normUrl(
+            preferredThumb(
+                r.optJSONObject("channelThumbnailSupportedRenderers")
+                    ?.optJSONObject("channelThumbnailWithLinkRenderer")
+                    ?.optJSONObject("thumbnail")?.optJSONArray("thumbnails"),
+                176,
+            )
+                ?: preferredThumb(r.optJSONObject("channelThumbnail")?.optJSONArray("thumbnails"), 176)
+                ?: preferredThumb(r.optJSONObject("ownerThumbnail")?.optJSONArray("thumbnails"), 176)
+                ?: preferredThumb(findFirst(r, "avatarViewModel")?.optJSONObject("image")?.optJSONArray("sources"), 176)
+        )
 
         val channelIdVal = findChannelId(r)
         if (channelIdVal != null && channel.isNotBlank()) {
@@ -1057,7 +1070,7 @@ object InnerTubeClient {
             playlistId = null,
             title = title,
             channelName = channel,
-            thumbnailUrl = lastThumb(r.optJSONObject("thumbnail")?.optJSONArray("thumbnails")) ?: "",
+            thumbnailUrl = preferredThumb(r.optJSONObject("thumbnail")?.optJSONArray("thumbnails"), 540) ?: "",
             channelAvatarUrl = avatar,
             durationText = duration,
             viewCountText = listOf(views, age).filter { it.isNotBlank() }.joinToString(" • "),
@@ -1264,23 +1277,34 @@ object InnerTubeClient {
         val thumb = findFirst(thumbRoot, "image")?.optJSONArray("sources")?.let { lastThumb(it) } ?: ""
         val badge = findFirst(thumbRoot, "thumbnailBadgeViewModel")?.optString("text")?.takeIf { it.isNotBlank() }
 
-        val avatar = findFirst(meta.optJSONObject("image"), "avatarViewModel")
-            ?.optJSONObject("image")?.optJSONArray("sources")?.optJSONObject(0)?.optString("url")?.takeIf { it.isNotBlank() }
+        val avatar = normUrl(
+            preferredThumb(findFirst(meta.optJSONObject("image"), "avatarViewModel")?.optJSONObject("image")?.optJSONArray("sources"), 176)
+                ?: preferredThumb(findFirst(meta.optJSONObject("image"), "decoratedAvatarViewModel")?.optJSONObject("avatar")?.optJSONObject("avatarViewModel")?.optJSONObject("image")?.optJSONArray("sources"), 176)
+                ?: preferredThumb(findFirst(l, "avatarViewModel")?.optJSONObject("image")?.optJSONArray("sources"), 176)
+        )
 
         val niToken = findNotInterestedToken(l)
         val drToken = findDontRecommendToken(l)
         val isMember = isMembersOnly(l)
 
+        val lockupChId = findChannelId(l)
+        if (lockupChId != null && channel.isNotBlank()) {
+            val cleanCh = channel.substringBefore(" • ").trim()
+            if (cleanCh.isNotEmpty()) {
+                dev.sparkynox.sparkytube.plugins.api.PluginHooks.recordChannel(lockupChId, cleanCh, null, avatar, false)
+            }
+        }
+
         return if (isVideo) {
             // the new layout keeps YouTube's watched line under thumbnailBottomOverlayViewModel
             val progressRoot = findFirst(thumbRoot, "thumbnailBottomOverlayViewModel") ?: thumbRoot
             val seen = (findFirst(progressRoot, "thumbnailOverlayProgressBarViewModel")?.optInt("startPercent", 0) ?: 0).coerceIn(0, 100)
-            HomeFeedItem(id, null, title, channel, thumb, avatar, badge ?: "", rest, channelId = findChannelId(l),
+            HomeFeedItem(id, null, title, channel, thumb, avatar, badge ?: "", rest, channelId = lockupChId,
                 feedbackToken = niToken, dontRecommendToken = drToken, watchedPercent = seen, membersOnly = isMember)
         } else {
             val firstVideo = findFirst(l, "watchEndpoint")?.optString("videoId")?.takeIf { it.length == 11 }
             HomeFeedItem(firstVideo, id, title, channel, thumb, avatar, "", rest, itemCountText = badge,
-                channelId = findChannelId(l), feedbackToken = niToken, dontRecommendToken = drToken, membersOnly = isMember)
+                channelId = lockupChId, feedbackToken = niToken, dontRecommendToken = drToken, membersOnly = isMember)
         }
     }
 
@@ -1371,8 +1395,37 @@ object InnerTubeClient {
         return (0 until runs.length()).joinToString("") { runs.optJSONObject(it)?.optString("text") ?: "" }.takeIf { it.isNotBlank() }
     }
 
-    private fun lastThumb(a: JSONArray?): String? =
-        a?.let { it.optJSONObject(it.length() - 1)?.optString("url")?.takeIf { u -> u.isNotBlank() } }
+    private fun normUrl(raw: String?): String? {
+        val u = raw?.trim().orEmpty()
+        if (u.isEmpty()) return null
+        return if (u.startsWith("//")) "https:$u" else u
+    }
+
+    /** Picks a right-sized thumbnail (avoids fetching 1280px/900px assets for mobile cards/avatars, cutting data 3-5x). */
+    private fun preferredThumb(a: JSONArray?, maxWidth: Int = 540): String? {
+        if (a == null || a.length() == 0) return null
+        var bestFits: String? = null
+        var bestFitsW = Int.MAX_VALUE
+        var bestUnder: String? = null
+        var bestUnderW = -1
+        for (i in 0 until a.length()) {
+            val o = a.optJSONObject(i) ?: continue
+            val u = normUrl(o.optString("url")) ?: continue
+            val w = o.optInt("width", 0)
+            if (w <= 0) continue
+            if (w <= maxWidth && w > bestUnderW) {
+                bestUnderW = w
+                bestUnder = u
+            }
+            if (w in (maxWidth / 2)..(maxWidth + 160) && w < bestFitsW) {
+                bestFitsW = w
+                bestFits = u
+            }
+        }
+        return bestUnder ?: bestFits ?: normUrl(a.optJSONObject(a.length() - 1)?.optString("url"))
+    }
+
+    private fun lastThumb(a: JSONArray?): String? = preferredThumb(a, maxWidth = 540)
 
     private fun JSONArray.objs(): List<JSONObject> = (0 until length()).mapNotNull { optJSONObject(it) }
 

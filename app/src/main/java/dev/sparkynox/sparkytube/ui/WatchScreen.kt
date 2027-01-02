@@ -479,6 +479,7 @@ fun WatchScreen(
             }
 
             // a real playlist if one is playing, otherwise the Mix YouTube offers for this video
+            @Suppress("UNUSED_VARIABLE") val panelPluginRev = dev.sparkynox.sparkytube.plugins.api.PluginHooks.dataRevision
             val rawPanel = if (nav.queue.isNotEmpty()) nav.queue else nav.autoMix
             val panel = rawPanel.filter { it.videoId == nav.watchId || !HiddenVideos.isHidden(it) }
             if (panel.isNotEmpty()) {

@@ -68,6 +68,12 @@ object PluginHooks {
         val subscribed: Boolean,
     )
 
+    interface ChannelManagerCallbacks {
+        fun getBlocked(): List<ChannelEntry>
+        fun block(entry: ChannelEntry)
+        fun unblock(entry: ChannelEntry)
+    }
+
     fun interface CustomExtractor {
         /** Return a [StreamExtractor.ResolvedStream] to handle playback, or null to pass to the next extractor. */
         suspend fun resolve(context: Context, videoId: String): StreamExtractor.ResolvedStream?
@@ -356,6 +362,53 @@ object PluginHooks {
         ioScope.launch {
             runCatching { InnerTubeClient.fetchSubscribedChannels() }
             if (onDone != null) mainHandler.post(onDone)
+        }
+    }
+
+    @Volatile internal var activeChannelManagerTitle: String = "Channel BlackList"
+    @Volatile internal var activeChannelManagerCallbacks: ChannelManagerCallbacks? = null
+    private val avatarFetchAttempted = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** Opens SparkyTube's native Material 3 Compose channel-blacklist manager UI on behalf of a DEX plugin. */
+    @JvmStatic
+    fun openChannelManagerCompose(context: Context, title: String, callbacks: ChannelManagerCallbacks) {
+        activeChannelManagerTitle = title.ifBlank { "Channel BlackList" }
+        activeChannelManagerCallbacks = callbacks
+        val intent = android.content.Intent(
+            context,
+            dev.sparkynox.sparkytube.plugins.ui.ChannelManagerActivity::class.java,
+        )
+        if (context !is android.app.Activity) {
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }
+
+    /** Lazily fetches a missing channel avatar once per session, caches it in channelMap, and returns it on the main thread. */
+    fun fetchMissingChannelAvatarAsync(channelId: String, onDone: ((String) -> Unit)?) {
+        val cid = channelId.trim()
+        if (!cid.startsWith("UC") || cid.length < 20) return
+        val existing = synchronized(channelLock) { channelMap[cid]?.avatarUrl.orEmpty() }
+        if (existing.isNotBlank()) {
+            if (onDone != null) mainHandler.post { onDone(existing) }
+            return
+        }
+        if (!avatarFetchAttempted.add(cid)) return
+        ioScope.launch {
+            val raw = runCatching { InnerTubeClient.fetchChannelAvatar(cid) }.getOrNull().orEmpty().trim()
+            val clean = if (raw.startsWith("//")) "https:$raw" else raw
+            if (clean.startsWith("http")) {
+                var changed = false
+                synchronized(channelLock) {
+                    val prev = channelMap[cid]
+                    if (prev != null && prev.avatarUrl.isBlank()) {
+                        channelMap[cid] = ChannelEntry(prev.id, prev.name, prev.handle, clean, prev.subscribed)
+                        changed = true
+                    }
+                }
+                if (changed) scheduleChannelSave()
+                if (onDone != null) mainHandler.post { onDone(clean) }
+            }
         }
     }
 

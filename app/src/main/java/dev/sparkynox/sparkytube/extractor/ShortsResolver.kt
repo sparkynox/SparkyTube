@@ -55,7 +55,7 @@ object ShortsResolver {
             pool.execute {
                 val clip = try {
                     val np = kotlinx.coroutines.runBlocking { StreamExtractor.resolvePlayableUrl(videoId) }
-                    np?.let { pick(it) }
+                    np?.let { pick(app, it) }
                 } catch (_: Throwable) {
                     null
                 }
@@ -72,7 +72,7 @@ object ShortsResolver {
                 val chosen = fast ?: if (!cancelled.get()) {
                     LazyLunoResolver.resolve(app, videoId, "")
                 } else null
-                chosen?.let { pick(it) }
+                chosen?.let { pick(app, it) }
             } catch (_: Throwable) {
                 null
             }
@@ -97,10 +97,27 @@ object ShortsResolver {
         return clip
     }
 
-    // muxed first (starts fastest, no second connection), tallest up to 720p; adaptive only when there is nothing muxed
-    private fun pick(r: StreamExtractor.ResolvedStream): Clip? {
+    private fun targetMaxHeight(ctx: Context): Int {
+        val dataSaver = dev.sparkynox.sparkytube.settings.SettingsPrefs.isDataSaverEnabled(ctx)
+        val slow = LazyLunoResolver.isSlowNetwork(ctx)
+        val metered = runCatching {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+            cm?.isActiveNetworkMetered == true
+        }.getOrDefault(false)
+        val lowRam = dev.sparkynox.sparkytube.settings.SettingsPrefs.isLowRamHardware(ctx)
+        return when {
+            dataSaver || slow || (metered && lowRam) -> 360
+            metered -> 480
+            else -> 720
+        }
+    }
+
+    // Muxed first (starts fastest, single connection); height capped by data/network tier so Shorts don't burn 3x data.
+    private fun pick(ctx: Context, r: StreamExtractor.ResolvedStream): Clip? {
         if (r.isHls) return Clip(r.url, null, 0)
-        val q = r.availableQualities.filter { it.resolutionValue <= 720 }.ifEmpty { r.availableQualities }
+        val maxH = targetMaxHeight(ctx)
+        val q = r.availableQualities.filter { it.resolutionValue in 1..maxH }
+            .ifEmpty { r.availableQualities.minByOrNull { it.resolutionValue }?.let(::listOf) ?: r.availableQualities }
         if (q.isEmpty()) return null
         val muxed = q.filter { it.audioUrl == null }.maxByOrNull { it.resolutionValue }
         val best = muxed ?: q.maxByOrNull { it.resolutionValue } ?: return null
