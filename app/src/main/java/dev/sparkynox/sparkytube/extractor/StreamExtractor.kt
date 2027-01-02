@@ -577,7 +577,15 @@ object StreamExtractor {
                 // streams, which is why 480p-1080p+ never showed up when
                 // only progressive streams were considered.
                 val rawVideoStreams = extractor.videoStreams.filter { it.isUrl }
+                val lowRam = dev.sparkynox.sparkytube.player.VideoCodecHelper.preferSmoothLowRam(ctxOrNull)
                 val progressiveOptions = preferHealthy(rawVideoStreams) { it.content }
+                    .sortedWith(
+                        compareByDescending<org.schabi.newpipe.extractor.stream.VideoStream> {
+                            dev.sparkynox.sparkytube.player.VideoCodecHelper.codecScore(ctxOrNull, it.format?.mimeType, it.itagItem?.codec)
+                        }
+                            .thenByDescending { !lowRam || (it.itagItem?.fps ?: 0) <= 30 }
+                            .thenByDescending { it.itagItem?.bitrate ?: 0 }
+                    )
                     .mapNotNull { stream ->
                         val res = stream.getResolution() ?: return@mapNotNull null
                         val resNum = Regex("""^(\d+)p""").find(res)?.groupValues?.get(1)?.toIntOrNull() ?: 0
@@ -593,6 +601,13 @@ object StreamExtractor {
                     // streams), silently producing a silent video.
                     val rawVideoOnly = allVideoOnlyStreams.filter { it.isUrl }
                     preferHealthy(rawVideoOnly) { it.content }
+                        .sortedWith(
+                            compareByDescending<org.schabi.newpipe.extractor.stream.VideoStream> {
+                                dev.sparkynox.sparkytube.player.VideoCodecHelper.codecScore(ctxOrNull, it.format?.mimeType, it.itagItem?.codec)
+                            }
+                                .thenByDescending { !lowRam || (it.itagItem?.fps ?: 0) <= 30 }
+                                .thenByDescending { it.itagItem?.bitrate ?: 0 }
+                        )
                         .mapNotNull { stream ->
                             val res = stream.getResolution() ?: return@mapNotNull null
                             val resNum = Regex("""^(\d+)p""").find(res)?.groupValues?.get(1)?.toIntOrNull() ?: 0

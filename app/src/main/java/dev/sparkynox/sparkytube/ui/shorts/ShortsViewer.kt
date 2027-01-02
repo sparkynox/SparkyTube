@@ -401,11 +401,42 @@ private fun ShortAction(icon: Int, label: String, highlight: Boolean = false, on
 
 private fun buildPlayer(ctx: Context, c: ShortsResolver.Clip): ExoPlayer {
     NetCache.init(ctx)
+    val lowRam = dev.sparkynox.sparkytube.settings.SettingsPrefs.isLowRamHardware(ctx)
     val load = DefaultLoadControl.Builder()
-        .setBufferDurationsMs(2_000, 20_000, 250, 700)
+        .setBufferDurationsMs(
+            if (lowRam) 1_500 else 2_000,
+            if (lowRam) 15_000 else 20_000,
+            if (lowRam) 350 else 250,
+            if (lowRam) 1_000 else 700,
+        )
+        .setTargetBufferBytes(if (lowRam) 8 * 1024 * 1024 else C.LENGTH_UNSET)
         .setPrioritizeTimeOverSizeThresholds(true)
         .build()
-    val p = ExoPlayer.Builder(ctx).setLoadControl(load).build()
+    val renderers = androidx.media3.exoplayer.DefaultRenderersFactory(ctx)
+        .setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
+        .setEnableDecoderFallback(true)
+        .setAllowedVideoJoiningTimeMs(if (lowRam) 1_500L else 3_000L)
+    if (!lowRam && !dev.sparkynox.sparkytube.player.VideoCodecHelper.isLegacyMediaTek()) {
+        renderers.forceEnableMediaCodecAsynchronousQueueing()
+    }
+    val trackSelector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(ctx).apply {
+        setParameters(
+            buildUponParameters()
+                .setPreferredVideoMimeTypes(*dev.sparkynox.sparkytube.player.VideoCodecHelper.preferredMimeOrder(ctx))
+                .apply {
+                    if (lowRam) {
+                        setMaxVideoFrameRate(30)
+                        setExceedVideoConstraintsIfNecessary(true)
+                        setExceedRendererCapabilitiesIfNecessary(false)
+                    }
+                }
+        )
+    }
+    val p = ExoPlayer.Builder(ctx, renderers)
+        .setTrackSelector(trackSelector)
+        .setLoadControl(load)
+        .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+        .build()
     p.setAudioAttributes(
         AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true,
     )

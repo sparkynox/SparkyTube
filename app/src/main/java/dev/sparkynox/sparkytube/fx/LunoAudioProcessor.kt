@@ -32,6 +32,11 @@ class LunoAudioProcessor : BaseAudioProcessor() {
         val size = inputBuffer.remaining()
         if (size == 0) return
         val out = replaceOutputBuffer(size)
+        if (!LunoFx.params.on) {
+            out.put(inputBuffer)
+            out.flip()
+            return
+        }
 
         val src: ByteBuffer
         val srcOff: Int

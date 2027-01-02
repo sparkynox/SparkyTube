@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -24,10 +25,12 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
@@ -36,6 +39,7 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.CommandButton
@@ -285,24 +289,83 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private val exoPerfListener = object : AnalyticsListener {
+        override fun onVideoDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long,
+        ) {
+            LogRecorder.i("ExoPerf", "decoder=$decoderName init=${initializationDurationMs}ms")
+        }
+
+        override fun onVideoInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: Format,
+            decoderReuseEvaluation: DecoderReuseEvaluation?,
+        ) {
+            val fps = if (format.frameRate > 0f) String.format("%.1f", format.frameRate) else "?"
+            LogRecorder.i(
+                "ExoPerf",
+                "format=${format.sampleMimeType} codec=${format.codecs ?: "?"} ${format.width}x${format.height}@${fps}fps"
+            )
+        }
+
+        override fun onDroppedVideoFrames(
+            eventTime: AnalyticsListener.EventTime,
+            droppedFrames: Int,
+            elapsedMs: Long,
+        ) {
+            if (droppedFrames >= 15) {
+                LogRecorder.w("ExoPerf", "dropped $droppedFrames frames in ${elapsedMs}ms")
+            }
+        }
+    }
+
     private fun buildLoadControl(): DefaultLoadControl {
+        val lowRam = SettingsPrefs.isLowRamHardware(this)
         val lite = SettingsPrefs.isLiteMotionEnabled(this)
         return DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                // Deeper forward buffer cushion (35s-90s normal, 20s-50s Lite) with sub-half-second
-                // startup and a 2s rebuffer floor so flaky cellular links don't oscillate in stall loops.
-                /* minBufferMs = */ if (lite) 20_000 else 35_000,
-                /* maxBufferMs = */ if (lite) 50_000 else 90_000,
-                /* bufferForPlaybackMs = */ if (lite) 650 else 450,
-                /* bufferForPlaybackAfterRebufferMs = */ if (lite) 2_500 else 2_000,
+                // Leaner cushions on <=2.5 GB phones (e.g. Redmi 6A) keep decoder RAM free while still avoiding stalls.
+                /* minBufferMs = */ when {
+                    lowRam -> 15_000
+                    lite -> 20_000
+                    else -> 35_000
+                },
+                /* maxBufferMs = */ when {
+                    lowRam -> 40_000
+                    lite -> 50_000
+                    else -> 90_000
+                },
+                /* bufferForPlaybackMs = */ when {
+                    lowRam -> 500
+                    lite -> 650
+                    else -> 450
+                },
+                /* bufferForPlaybackAfterRebufferMs = */ 2_000,
             )
             .setPrioritizeTimeOverSizeThresholds(true)
-            .setTargetBufferBytes(if (lite) 16 * 1024 * 1024 else 32 * 1024 * 1024)
-            .setBackBuffer(if (lite) 15_000 else 30_000, true)
+            .setTargetBufferBytes(
+                when {
+                    lowRam -> 12 * 1024 * 1024
+                    lite -> 16 * 1024 * 1024
+                    else -> 32 * 1024 * 1024
+                }
+            )
+            .setBackBuffer(
+                when {
+                    lowRam -> 8_000
+                    lite -> 15_000
+                    else -> 30_000
+                },
+                true
+            )
             .build()
     }
 
     private fun createExoPlayer(handleAudioFocus: Boolean): ExoPlayer {
+        val lowRam = SettingsPrefs.isLowRamHardware(this)
         val renderers = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
                 context: android.content.Context,
@@ -321,12 +384,30 @@ class PlaybackService : MediaSessionService() {
                     .build()
             }
         }
+        renderers.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
         renderers.setEnableDecoderFallback(true)
-        renderers.setAllowedVideoJoiningTimeMs(3_000L)
-        // Reduces frame drops and audio underruns on API 24-30 (already default on API 31+).
-        renderers.forceEnableMediaCodecAsynchronousQueueing()
+        renderers.setAllowedVideoJoiningTimeMs(if (lowRam) 1_500L else 3_000L)
+        // Async queueing helps API 24-30 Qualcomm/Exynos devices, but can jitter on older MediaTek OMX (e.g. Helio A22).
+        if (!lowRam && !VideoCodecHelper.isLegacyMediaTek()) {
+            renderers.forceEnableMediaCodecAsynchronousQueueing()
+        }
+
+        val trackSelector = DefaultTrackSelector(this).apply {
+            setParameters(
+                buildUponParameters()
+                    .setPreferredVideoMimeTypes(*VideoCodecHelper.preferredMimeOrder(this@PlaybackService))
+                    .apply {
+                        if (lowRam) {
+                            setMaxVideoFrameRate(30)
+                            setExceedVideoConstraintsIfNecessary(true)
+                            setExceedRendererCapabilitiesIfNecessary(false)
+                        }
+                    }
+            )
+        }
 
         return ExoPlayer.Builder(this, renderers)
+            .setTrackSelector(trackSelector)
             // weak phones miss the 2s default while the CPU is busy extracting
             .setDetachSurfaceTimeoutMs(6_000)
             .setReleaseTimeoutMs(3_000)
@@ -335,6 +416,7 @@ class PlaybackService : MediaSessionService() {
             .setLoadControl(buildLoadControl())
             .setUseLazyPreparation(false)
             .setMediaSourceFactory(buildMediaSourceFactory())
+            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
             .also { it.setSeekParameters(SeekParameters.CLOSEST_SYNC) }
@@ -343,6 +425,7 @@ class PlaybackService : MediaSessionService() {
     private fun attachPlayerHooks(exo: ExoPlayer) {
         exo.addListener(noopErrorListener)
         exo.addListener(widgetListener)
+        exo.addAnalyticsListener(exoPerfListener)
         LunoVideoFx.attach(exo)
         LunoFx.speedHook = { speed, pitch ->
             exo.playbackParameters = PlaybackParameters(speed, pitch)
@@ -350,6 +433,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun detachPlayerHooks(exo: ExoPlayer) {
+        exo.removeAnalyticsListener(exoPerfListener)
         exo.removeListener(widgetListener)
         exo.removeListener(noopErrorListener)
         LunoVideoFx.detach()
@@ -385,6 +469,9 @@ class PlaybackService : MediaSessionService() {
         NetCache.init(this)
         LunoFx.init(this)
         LunoVideoFx.init(this)
+        if (SettingsPrefs.isLowRamHardware(this)) {
+            disableSeamlessSwitchForSession("low-RAM hardware")
+        }
 
         // Android 12+ can refuse a late foreground start (slow resolve, app already in background). log it, don't die
         setListener(object : Listener {
@@ -739,7 +826,7 @@ class PlaybackService : MediaSessionService() {
                 }
 
                 val videoSource = ProgressiveMediaSource.Factory(dataSourceFactory)
-                    .setContinueLoadingCheckIntervalBytes(64 * 1024)
+                    .setContinueLoadingCheckIntervalBytes(256 * 1024)
                     .setLoadErrorHandlingPolicy(failFast)
                     .createMediaSource(mediaItem)
 
@@ -751,7 +838,7 @@ class PlaybackService : MediaSessionService() {
                 // Adaptive stream (480p+) — video-only, mux in the separate audio track.
                 val audioItem = MediaItem.fromUri(Uri.parse(audioUrl))
                 val audioSource = ProgressiveMediaSource.Factory(dataSourceFactory)
-                    .setContinueLoadingCheckIntervalBytes(64 * 1024)
+                    .setContinueLoadingCheckIntervalBytes(256 * 1024)
                     .setLoadErrorHandlingPolicy(failFast)
                     .createMediaSource(audioItem)
 

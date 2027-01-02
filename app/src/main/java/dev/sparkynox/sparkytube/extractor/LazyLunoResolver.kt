@@ -266,6 +266,7 @@ object LazyLunoResolver {
         val url: String, val mime: String, val h: Int, val bitrate: Long, val kind: String,
         // dub info of an audio stream (empty on single language videos)
         val atId: String = "", val atName: String = "", val atDef: Boolean = false,
+        val codec: String = "", val fps: Double = 0.0,
     )
 
     // youtube marks the dub in the url too: xtags=acont=original:lang=hi-IN
@@ -316,6 +317,7 @@ object LazyLunoResolver {
                         all += S(
                             withPot(url, pot), mime, f.optInt("height"), f.optLong("bitrate"), kind,
                             at?.optString("id").orEmpty(), at?.optString("displayName").orEmpty(), at?.optBoolean("audioIsDefault") == true,
+                            codec = "", fps = f.optDouble("fps", 0.0),
                         )
                     }
                 }
@@ -346,6 +348,7 @@ object LazyLunoResolver {
             if (url.isNotEmpty()) all += S(
                 withPot(url, pot), s.optString("mime"), s.optInt("h"), s.optLong("bitrate"), s.optString("kind"),
                 s.optString("atid"), s.optString("atname"), s.optBoolean("atdef"),
+                codec = s.optString("codec"), fps = s.optDouble("fps", 0.0),
             )
         }
         return all
@@ -411,11 +414,21 @@ object LazyLunoResolver {
                 .forEach { m -> byHeight.putIfAbsent(m.h, StreamExtractor.QualityOption("${m.h}p", m.url, m.h, null)) }
         }
         if (chosenAudio != null) {
-            // h264 (mp4) first for universal hardware decode; lower bitrate on slow links so playback starts instantly
+            // Rank hardware H.264 (avc1) above VP9/AV1 (av01 also comes inside video/mp4!),
+            // and prefer <=30fps over 60fps on low-RAM SoCs (e.g. Helio A22 / Redmi 6A).
+            val lowRam = dev.sparkynox.sparkytube.player.VideoCodecHelper.preferSmoothLowRam(ctx)
             val videoSort = if (isSlowNet) {
-                compareByDescending<S> { it.mime.contains("mp4") }.thenBy { it.bitrate }
+                compareByDescending<S> {
+                    dev.sparkynox.sparkytube.player.VideoCodecHelper.codecScore(ctx, it.mime, it.codec)
+                }
+                    .thenByDescending { !lowRam || it.fps <= 30.5 }
+                    .thenBy { it.bitrate }
             } else {
-                compareByDescending<S> { it.mime.contains("mp4") }.thenByDescending { it.bitrate }
+                compareByDescending<S> {
+                    dev.sparkynox.sparkytube.player.VideoCodecHelper.codecScore(ctx, it.mime, it.codec)
+                }
+                    .thenByDescending { !lowRam || it.fps <= 30.5 }
+                    .thenByDescending { it.bitrate }
             }
             all.filter { it.kind == "video" && it.h > 0 && it.h <= cap }
                 .sortedWith(videoSort)
