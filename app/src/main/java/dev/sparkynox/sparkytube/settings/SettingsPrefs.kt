@@ -82,6 +82,7 @@ object SettingsPrefs {
     private const val KEY_NAV_BAR_STYLE = "nav_bar_style"
     private const val KEY_LITE_MOTION = "lite_motion"
     private const val KEY_RESTORE_LAST_SESSION = "restore_last_session"
+    private const val KEY_HW_SURFACE_VIEW = "hw_surface_view"
 
     @Volatile
     private var migrated = false
@@ -701,6 +702,13 @@ object SettingsPrefs {
         prefs(context).getBoolean(KEY_RESTORE_LAST_SESSION, false)
     fun setRestoreLastSessionEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_RESTORE_LAST_SESSION, enabled).apply()
+    }
+
+    /** Optional direct Hardware Composer SurfaceView for smoother playback on budget phones (requires restart). */
+    fun isHardwareSurfaceViewEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_HW_SURFACE_VIEW, false)
+    fun setHardwareSurfaceViewEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_HW_SURFACE_VIEW, enabled).apply()
     }
 }
 

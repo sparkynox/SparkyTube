@@ -51,6 +51,7 @@ import java.io.ByteArrayInputStream
 class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     private lateinit var binding: ActivityMainBinding
+    private lateinit var playerView: androidx.media3.ui.PlayerView
     private lateinit var webView: dev.sparkynox.sparkytube.webview.AlwaysVisibleWebView
     private lateinit var adBlockEngine: AdBlockEngine
     private lateinit var prefs: SharedPreferences
@@ -334,8 +335,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     private fun applyChapters(description: String?, durationMs: Long) {
         currentChapters = dev.sparkynox.sparkytube.extractor.ChapterParser.parse(description)
-        val label = binding.exoPlayerView.findViewById<android.widget.TextView>(R.id.exo_chapter_label)
-        val timeBar = binding.exoPlayerView.findViewById<androidx.media3.ui.DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress)
+        val label = playerView.findViewById<android.widget.TextView>(R.id.exo_chapter_label)
+        val timeBar = playerView.findViewById<androidx.media3.ui.DefaultTimeBar>(androidx.media3.ui.R.id.exo_progress)
 
         if (currentChapters.isEmpty()) {
             label?.visibility = View.GONE
@@ -357,7 +358,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         if (currentChapters.isEmpty()) return
         val pos = mediaController?.currentPosition ?: return
         val current = currentChapters.lastOrNull { it.startMs <= pos } ?: currentChapters.first()
-        binding.exoPlayerView.findViewById<android.widget.TextView>(R.id.exo_chapter_label)?.text = current.title
+        playerView.findViewById<android.widget.TextView>(R.id.exo_chapter_label)?.text = current.title
     }
 
     private fun showChapterList() {
@@ -457,9 +458,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             return
         }
         dev.sparkynox.sparkytube.logs.LogRecorder.w("Player", "no first frame after ready, rebinding the surface (try ${tries + 1})")
-        val p = binding.exoPlayerView.player
-        binding.exoPlayerView.player = null
-        binding.exoPlayerView.player = p
+        val p = playerView.player
+        playerView.player = null
+        playerView.player = p
         val pos = c.currentPosition
         if (tries == 0 && pos >= 4_000L && dev.sparkynox.sparkytube.net.NativeNet.bytesPerSecond() > 350_000L) {
             c.seekTo(pos)
@@ -547,12 +548,12 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         val c = mediaController ?: return
         val target: androidx.media3.common.Player =
             if (dev.sparkynox.sparkytube.fx.LunoVideoFx.directSurface) (PlaybackService.currentPlayer ?: c) else c
-        binding.exoPlayerView.setKeepContentOnPlayerReset(true)
-        if (forceRebind && binding.exoPlayerView.player === target) {
-            binding.exoPlayerView.player = null
-            binding.exoPlayerView.player = target
-        } else if (binding.exoPlayerView.player !== target) {
-            binding.exoPlayerView.player = target
+        playerView.setKeepContentOnPlayerReset(true)
+        if (forceRebind && playerView.player === target) {
+            playerView.player = null
+            playerView.player = target
+        } else if (playerView.player !== target) {
+            playerView.player = target
         }
     }
 
@@ -649,7 +650,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                         musicRevealFallbackRunnable?.let { pollHandler.removeCallbacks(it) }
                         musicRevealFallbackRunnable = null
                         if (!isMusicModeActive && isNativePlaybackActive) {
-                            binding.exoPlayerView.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame)?.visibility = View.VISIBLE
+                            playerView.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame)?.visibility = View.VISIBLE
                             binding.musicModeThumbnail.visibility = View.GONE
                         }
                         pendingUpgrade?.let { (uid, first) ->
@@ -709,7 +710,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                                     rc.play()
                                 }
                             }
-                            if (isNativePlaybackActive) binding.exoPlayerView.visibility = View.VISIBLE
+                            if (isNativePlaybackActive) playerView.visibility = View.VISIBLE
                         }
                     }
 
@@ -1169,7 +1170,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         dev.sparkynox.sparkytube.ui.MusicModeArt(
             big = binding.musicModeThumbnail,
             mini = binding.miniPlayerContainer,
-            player = binding.exoPlayerView,
+            player = playerView,
             musicOn = { isMusicModeActive },
             miniOn = { isMiniPlayerActive },
             nativeActive = { isNativePlaybackActive },
@@ -1182,7 +1183,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private var musicVisualWasOn = false
 
     private fun armMusicRevealFallback() {
-        val contentFrame = binding.exoPlayerView.findViewById<View>(
+        val contentFrame = playerView.findViewById<View>(
             androidx.media3.ui.R.id.exo_content_frame
         )
         musicRevealFallbackRunnable?.let { pollHandler.removeCallbacks(it) }
@@ -1225,8 +1226,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             // underneath -- there was no way to control playback at all
             // while in music mode. Keeping the real PlayerView on top and
             // touchable fixes that with no extra tap-forwarding needed.
-            binding.exoPlayerView.visibility = View.VISIBLE
-            val contentFrame = binding.exoPlayerView.findViewById<View>(
+            playerView.visibility = View.VISIBLE
+            val contentFrame = playerView.findViewById<View>(
                 androidx.media3.ui.R.id.exo_content_frame
             )
             contentFrame?.visibility = View.INVISIBLE
@@ -1239,21 +1240,21 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             // black screen.
             dev.sparkynox.sparkytube.ui.ThumbLoader.load(binding.musicModeThumbnail, lastResolvedVideoId, R.drawable.music_mode_bg)
         } else {
-            val contentFrame = binding.exoPlayerView.findViewById<View>(
+            val contentFrame = playerView.findViewById<View>(
                 androidx.media3.ui.R.id.exo_content_frame
             )
             controller?.trackSelectionParameters = controller?.trackSelectionParameters
                 ?.buildUpon()
                 ?.setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, false)
                 ?.build() ?: androidx.media3.common.TrackSelectionParameters.DEFAULT
-            binding.exoPlayerView.visibility = if (isNativePlaybackActive) View.VISIBLE else View.GONE
+            playerView.visibility = if (isNativePlaybackActive) View.VISIBLE else View.GONE
             if (musicVisualWasOn && isNativePlaybackActive) {
                 // Keep album art visible until ExoPlayer paints the decoded keyframe (zero black flash).
                 musicRevealFallbackRunnable?.let { pollHandler.removeCallbacks(it) }
                 musicRevealFallbackRunnable = null
                 if (!deferVideoRevealSeek) {
                     armMusicRevealFallback()
-                    binding.exoPlayerView.post {
+                    playerView.post {
                         val c = mediaController ?: return@post
                         val pos = c.currentPosition
                         if (pos >= 4_000L && c.playbackState == Player.STATE_READY) {
@@ -1270,7 +1271,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
         musicArt.sync()
 
-        val musicModeBtn = binding.exoPlayerView.findViewById<android.widget.ImageButton>(R.id.exo_music_mode_btn)
+        val musicModeBtn = playerView.findViewById<android.widget.ImageButton>(R.id.exo_music_mode_btn)
         musicModeBtn?.setColorFilter(
             if (isMusicModeActive) resources.getColor(R.color.accent, theme) else android.graphics.Color.WHITE
         )
@@ -1292,7 +1293,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         return if (speed == speed.toInt().toFloat()) "${speed.toInt()}x" else "${speed}x"
     }
 
-    private fun maybeHaptic(view: View = binding.exoPlayerView, kind: Int = android.view.HapticFeedbackConstants.CLOCK_TICK) {
+    private fun maybeHaptic(view: View = playerView, kind: Int = android.view.HapticFeedbackConstants.CLOCK_TICK) {
         if (dev.sparkynox.sparkytube.settings.SettingsPrefs.isHapticsEnabled(this)) {
             runCatching { view.performHapticFeedback(kind) }
         }
@@ -1320,7 +1321,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     }
 
     private fun captureVideoFrame() {
-        val surface = binding.exoPlayerView.videoSurfaceView
+        val surface = playerView.videoSurfaceView
         dev.sparkynox.sparkytube.ui.FrameCapture.captureVideoFrame(
             context = this,
             surface = surface,
@@ -1338,11 +1339,11 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     private fun updateFullscreenLetterbox(tintColor: Int? = null) {
         if (!isPlayerFullscreen || !dev.sparkynox.sparkytube.settings.SettingsPrefs.isAmbientLetterboxEnabled(this)) {
-            binding.exoPlayerView.setBackgroundColor(android.graphics.Color.BLACK)
+            playerView.setBackgroundColor(android.graphics.Color.BLACK)
             return
         }
         if (tintColor != null) {
-            binding.exoPlayerView.background = dev.sparkynox.sparkytube.ui.FrameCapture.buildAmbientLetterbox(tintColor)
+            playerView.background = dev.sparkynox.sparkytube.ui.FrameCapture.buildAmbientLetterbox(tintColor)
             return
         }
         val vid = lastResolvedVideoId ?: return
@@ -1366,12 +1367,12 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         val speedLabelHolder = android.widget.TextView(this)
         dev.sparkynox.sparkytube.ui.PlayerBridge.positionMs = { bestPosition() }
         dev.sparkynox.sparkytube.ui.PlayerBridge.seekTo = { ms -> mediaController?.seekTo(ms) }
-        dev.sparkynox.sparkytube.captions.Captions.attach(binding.exoPlayerView) { mediaController }
+        dev.sparkynox.sparkytube.captions.Captions.attach(playerView) { mediaController }
         dev.sparkynox.sparkytube.ui.attachComposePlayerControls(
-            binding.exoPlayerView,
+            playerView,
             dev.sparkynox.sparkytube.ui.PlayerControlsHost(
                 controller = { mediaController },
-                enabled = { binding.exoPlayerView.useController },
+                enabled = { playerView.useController },
                 loading = { isResolving && (!isNativePlaybackActive || lastResolvedVideoId != controllerVideoId) },
                 title = {
                     mediaController?.mediaMetadata?.title?.toString()?.takeIf { it.isNotBlank() } ?: nav.watchTitle
@@ -1522,7 +1523,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                     }
 
                     val controller = mediaController ?: return true
-                    val viewWidth = binding.exoPlayerView.width
+                    val viewWidth = playerView.width
                     if (viewWidth <= 0) return true
 
                     val seekMs = 10_000L
@@ -1574,7 +1575,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                     }
 
                     val startX = e1?.x ?: return false
-                    val viewWidth = binding.exoPlayerView.width
+                    val viewWidth = playerView.width
                     if (viewWidth <= 0) return false
 
                     // Horizontal swipe in fullscreen -> smooth seek preview committed on finger release
@@ -1616,7 +1617,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
         var tapX = 0f
         var tapY = 0f
-        binding.exoPlayerView.setOnTouchListener { _, event ->
+        playerView.setOnTouchListener { _, event ->
             if (isMiniPlayerActive) {
                 // in the bar the picture is just a button, tap or swipe up opens the player. no gestures, no hold speed
                 when (event.actionMasked) {
@@ -1862,9 +1863,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
      * since scaling happens from center).
      */
     private fun clampVideoTranslation() {
-        val contentFrame = binding.exoPlayerView.findViewById<View>(
+        val contentFrame = playerView.findViewById<View>(
             androidx.media3.ui.R.id.exo_content_frame
-        ) ?: binding.exoPlayerView
+        ) ?: playerView
         val width = contentFrame.width.toFloat()
         val height = contentFrame.height.toFloat()
         if (width <= 0f || height <= 0f) return
@@ -1881,9 +1882,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         // scaling exoPlayerView itself was also scaling the controller
         // overlay (seek bar, buttons, title text) along with the video,
         // which is the "player itself zooms, not just the video" bug.
-        val contentFrame = binding.exoPlayerView.findViewById<View>(
+        val contentFrame = playerView.findViewById<View>(
             androidx.media3.ui.R.id.exo_content_frame
-        ) ?: binding.exoPlayerView
+        ) ?: playerView
         contentFrame.scaleX = videoScale
         contentFrame.scaleY = videoScale
         contentFrame.translationX = videoTranslationX
@@ -1891,15 +1892,15 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     }
 
     private fun setupCustomPlayerControls(attempt: Int = 0) {
-        val qualityGear = binding.exoPlayerView.findViewById<View>(R.id.exo_quality_gear)
-        val fullscreenBtn = binding.exoPlayerView.findViewById<View>(R.id.exo_fullscreen_toggle)
-        val downloadBtn = binding.exoPlayerView.findViewById<View>(R.id.exo_download_btn)
-        val audioTrackBtnInPlayer = binding.exoPlayerView.findViewById<View>(R.id.exo_audio_track_btn)
-        val prevBtn = binding.exoPlayerView.findViewById<View>(R.id.exo_prev)
-        val playPauseBtn = binding.exoPlayerView.findViewById<android.widget.ImageButton>(R.id.exo_play_pause)
-        val nextBtn = binding.exoPlayerView.findViewById<View>(R.id.exo_next)
-        val minimizeBtn = binding.exoPlayerView.findViewById<View>(R.id.exo_minimize_btn)
-        val suggestionsBtn = binding.exoPlayerView.findViewById<View>(R.id.exo_suggestions_btn)
+        val qualityGear = playerView.findViewById<View>(R.id.exo_quality_gear)
+        val fullscreenBtn = playerView.findViewById<View>(R.id.exo_fullscreen_toggle)
+        val downloadBtn = playerView.findViewById<View>(R.id.exo_download_btn)
+        val audioTrackBtnInPlayer = playerView.findViewById<View>(R.id.exo_audio_track_btn)
+        val prevBtn = playerView.findViewById<View>(R.id.exo_prev)
+        val playPauseBtn = playerView.findViewById<android.widget.ImageButton>(R.id.exo_play_pause)
+        val nextBtn = playerView.findViewById<View>(R.id.exo_next)
+        val minimizeBtn = playerView.findViewById<View>(R.id.exo_minimize_btn)
+        val suggestionsBtn = playerView.findViewById<View>(R.id.exo_suggestions_btn)
 
         if (qualityGear == null || fullscreenBtn == null || playPauseBtn == null || downloadBtn == null) {
             // Controller layout hasn't inflated yet (PlayerView inflates it
@@ -1926,11 +1927,11 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         audioTrackBtnInPlayer?.visibility = if (currentAudioTracks.size > 1) View.VISIBLE else View.GONE
         minimizeBtn?.setOnClickListener { minimizePlayer() }
         suggestionsBtn?.setOnClickListener { showSuggestionsPanel() }
-        val musicModeBtn = binding.exoPlayerView.findViewById<View>(R.id.exo_music_mode_btn)
+        val musicModeBtn = playerView.findViewById<View>(R.id.exo_music_mode_btn)
         musicModeBtn?.setOnClickListener { toggleMusicMode() }
         applyMusicModeVisual()
 
-        val speedBtn = binding.exoPlayerView.findViewById<android.widget.TextView>(R.id.exo_speed_btn)
+        val speedBtn = playerView.findViewById<android.widget.TextView>(R.id.exo_speed_btn)
         speedBtn?.setOnClickListener { cyclePlaybackSpeed(speedBtn) }
         speedBtn?.text = formatSpeedLabel(currentPlaybackSpeed)
 
@@ -2096,7 +2097,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     // little card under the player showing the download that's running now
     private fun updateDownloadCard() {
         val card = binding.downloadStatusCard
-        val playerOpen = binding.exoPlayerView.visibility == View.VISIBLE &&
+        val playerOpen = playerView.visibility == View.VISIBLE &&
             !isPlayerFullscreen && !isMiniPlayerActive && !isInPictureInPictureMode
         if (!playerOpen) {
             if (card.visibility != View.GONE) card.visibility = View.GONE
@@ -2193,7 +2194,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             dev.sparkynox.sparkytube.settings.SettingsPrefs.FullscreenResizeMode.FILL ->
                 androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH
         }
-        binding.exoPlayerView.resizeMode = resize
+        playerView.resizeMode = resize
         // reset pinch zoom/pan so the selected mode renders cleanly edge-to-edge
         videoScale = 1f
         videoTranslationX = 0f
@@ -2204,7 +2205,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private fun toggleFullscreenPlayer() {
         endHoldSpeed()
         isPlayerFullscreen = !isPlayerFullscreen
-        val params = binding.exoPlayerView.layoutParams
+        val params = playerView.layoutParams
 
         val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
 
@@ -2231,7 +2232,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             binding.topBar.visibility = View.VISIBLE
             binding.bottomNav.visibility = View.VISIBLE
-            binding.exoPlayerView.resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+            playerView.resizeMode = androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
             updateFullscreenLetterbox()
 
             // Bug fix: pinch-zoom/pan while in fullscreen was carrying
@@ -2246,7 +2247,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             videoTranslationY = 0f
             applyVideoTransform()
         }
-        binding.exoPlayerView.layoutParams = params
+        playerView.layoutParams = params
 
         // music picture and lyrics follow the player size, lyrics switch to the wide layout
         listOf<View>(binding.musicModeThumbnail, binding.musicLyricsCompose).forEach {
@@ -2286,27 +2287,27 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         if (!composeNav() || isPlayerFullscreen || isInPictureInPictureMode || minimizing) return
         if (!isNativePlaybackActive) {
             if (isMiniPlayerActive || binding.miniPlayerContainer.visibility != View.GONE ||
-                binding.exoPlayerView.parent === binding.miniPlayerContainer
+                playerView.parent === binding.miniPlayerContainer
             ) {
                 exitMiniPlayerMode(animate = false)
                 binding.miniPlayerContainer.visibility = View.GONE
             }
-            binding.exoPlayerView.visibility = View.GONE
+            playerView.visibility = View.GONE
             return
         }
         if (isMiniPlayerActive) {
-            if (binding.exoPlayerView.parent !== binding.miniPlayerContainer) {
-                (binding.exoPlayerView.parent as? ViewGroup)?.removeView(binding.exoPlayerView)
+            if (playerView.parent !== binding.miniPlayerContainer) {
+                (playerView.parent as? ViewGroup)?.removeView(playerView)
                 val d = resources.displayMetrics.density
                 binding.miniPlayerContainer.addView(
-                    binding.exoPlayerView,
+                    playerView,
                     1,
                     android.widget.FrameLayout.LayoutParams((96 * d).toInt(), (54 * d).toInt()).apply {
                         gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
                         marginStart = (6 * d).toInt()
                     },
                 )
-                binding.exoPlayerView.useController = false
+                playerView.useController = false
             }
             binding.miniPlayerContainer.visibility = View.VISIBLE
             binding.miniPlayerContainer.alpha = 1f
@@ -2317,18 +2318,18 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 binding.miniPlayerContainer.animate().cancel()
                 binding.miniPlayerContainer.visibility = View.GONE
             }
-            if (binding.exoPlayerView.parent !== binding.webViewContainer) {
-                (binding.exoPlayerView.parent as? ViewGroup)?.removeView(binding.exoPlayerView)
+            if (playerView.parent !== binding.webViewContainer) {
+                (playerView.parent as? ViewGroup)?.removeView(playerView)
                 val restoredParams = originalPlayerLayoutParams
                     ?: android.widget.FrameLayout.LayoutParams(
                         android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                         (220 * resources.displayMetrics.density).toInt(),
                     )
-                binding.webViewContainer.addView(binding.exoPlayerView, restoredParams)
-                binding.exoPlayerView.useController = true
-                binding.exoPlayerView.clipToOutline = false
-                binding.exoPlayerView.alpha = 1f
-                binding.exoPlayerView.translationY = 0f
+                binding.webViewContainer.addView(playerView, restoredParams)
+                playerView.useController = true
+                playerView.clipToOutline = false
+                playerView.alpha = 1f
+                playerView.translationY = 0f
             }
             if (!nav.shortsViewerOpen && nav.watchId != null && !nav.watchVisible) {
                 nav.watchVisible = true
@@ -2340,7 +2341,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         dev.sparkynox.sparkytube.telemetry.Telemetry.count(this, "mini_player")
         if (isPlayerFullscreen) return
         if (!isNativePlaybackActive) return
-        if (isMiniPlayerActive && binding.exoPlayerView.parent === binding.miniPlayerContainer) {
+        if (isMiniPlayerActive && playerView.parent === binding.miniPlayerContainer) {
             binding.miniPlayerContainer.visibility = View.VISIBLE
             binding.miniPlayerContainer.setOnClickListener {
                 exitMiniPlayerMode()
@@ -2355,25 +2356,25 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         miniAnimator = null
         normalizePlayer()
         isMiniPlayerActive = true
-        binding.exoPlayerView.animate().cancel()
-        binding.exoPlayerView.alpha = 1f
-        binding.exoPlayerView.translationY = 0f
-        binding.exoPlayerView.translationX = 0f
-        binding.exoPlayerView.scaleX = 1f
-        binding.exoPlayerView.scaleY = 1f
+        playerView.animate().cancel()
+        playerView.alpha = 1f
+        playerView.translationY = 0f
+        playerView.translationX = 0f
+        playerView.scaleX = 1f
+        playerView.scaleY = 1f
 
         if (originalPlayerLayoutParams == null) {
-            originalPlayerLayoutParams = binding.exoPlayerView.layoutParams as android.widget.FrameLayout.LayoutParams
+            originalPlayerLayoutParams = playerView.layoutParams as android.widget.FrameLayout.LayoutParams
         }
 
         // Moving the video view to the bar destroys its TextureView surface and ExoPlayer needs a few frames for the new one:
         // that was the flicker. A still of the current frame is kept over the bar until the new surface shows a frame.
         val stillFrame = try {
-            (binding.exoPlayerView.videoSurfaceView as? android.view.TextureView)?.getBitmap(192, 108)
+            (playerView.videoSurfaceView as? android.view.TextureView)?.getBitmap(192, 108)
         } catch (_: Exception) { null }
-        (binding.exoPlayerView.parent as? ViewGroup)?.removeView(binding.exoPlayerView)
+        (playerView.parent as? ViewGroup)?.removeView(playerView)
         binding.miniPlayerContainer.addView(
-            binding.exoPlayerView,
+            playerView,
             1, // index 1: above the blurred backdrop, still BEHIND the buttons
             android.widget.FrameLayout.LayoutParams((96 * resources.displayMetrics.density).toInt(), (54 * resources.displayMetrics.density).toInt()).apply {
                 gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
@@ -2381,12 +2382,12 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             }
         )
         // rounded video corners to match the glass bar
-        binding.exoPlayerView.outlineProvider = object : android.view.ViewOutlineProvider() {
+        playerView.outlineProvider = object : android.view.ViewOutlineProvider() {
             override fun getOutline(v: View, o: android.graphics.Outline) {
                 o.setRoundRect(0, 0, v.width, v.height, 12 * resources.displayMetrics.density)
             }
         }
-        binding.exoPlayerView.clipToOutline = true
+        playerView.clipToOutline = playerView.videoSurfaceView !is android.view.SurfaceView
         stillFrame?.let { holdStillFrame(it) }
         binding.miniPlayerContainer.clipToOutline = true // rounds the blurred backdrop
         if (miniFromSwipe) {
@@ -2402,7 +2403,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         bindMiniBar()
         // Controller UI (seek bar, quality gear, etc.) doesn't fit a
         // 160x90dp box — tapping the mini-player re-expands it instead.
-        binding.exoPlayerView.useController = false
+        playerView.useController = false
         binding.miniPlayerContainer.visibility = View.VISIBLE
         setupMiniPlayerDragging()
 
@@ -2422,7 +2423,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
      * to the same video (handled elsewhere).
      */
     private fun exitMiniPlayerMode(animate: Boolean = true) {
-        val desynced = binding.exoPlayerView.parent === binding.miniPlayerContainer ||
+        val desynced = playerView.parent === binding.miniPlayerContainer ||
             binding.miniPlayerContainer.visibility != View.GONE
         if (!isMiniPlayerActive && !desynced) return
         miniAnimator?.cancel()
@@ -2430,17 +2431,17 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         resetMiniTransforms()
         isMiniPlayerActive = false
         normalizePlayer()
-        binding.exoPlayerView.animate().cancel()
-        binding.exoPlayerView.scaleX = 1f
-        binding.exoPlayerView.scaleY = 1f
-        binding.exoPlayerView.translationX = 0f
-        binding.exoPlayerView.translationY = 0f
-        binding.exoPlayerView.alpha = 1f
+        playerView.animate().cancel()
+        playerView.scaleX = 1f
+        playerView.scaleY = 1f
+        playerView.translationX = 0f
+        playerView.translationY = 0f
+        playerView.alpha = 1f
 
         binding.miniPlayerContainer.setOnClickListener(null)
         unbindMiniBar()
-        binding.exoPlayerView.clipToOutline = false
-        (binding.exoPlayerView.parent as? ViewGroup)?.removeView(binding.exoPlayerView)
+        playerView.clipToOutline = false
+        (playerView.parent as? ViewGroup)?.removeView(playerView)
         binding.miniPlayerContainer.animate().cancel()
         binding.miniPlayerContainer.visibility = View.GONE
         binding.miniPlayerContainer.alpha = 1f
@@ -2451,13 +2452,13 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                 (220 * resources.displayMetrics.density).toInt()
             )
-        binding.webViewContainer.addView(binding.exoPlayerView, restoredParams) // appended at the end -- exact index doesn't matter here, just needs to sit above webView (index 0) to stay visible
-        binding.exoPlayerView.useController = true
+        binding.webViewContainer.addView(playerView, restoredParams) // appended at the end -- exact index doesn't matter here, just needs to sit above webView (index 0) to stay visible
+        playerView.useController = true
         if (animate) {
             // rises into place from the bar
-            binding.exoPlayerView.alpha = 0f
-            binding.exoPlayerView.translationY = 120 * resources.displayMetrics.density
-            binding.exoPlayerView.animate().alpha(1f).translationY(0f).setDuration(240)
+            playerView.alpha = 0f
+            playerView.translationY = 120 * resources.displayMetrics.density
+            playerView.animate().alpha(1f).translationY(0f).setDuration(240)
                 .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
         }
         musicArt.sync()
@@ -2483,7 +2484,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             }
         )
         var dropped = false
-        val player = binding.exoPlayerView.player
+        val player = playerView.player
         lateinit var listener: androidx.media3.common.Player.Listener
         fun drop() {
             if (dropped) return
@@ -2506,7 +2507,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     // title + play/pause + thumbnail tint + thin live progress bar on the glass bar
     private fun bindMiniBar() {
-        val player = binding.exoPlayerView.player
+        val player = playerView.player
         val d = resources.displayMetrics.density
         if (miniTintOverlay == null) {
             miniTintOverlay = View(this).apply {
@@ -2618,7 +2619,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private fun unbindMiniBar() {
         miniProgressRunnable?.let { pollHandler.removeCallbacks(it) }
         miniProgressRunnable = null
-        miniListener?.let { binding.exoPlayerView.player?.removeListener(it) }
+        miniListener?.let { playerView.player?.removeListener(it) }
         miniListener = null
         binding.miniPlayerPlayPause.setOnClickListener(null)
     }
@@ -2964,13 +2965,31 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        playerView = if (SettingsPrefs.isHardwareSurfaceViewEnabled(this)) {
+            val container = binding.webViewContainer
+            val idx = container.indexOfChild(binding.exoPlayerView)
+            val lp = binding.exoPlayerView.layoutParams
+            val sv = layoutInflater.inflate(
+                R.layout.view_exo_player_surface,
+                container,
+                false,
+            ) as androidx.media3.ui.PlayerView
+            if (idx >= 0) {
+                container.removeViewAt(idx)
+                container.addView(sv, idx, lp)
+            }
+            dev.sparkynox.sparkytube.logs.LogRecorder.i("Player", "video surface: hardware SurfaceView")
+            sv
+        } else {
+            binding.exoPlayerView
+        }
 
         // feeds the live ambient glow with tiny frames of the playing video
         lifecycleScope.launch {
             repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
                 dev.sparkynox.sparkytube.lunokit.ambient.AmbientSampler.run(
                     texture = {
-                        binding.exoPlayerView.videoSurfaceView as? android.view.TextureView
+                        playerView.videoSurfaceView as? android.view.TextureView
                     },
                     shouldSample = {
                         val playingNow = mediaController?.isPlaying == true
@@ -4050,7 +4069,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
      * is what caused the title to sometimes just never appear.
      */
     private fun setPlayerTitle(title: String, attempt: Int = 0) {
-        val titleText = binding.exoPlayerView.findViewById<android.widget.TextView>(R.id.exo_title_text)
+        val titleText = playerView.findViewById<android.widget.TextView>(R.id.exo_title_text)
         if (titleText != null) {
             titleText.text = title
         } else if (attempt < 5) {
@@ -4759,7 +4778,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     private fun prepareMiniGeometry(): Boolean {
         if (miniGeo != null) return true
-        val v = binding.exoPlayerView
+        val v = playerView
         if (v.width == 0 || v.height == 0 || !isNativePlaybackActive || isMiniPlayerActive) return false
         val d = resources.displayMetrics.density
         v.translationX = 0f; v.translationY = 0f; v.scaleX = 1f; v.scaleY = 1f
@@ -4792,7 +4811,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     private fun applyMiniProgress(p: Float) {
         val g = miniGeo ?: return
-        val v = binding.exoPlayerView
+        val v = playerView
         miniProgress = p
         v.translationX = g[0] * p
         v.translationY = g[1] * p
@@ -4826,7 +4845,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     }
 
     private fun resetMiniTransforms() {
-        val v = binding.exoPlayerView
+        val v = playerView
         (v.parent as? View)?.translationZ = 0f
         v.translationX = 0f; v.translationY = 0f; v.scaleX = 1f; v.scaleY = 1f
         miniGeo = null
@@ -4838,7 +4857,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     // order matters: the video is moved into the bar first, only then are the drag transforms cleared. Clearing them
     // first made it jump back to full size for a frame before the bar took it over (the flicker)
     private fun completeMini() {
-        val v = binding.exoPlayerView
+        val v = playerView
         val oldParent = v.parent as? View
         miniFromSwipe = true
         leaveWatch()
@@ -4852,7 +4871,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     // let go too early: back to the watch page
     private fun cancelMini() {
-        val v = binding.exoPlayerView
+        val v = playerView
         resetMiniTransforms()
         v.clipToOutline = false
         v.outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
@@ -5330,7 +5349,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         isMusicModeActive = dev.sparkynox.sparkytube.settings.SettingsPrefs.isMusicModeActive(this)
         currentPlaybackSpeed = 1f
         userInitiatedPause = false
-        binding.exoPlayerView.findViewById<android.widget.TextView>(R.id.exo_speed_btn)?.text = formatSpeedLabel(1f)
+        playerView.findViewById<android.widget.TextView>(R.id.exo_speed_btn)?.text = formatSpeedLabel(1f)
         lifecycleScope.launch {
             val resolved = resolveStream(videoId)
             // a stale result must not touch the state of the newer call that is running
@@ -5515,7 +5534,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             }
             nav.saveLastSession(savedPosition, durMs, isMusicModeActive, isMiniPlayerActive)
             ensurePlayerContainerMatchesState()
-            binding.exoPlayerView.visibility = View.VISIBLE
+            playerView.visibility = View.VISIBLE
             if (resolved.fromLazyAria && !resolved.isLive) {
                 startBackgroundNewPipeForDownload(videoId, openWhenDone = false)
             }
@@ -5730,7 +5749,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         miniAnimator?.cancel()
         miniAnimator = null
         resetMiniTransforms()
-        binding.exoPlayerView.animate().cancel()
+        playerView.animate().cancel()
         binding.miniPlayerContainer.animate().cancel()
         if (isMiniPlayerActive || binding.miniPlayerContainer.visibility != View.GONE) {
             exitMiniPlayerMode(animate = false)
@@ -5759,7 +5778,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         prefetchedForVideoId = null
         mediaController?.stop()
         mediaController?.clearMediaItems()
-        binding.exoPlayerView.visibility = View.GONE
+        playerView.visibility = View.GONE
         binding.musicModeThumbnail.visibility = View.GONE
         binding.musicLyricsCompose.visibility = View.GONE
         lyricsUi.active = false
@@ -5779,7 +5798,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         currentDownloadAudios = emptyList()
         currentAudioTracks = emptyList()
         currentChapters = emptyList()
-        binding.exoPlayerView.findViewById<android.widget.TextView>(R.id.exo_chapter_label)?.visibility = View.GONE
+        playerView.findViewById<android.widget.TextView>(R.id.exo_chapter_label)?.visibility = View.GONE
         if (::webView.isInitialized) {
             webView.evaluateJavascript(
                 "(function(){document.body.classList.remove('sparkytube-native-active'); var v=document.querySelector('video'); if(v){v.muted=false;}})();",
@@ -6024,14 +6043,14 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         // The player controls overlay (seek bar, buttons) has no purpose
         // in the tiny PIP window and just clutters it -- Android's own
         // PIP chrome supplies its own minimal play/pause control.
-        binding.exoPlayerView.useController = !isInPictureInPictureMode
+        playerView.useController = !isInPictureInPictureMode
         setPipLayout(isInPictureInPictureMode)
         // the window change can leave the picture on a dead surface: hand it back, and keep playing if the user didn't pause
-        binding.exoPlayerView.postDelayed({
+        playerView.postDelayed({
             if (isFinishing || isDestroyed) return@postDelayed
-            val p = binding.exoPlayerView.player
-            binding.exoPlayerView.player = null
-            binding.exoPlayerView.player = p
+            val p = playerView.player
+            playerView.player = null
+            playerView.player = p
             val c = mediaController
             if (c != null && !userInitiatedPause && c.currentMediaItem != null && !c.isPlaying &&
                 c.playbackState == Player.STATE_READY
@@ -6054,7 +6073,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     // inside the tiny pip window that showed only a slice of it. in pip it has to fill
     // the whole window, uncropped, then go back to whatever it was on exit
     private fun setPipLayout(inPip: Boolean) {
-        val view = binding.exoPlayerView
+        val view = playerView
         if (isMiniPlayerActive) return
         val lp = view.layoutParams
         val insets = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)

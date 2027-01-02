@@ -377,6 +377,9 @@ class SettingsComposeActivity : AppCompatActivity() {
                 toggle("restoresession", "Resume last session on launch", "play",
                         "Reopen the video, queue, and music mode you were watching after closing or crashing the app",
                         { p.isRestoreLastSessionEnabled(this) }, { p.setRestoreLastSessionEnabled(this, it) }),
+                toggle("hw_surface_view", "Hardware SurfaceView (low-lag)", "zap",
+                        "Direct hardware rendering for smoother video on budget phones (restart app to apply). Keep off for Ambient glow or rounded mini-player",
+                        { p.isHardwareSurfaceViewEnabled(this) }, { p.setHardwareSurfaceViewEnabled(this, it) }),
                 choice("defspeed", "Default playback speed", "play",
                         listOf("0.5", "0.75", "0.9", "1.0", "1.1", "1.25", "1.5", "1.75", "2.0").map { s ->
                             s to (if (s == "1.0") "1x (Normal)" else "${s.removeSuffix(".0")}x")
