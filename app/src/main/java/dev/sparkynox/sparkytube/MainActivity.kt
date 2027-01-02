@@ -2965,7 +2965,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        playerView = if (SettingsPrefs.isHardwareSurfaceViewEnabled(this)) {
+        playerView = if (dev.sparkynox.sparkytube.settings.SettingsPrefs.isHardwareSurfaceViewEnabled(this)) {
             val container = binding.webViewContainer
             val idx = container.indexOfChild(binding.exoPlayerView)
             val lp = binding.exoPlayerView.layoutParams
