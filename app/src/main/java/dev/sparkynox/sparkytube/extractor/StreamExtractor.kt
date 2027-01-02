@@ -51,7 +51,12 @@ object StreamExtractor {
 
     fun init() {
         if (initialized) return
-        NewPipe.init(SparkyDownloader)
+        val gl = dev.sparkynox.sparkytube.settings.ContentRegion.code()
+        NewPipe.init(
+            SparkyDownloader,
+            org.schabi.newpipe.extractor.localization.Localization("en", gl),
+            org.schabi.newpipe.extractor.localization.ContentCountry(gl),
+        )
         initialized = true
     }
 

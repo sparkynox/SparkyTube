@@ -314,7 +314,26 @@ class SettingsComposeActivity : AppCompatActivity() {
                     if (dev.sparkynox.sparkytube.privacy.Privacy.panicSet(this)) "Set" else "A second code that wipes the app data"
                 }) { lockDialog = "panic" },
             )),
-            Section("youtube", "YouTube", "ext", "Reina Core v1.0.0, PO token engine, related videos", listOf(
+            Section("youtube", "YouTube", "ext", "Region switcher, Reina Core v1.0.0, PO token engine, related videos", listOf(
+                choice(
+                    "content_region",
+                    "Content region",
+                    "globe",
+                    ContentRegion.settingsOptions(),
+                    { ContentRegion.selected },
+                    { picked ->
+                        ContentRegion.set(this, picked)
+                        tick++
+                        android.widget.Toast.makeText(
+                            this,
+                            "Region set to ${ContentRegion.label(picked)}",
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                    sub = {
+                        "${ContentRegion.label(it)} • Switches Home, Trending, Shorts & Search region"
+                    },
+                ),
                 choice(
                     "potengine",
                     "JS / PO Token Engine",

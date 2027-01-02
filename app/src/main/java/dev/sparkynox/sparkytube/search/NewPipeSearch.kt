@@ -44,11 +44,17 @@ object NewPipeSearch {
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, List<String>>?) = size > 80
     }
 
+    fun clearSuggestionCache() {
+        synchronized(sugCache) { sugCache.clear() }
+    }
+
     // plain suggest endpoint over a kept-alive okhttp client, much quicker than going through the extractor
     private fun quickSuggestions(query: String): List<String>? = try {
+        val gl = dev.sparkynox.sparkytube.settings.ContentRegion.code()
         val url = okhttp3.HttpUrl.Builder().scheme("https").host("suggestqueries.google.com")
             .addPathSegments("complete/search")
             .addQueryParameter("client", "firefox").addQueryParameter("ds", "yt")
+            .addQueryParameter("hl", "en").addQueryParameter("gl", gl)
             .addQueryParameter("q", query).build()
         sugClient.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r ->
             if (!r.isSuccessful) null else {

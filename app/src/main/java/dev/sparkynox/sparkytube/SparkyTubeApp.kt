@@ -85,6 +85,7 @@ class SparkyTubeApp : Application(), ImageLoaderFactory {
         dev.sparkynox.sparkytube.net.NetCache.init(this)
         dev.sparkynox.sparkytube.net.NetCache.prewarmEngine(this)
         dev.sparkynox.sparkytube.fx.LunoFx.init(this)
+        dev.sparkynox.sparkytube.settings.ContentRegion.init(this)
         dev.sparkynox.sparkytube.homefeed.InnerTubeClient.prewarm()
         dev.sparkynox.sparkytube.homefeed.HiddenVideos.init(this)
         dev.sparkynox.sparkytube.settings.UiPrefs.load(this)

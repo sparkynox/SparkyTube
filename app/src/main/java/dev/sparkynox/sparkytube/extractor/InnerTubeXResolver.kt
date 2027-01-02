@@ -45,9 +45,16 @@ object InnerTubeXResolver {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Any()
     private var extractor: InnerTubeExtractor? = null
+    private var activeTube: InnerTube? = null
     private var appContext: Context? = null
     @Volatile
     private var warmStarted = false
+
+    fun updateLocale(gl: String) {
+        synchronized(lock) {
+            activeTube?.locale = YouTubeLocale(gl = gl, hl = "en")
+        }
+    }
 
     private val logger = InnerTubeLogger { e ->
         when (e.level) {
@@ -86,9 +93,10 @@ object InnerTubeXResolver {
                     }
                 }
             }
-            val country = Locale.getDefault().country.ifBlank { "US" }
+            val country = dev.sparkynox.sparkytube.settings.ContentRegion.code()
             val tube = InnerTube(http, logger = logger)
             tube.locale = YouTubeLocale(gl = country, hl = "en")
+            activeTube = tube
             val cipher = YouTubeCipherService(http, logger = logger)
             val parser = YtConfigParserImpl(http, tube, logger = logger, cipherService = cipher)
             InnerTubeExtractor(

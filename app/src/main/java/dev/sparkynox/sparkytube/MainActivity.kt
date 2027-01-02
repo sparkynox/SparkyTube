@@ -3347,6 +3347,15 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     private var overflowItems by androidx.compose.runtime.mutableStateOf<List<dev.sparkynox.sparkytube.ui.OverflowItem>?>(null)
 
     private var showNotificationsSheet by androidx.compose.runtime.mutableStateOf(false)
+    private var showRegionPicker by androidx.compose.runtime.mutableStateOf(false)
+
+    private fun applyRegionChange() {
+        dev.sparkynox.sparkytube.settings.ContentRegion.dirty = false
+        homeFeedVm.onRegionChanged()
+        nav.onRegionChanged()
+        val webActive = ::webView.isInitialized && (!composeNav() || webView.visibility == View.VISIBLE)
+        if (!isNativePlaybackActive && webActive) webView.reload()
+    }
 
     private fun setupTopBar() {
         dev.sparkynox.sparkytube.notifications.YtNotifications.ensureLoaded(this)
@@ -3373,6 +3382,21 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                         onOpenVideo = { videoId, title -> openVideo(videoId, title) },
                         onRequestPermission = { requestNotificationPermissionIfNeeded() },
                         onDismiss = { showNotificationsSheet = false },
+                    )
+                }
+                if (showRegionPicker) {
+                    dev.sparkynox.sparkytube.ui.RegionPickerSheet(
+                        selectedCode = dev.sparkynox.sparkytube.settings.ContentRegion.selected,
+                        onSelect = { code ->
+                            dev.sparkynox.sparkytube.settings.ContentRegion.set(this@MainActivity, code)
+                            applyRegionChange()
+                            android.widget.Toast.makeText(
+                                this@MainActivity,
+                                "Region: ${dev.sparkynox.sparkytube.settings.ContentRegion.label(code)}",
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        },
+                        onDismiss = { showRegionPicker = false },
                     )
                 }
             }
@@ -3428,6 +3452,14 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 if (next) "Incognito mode ON (auto-resets on restart)" else "Incognito mode OFF (session cleared)",
                 android.widget.Toast.LENGTH_SHORT,
             ).show()
+        }
+        val customRegion = dev.sparkynox.sparkytube.settings.ContentRegion.isCustom()
+        items += Shortcut(
+            label = if (customRegion) "Region: ${dev.sparkynox.sparkytube.settings.ContentRegion.selected}" else "Region",
+            icon = android.R.drawable.ic_menu_mapmode,
+            active = customRegion,
+        ) {
+            showRegionPicker = true
         }
         items += Shortcut("Downloads", R.drawable.ic_download) {
             startActivity(Intent(this, dev.sparkynox.sparkytube.download.DownloadsActivity::class.java))
@@ -6245,6 +6277,9 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
             dev.sparkynox.sparkytube.plugins.PluginStore.dirty = false
             dev.sparkynox.sparkytube.plugins.NativePlugins.start(this, pluginHost)
             if (!isNativePlaybackActive && webActive) webView.reload()
+        }
+        if (dev.sparkynox.sparkytube.settings.ContentRegion.dirty) {
+            applyRegionChange()
         }
         // Picks up a Data Saver toggle flipped on the Settings screen
         // while this Activity was paused (Settings is a separate

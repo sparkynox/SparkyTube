@@ -83,6 +83,7 @@ object SettingsPrefs {
     private const val KEY_LITE_MOTION = "lite_motion"
     private const val KEY_RESTORE_LAST_SESSION = "restore_last_session"
     private const val KEY_HW_SURFACE_VIEW = "hw_surface_view"
+    private const val KEY_CONTENT_REGION = "content_region"
 
     @Volatile
     private var migrated = false
@@ -709,6 +710,13 @@ object SettingsPrefs {
         prefs(context).getBoolean(KEY_HW_SURFACE_VIEW, false)
     fun setHardwareSurfaceViewEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_HW_SURFACE_VIEW, enabled).apply()
+    }
+
+    /** YouTube content region override ("AUTO" = device locale, or ISO-3166-1 alpha-2 code like "US", "JP"). */
+    fun getContentRegion(context: Context): String =
+        prefs(context).getString(KEY_CONTENT_REGION, ContentRegion.AUTO) ?: ContentRegion.AUTO
+    fun setContentRegion(context: Context, code: String) {
+        prefs(context).edit().putString(KEY_CONTENT_REGION, code).apply()
     }
 }
 

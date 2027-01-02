@@ -133,7 +133,7 @@ object InnerTubeClient {
                 chips = parseChips(root),
             )
             val noCh = result.items.count { it.videoId != null && it.channelId.isNullOrBlank() }
-            LogRecorder.d(TAG, "feed: ${result.items.size} items (${noCh} no-channelId), ${result.chips.size} chips, more=${result.continuationToken != null}, auth=$effectiveAuth (local=$loggedIn)")
+            LogRecorder.d(TAG, "feed: ${result.items.size} items (${noCh} no-channelId), ${result.chips.size} chips, more=${result.continuationToken != null}, auth=$effectiveAuth (local=$loggedIn), gl=${dev.sparkynox.sparkytube.settings.ContentRegion.code()}")
             if (result.items.isEmpty()) LogRecorder.w(TAG, "feed came back with 0 items (response shape may have changed)")
             result
         } catch (e: IOException) {
@@ -726,6 +726,23 @@ object InnerTubeClient {
 
     // ---------- request
 
+    /**
+     * Returns [cookie] with `gl=<gl>` merged into its `PREF=` entry for the outgoing request only
+     * (does not mutate the stored session cookie or touch any auth tokens).
+     */
+    private fun withRegionPrefCookie(cookie: String, gl: String): String {
+        val segments = cookie.split(";").map { it.trim() }.filter { it.isNotEmpty() }.toMutableList()
+        val idx = segments.indexOfFirst { it.startsWith("PREF=") }
+        if (idx >= 0) {
+            val raw = segments[idx].removePrefix("PREF=")
+            val parts = raw.split("&").filter { it.isNotBlank() && !it.startsWith("gl=") }
+            segments[idx] = "PREF=" + (parts + "gl=$gl").joinToString("&")
+        } else {
+            segments += "PREF=gl=$gl"
+        }
+        return segments.joinToString("; ")
+    }
+
     internal fun post(
         path: String,
         body: JSONObject,
@@ -738,11 +755,13 @@ object InnerTubeClient {
         val incognito = dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled
         val clientVer = clientVersionOverride ?: Session.clientVersion ?: FALLBACK_CLIENT_VERSION
         val ua = userAgentOverride ?: UA
+        val gl = dev.sparkynox.sparkytube.settings.ContentRegion.code()
+        val customRegion = dev.sparkynox.sparkytube.settings.ContentRegion.isCustom()
         val client = JSONObject()
             .put("clientName", clientName)
             .put("clientVersion", clientVer)
             .put("hl", "en")
-            .put("gl", Locale.getDefault().country.ifBlank { "US" })
+            .put("gl", gl)
         if (!incognito) Session.visitorData?.let { client.put("visitorData", it) }
 
         val ctx = JSONObject().put("client", client)
@@ -756,6 +775,7 @@ object InnerTubeClient {
             .post(finalBody.toString().toRequestBody(jsonType))
             .header("User-Agent", ua)
             .header("Content-Type", "application/json")
+            .header("Accept-Language", "en-$gl,en;q=0.9")
             .header("Origin", ORIGIN)
             .header("X-Origin", ORIGIN)
             .header("Referer", "$ORIGIN/")
@@ -766,7 +786,7 @@ object InnerTubeClient {
         val cookie = if (incognito) null else Session.cookie
         val sapisid = Session.sapisidOfCookie(cookie)
         if (cookie != null && sapisid != null) {
-            rb.header("Cookie", cookie)
+            rb.header("Cookie", if (customRegion) withRegionPrefCookie(cookie, gl) else cookie)
             rb.header("X-Goog-AuthUser", Session.authUser)
             rb.header("Authorization", sapisidHash(sapisid))
         }
@@ -776,7 +796,7 @@ object InnerTubeClient {
             val text = r.body?.string() ?: ""
             val ms = SystemClock.elapsedRealtime() - t0
             if (!r.isSuccessful) {
-                LogRecorder.e(TAG, "$path -> HTTP ${r.code} in ${ms}ms (auth=${!incognito && Session.loggedIn}) body=${text.take(300)}")
+                LogRecorder.e(TAG, "$path -> HTTP ${r.code} in ${ms}ms (auth=${!incognito && Session.loggedIn}, gl=$gl) body=${text.take(300)}")
                 throw IOException("YouTube answered ${r.code}")
             }
             LogRecorder.d(TAG, "$path -> ${r.code} in ${ms}ms, ${text.length} bytes")
@@ -803,11 +823,13 @@ object InnerTubeClient {
         poToken: String? = null,
     ): JSONObject {
         val incognito = dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled
+        val gl = dev.sparkynox.sparkytube.settings.ContentRegion.code()
+        val customRegion = dev.sparkynox.sparkytube.settings.ContentRegion.isCustom()
         val client = JSONObject()
             .put("clientName", clientName)
             .put("clientVersion", clientVersion)
             .put("hl", "en")
-            .put("gl", Locale.getDefault().country.ifBlank { "US" })
+            .put("gl", gl)
         for ((k, v) in extraClientFields) client.put(k, v)
         if (!clientScreen.isNullOrBlank()) client.put("clientScreen", clientScreen)
         if (!incognito) Session.visitorData?.let { client.put("visitorData", it) }
@@ -830,6 +852,7 @@ object InnerTubeClient {
             .post(finalBody.toString().toRequestBody(jsonType))
             .header("User-Agent", userAgent)
             .header("Content-Type", "application/json")
+            .header("Accept-Language", "en-$gl,en;q=0.9")
             .header("Origin", ORIGIN)
             .header("X-Origin", ORIGIN)
             .header("Referer", "$ORIGIN/")
@@ -840,7 +863,7 @@ object InnerTubeClient {
         val cookie = if (incognito) null else Session.cookie
         val sapisid = Session.sapisidOfCookie(cookie)
         if (cookie != null && sapisid != null) {
-            rb.header("Cookie", cookie)
+            rb.header("Cookie", if (customRegion) withRegionPrefCookie(cookie, gl) else cookie)
             rb.header("X-Goog-AuthUser", Session.authUser)
             rb.header("Authorization", sapisidHash(sapisid))
         }
@@ -850,7 +873,7 @@ object InnerTubeClient {
             val text = r.body?.string() ?: ""
             val ms = SystemClock.elapsedRealtime() - t0
             if (!r.isSuccessful) {
-                LogRecorder.e(TAG, "$path ($clientName) -> HTTP ${r.code} in ${ms}ms (auth=${!incognito && Session.loggedIn}) body=${text.take(220)}")
+                LogRecorder.e(TAG, "$path ($clientName) -> HTTP ${r.code} in ${ms}ms (auth=${!incognito && Session.loggedIn}, gl=$gl) body=${text.take(220)}")
                 throw IOException("YouTube answered ${r.code}")
             }
             LogRecorder.d(TAG, "$path ($clientName) -> ${r.code} in ${ms}ms, ${text.length} bytes")

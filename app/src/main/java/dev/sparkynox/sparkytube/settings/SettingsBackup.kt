@@ -109,6 +109,7 @@ object SettingsBackup {
         AiSlopBlocklist.init(context)
         AmbientPrefs.init(context)
         LunoGlass.init(context)
+        ContentRegion.init(context)
         return restoredCount
     }
 }

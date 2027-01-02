@@ -79,6 +79,15 @@ class NavViewModel : ViewModel() {
         closeShorts()
     }
 
+    /** Active content region changed: drop cached Shorts and refresh whichever region-scoped view is visible. */
+    fun onRegionChanged() {
+        shorts = emptyList()
+        shortsError = null
+        if (tab == Tab.SHORTS) loadShorts(force = true)
+        if (searchVisible && search.submitted.isNotBlank()) search.submit(search.submitted)
+        else search.suggestions.clear()
+    }
+
     fun push(title: String, source: FeedState.Source) {
         pages.add(Page(title, FeedState(viewModelScope, source)))
     }

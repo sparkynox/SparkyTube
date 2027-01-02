@@ -278,7 +278,7 @@ class InnerTubeHistory(
 
         private fun join(base: String, params: String) = base + (if (base.contains('?')) "&" else "?") + params
 
-        private fun countryCode(): String = java.util.Locale.getDefault().country.ifBlank { "US" }
+        private fun countryCode(): String = dev.sparkynox.sparkytube.settings.ContentRegion.code()
 
         fun playback(t: Tracking, el: String = "detailpage"): Boolean {
             if (dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled) return false

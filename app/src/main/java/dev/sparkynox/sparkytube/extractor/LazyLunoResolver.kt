@@ -195,7 +195,7 @@ object LazyLunoResolver {
             PoTokenService.ready()?.let { (v, gvs) -> vd = v; pot = gvs }
         }
         val raw = try {
-            LazyLuno.resolveJson(videoId, cookie, "en", Locale.getDefault().country.ifBlank { "US" }, nativeClients, vd, playerTok)
+            LazyLuno.resolveJson(videoId, cookie, "en", dev.sparkynox.sparkytube.settings.ContentRegion.code(), nativeClients, vd, playerTok)
         } catch (t: Throwable) {
             lastErrorMessage = "${t.javaClass.simpleName}: ${t.message}"
             LogRecorder.e(TAG, "native call failed", t)
@@ -785,7 +785,7 @@ object LazyLunoResolver {
         if (isRefused(videoId)) return null
         val vd = visitorFor(ctx)
         val cookie = activeCookie()
-        val country = Locale.getDefault().country.ifBlank { "US" }
+        val country = dev.sparkynox.sparkytube.settings.ContentRegion.code()
         val t0 = System.currentTimeMillis()
         val upgradeList = ClientHealth.rank(ctx, UPGRADE_CLIENTS, remoteDisabled)
         val jobs = upgradeList.map { c ->

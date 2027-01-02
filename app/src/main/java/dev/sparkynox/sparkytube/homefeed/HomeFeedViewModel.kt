@@ -165,6 +165,21 @@ class HomeFeedViewModel : ViewModel() {
         if (loggedIn && accountName.isEmpty()) loadAccount()
     }
 
+    /** Active content region changed: reload Home / Trending / Subscribed feed for the new region. */
+    fun onRegionChanged() {
+        val keepToken = selectedChip?.token?.takeIf {
+            it == InnerTubeClient.TRENDING_CHIP_TOKEN || it == InnerTubeClient.SUBSCRIBED_CHIP_TOKEN
+        }
+        if (keepToken == null) {
+            allOverride = false
+            selectedChip = null
+        }
+        items = emptyList()
+        continuation = null
+        continuationFromSearch = false
+        refresh()
+    }
+
     private fun syncLoginState() {
         loggedIn = Session.loggedIn
         if (loggedIn && accountName.isEmpty()) loadAccount()
