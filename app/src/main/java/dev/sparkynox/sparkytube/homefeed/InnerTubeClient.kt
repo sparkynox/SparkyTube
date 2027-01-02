@@ -81,23 +81,59 @@ object InnerTubeClient {
         val fromSearch: Boolean = false,
     )
 
-    /** First page of the home feed. */
-    suspend fun fetchHomeFeed(): HomeFeedResult =
-        load { inc -> post("browse", JSONObject().put("browseId", "FEwhat_to_watch"), includeOnBehalfOfUser = inc) }
+    private fun isIndicScriptHeavy(items: List<HomeFeedItem>): Boolean {
+        val titles = items.mapNotNull { it.title.takeIf(String::isNotBlank) }.take(20)
+        if (titles.size < 4) return false
+        val indicCount = titles.count { t -> t.any { it.code in 0x0900..0x0DFF } }
+        return indicCount * 10 >= titles.size * 3
+    }
+
+    /** First page of the home feed. When Region-only feed is active, drops account cookies/visitorData. */
+    suspend fun fetchHomeFeed(): HomeFeedResult = withContext(Dispatchers.IO) {
+        val region = dev.sparkynox.sparkytube.settings.ContentRegion
+        val isolate = region.isolateActive()
+        val gl = region.code()
+        val primary = load(anonymous = isolate) { inc, anon ->
+            post("browse", JSONObject().put("browseId", "FEwhat_to_watch"), includeOnBehalfOfUser = inc, anonymous = anon)
+        }
+        if (!isolate) return@withContext primary
+        val geoFallbackNeeded = primary.items.size < 4 || (gl != "IN" && isIndicScriptHeavy(primary.items))
+        if (!geoFallbackNeeded) {
+            LogRecorder.i(TAG, "home(isolated=true, gl=$gl, src=browse): ${primary.items.size} items")
+            return@withContext primary
+        }
+        val query = region.homeFallbackQuery()
+        val reason = if (primary.items.size < 4) "empty(${primary.items.size})" else "geoip-indic"
+        LogRecorder.i(TAG, "home(isolated=true, gl=$gl): browse fallback ($reason) -> search('$query')")
+        val fallback = load(anonymous = true) { inc, anon ->
+            post("search", JSONObject().put("query", query), includeOnBehalfOfUser = inc, anonymous = anon)
+        }
+        val videos = fallback.items.filter { it.videoId != null || it.shortsShelf != null || it.shelf != null }
+        if (videos.isNotEmpty()) fallback.copy(items = videos, error = null, fromSearch = true)
+        else primary
+    }
 
     /** Next page, or the feed for a selected chip (chips are continuation tokens too). */
-    suspend fun fetchHomeFeedContinuation(token: String): HomeFeedResult =
-        load { inc -> post("browse", JSONObject().put("continuation", token), includeOnBehalfOfUser = inc) }
+    suspend fun fetchHomeFeedContinuation(token: String, anonymous: Boolean = false): HomeFeedResult =
+        load(anonymous = anonymous) { inc, anon ->
+            post("browse", JSONObject().put("continuation", token), includeOnBehalfOfUser = inc, anonymous = anon)
+        }
 
     const val TRENDING_CHIP_TOKEN = "__sparky_trending__"
     const val SUBSCRIBED_CHIP_TOKEN = "__sparky_subscribed__"
 
     /** Separate Trending feed. FEtrending and FEexplore return HTTP 400 INVALID_ARGUMENT on WEB now,
-     *  so go straight to trending search to avoid two wasted 400 round-trips. */
+     *  so query trending anonymously with the selected region when Region-only feed is active. */
     suspend fun fetchTrending(): HomeFeedResult = withContext(Dispatchers.IO) {
-        val r = load { inc -> post("search", JSONObject().put("query", "trending"), includeOnBehalfOfUser = inc) }
+        val region = dev.sparkynox.sparkytube.settings.ContentRegion
+        val isolate = region.isolateActive()
+        val gl = region.code()
+        val query = region.trendingQuery()
+        val r = load(anonymous = isolate) { inc, anon ->
+            post("search", JSONObject().put("query", query), includeOnBehalfOfUser = inc, anonymous = anon)
+        }
         val videos = r.items.filter { it.videoId != null || it.shortsShelf != null || it.shelf != null }
-        LogRecorder.d(TAG, "trending(search:trending): ${videos.size} items, more=${r.continuationToken != null}")
+        LogRecorder.d(TAG, "trending(q='$query', isolated=$isolate, gl=$gl): ${videos.size} items, more=${r.continuationToken != null}")
         if (videos.isNotEmpty()) r.copy(items = videos, error = null, fromSearch = true)
         else HomeFeedResult(emptyList(), r.isLoggedIn, error = r.error ?: "couldn't load Trending")
     }
@@ -107,14 +143,19 @@ object InnerTubeClient {
             ?.optJSONObject("mainAppWebResponseContext")
             ?.optBoolean("loggedOut", false) == true
 
-    private suspend fun load(request: (includeOnBehalfOfUser: Boolean) -> JSONObject): HomeFeedResult = withContext(Dispatchers.IO) {
-        val loggedIn = Session.loggedIn && !dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled
+    private suspend fun load(
+        anonymous: Boolean = false,
+        request: (includeOnBehalfOfUser: Boolean, anonymous: Boolean) -> JSONObject,
+    ): HomeFeedResult = withContext(Dispatchers.IO) {
+        val accountLoggedIn = Session.loggedIn && !dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled
+        val effectiveAnon = anonymous || dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled
+        val loggedIn = accountLoggedIn && !effectiveAnon
         try {
-            var root = request(true)
+            var root = request(true, effectiveAnon)
             var serverLoggedOut = loggedIn && isServerLoggedOut(root)
             if (serverLoggedOut && Session.dataSyncId != null) {
                 LogRecorder.w(TAG, "feed came back loggedOut with onBehalfOfUser; retrying without it")
-                val retry = request(false)
+                val retry = request(false, effectiveAnon)
                 if (!isServerLoggedOut(retry)) {
                     root = retry
                     serverLoggedOut = false
@@ -123,7 +164,8 @@ object InnerTubeClient {
             if (serverLoggedOut) {
                 LogRecorder.w(TAG, "YouTube treated signed-in request as logged out (returning generic feed)")
             }
-            val effectiveAuth = loggedIn && !serverLoggedOut
+            // Keep UI login state (avatar/account) when only the discovery feed dropped cookies for region isolation.
+            val effectiveAuth = if (effectiveAnon) accountLoggedIn else (loggedIn && !serverLoggedOut)
             val items = ArrayList<HomeFeedItem>()
             collect(root, items)
             val result = HomeFeedResult(
@@ -133,14 +175,14 @@ object InnerTubeClient {
                 chips = parseChips(root),
             )
             val noCh = result.items.count { it.videoId != null && it.channelId.isNullOrBlank() }
-            LogRecorder.d(TAG, "feed: ${result.items.size} items (${noCh} no-channelId), ${result.chips.size} chips, more=${result.continuationToken != null}, auth=$effectiveAuth (local=$loggedIn), gl=${dev.sparkynox.sparkytube.settings.ContentRegion.code()}")
+            LogRecorder.d(TAG, "feed: ${result.items.size} items (${noCh} no-channelId), ${result.chips.size} chips, more=${result.continuationToken != null}, auth=${loggedIn && !serverLoggedOut} (anon=$effectiveAnon), gl=${dev.sparkynox.sparkytube.settings.ContentRegion.code()}")
             if (result.items.isEmpty()) LogRecorder.w(TAG, "feed came back with 0 items (response shape may have changed)")
             result
         } catch (e: IOException) {
-            HomeFeedResult(emptyList(), loggedIn, error = e.message ?: "network error")
+            HomeFeedResult(emptyList(), accountLoggedIn, error = e.message ?: "network error")
         } catch (e: Exception) {
             LogRecorder.e(TAG, "feed parse failed", e)
-            HomeFeedResult(emptyList(), loggedIn, error = "couldn't read the feed")
+            HomeFeedResult(emptyList(), accountLoggedIn, error = "couldn't read the feed")
         }
     }
 
@@ -164,25 +206,28 @@ object InnerTubeClient {
 
     /** Any browse page: FEsubscriptions, FEhistory, VLLL (liked), VLWL (watch later), VL<playlist id>... */
     suspend fun fetchBrowse(browseId: String): HomeFeedResult =
-        load { inc -> post("browse", JSONObject().put("browseId", browseId), includeOnBehalfOfUser = inc) }
+        load { inc, anon -> post("browse", JSONObject().put("browseId", browseId), includeOnBehalfOfUser = inc, anonymous = anon) }
 
     /** More related videos under a watch page (continuation tokens there belong to the `next` endpoint). */
     suspend fun fetchNextContinuation(token: String): HomeFeedResult =
-        load { inc -> post("next", JSONObject().put("continuation", token), includeOnBehalfOfUser = inc) }
+        load { inc, anon -> post("next", JSONObject().put("continuation", token), includeOnBehalfOfUser = inc, anonymous = anon) }
 
-    suspend fun fetchSearch(query: String): HomeFeedResult =
-        load { inc -> post("search", JSONObject().put("query", query), includeOnBehalfOfUser = inc) }
+    suspend fun fetchSearch(query: String, anonymous: Boolean = false): HomeFeedResult =
+        load(anonymous = anonymous) { inc, anon -> post("search", JSONObject().put("query", query), includeOnBehalfOfUser = inc, anonymous = anon) }
 
-    suspend fun fetchSearchContinuation(token: String): HomeFeedResult =
-        load { inc -> post("search", JSONObject().put("continuation", token), includeOnBehalfOfUser = inc) }
+    suspend fun fetchSearchContinuation(token: String, anonymous: Boolean = false): HomeFeedResult =
+        load(anonymous = anonymous) { inc, anon -> post("search", JSONObject().put("continuation", token), includeOnBehalfOfUser = inc, anonymous = anon) }
 
     /**
      * Shorts for the Shorts tab. YouTube has no plain "shorts home" browse id for the web client, so
      * this harvests the Shorts shelves out of the home feed (up to 3 pages) and falls back to a
-     * "#shorts" search when the feed has none.
+     * "#shorts" search. When Region-only feed is active, queries anonymously with the target region.
      */
     suspend fun fetchShorts(): HomeFeedResult = withContext(Dispatchers.IO) {
-        val loggedIn = Session.loggedIn
+        val region = dev.sparkynox.sparkytube.settings.ContentRegion
+        val isolate = region.isolateActive()
+        val gl = region.code()
+        val loggedIn = Session.loggedIn && !dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled
         val found = LinkedHashMap<String, HomeFeedItem>()
         fun harvest(root: JSONObject) {
             val tmp = ArrayList<HomeFeedItem>()
@@ -190,16 +235,26 @@ object InnerTubeClient {
             tmp.forEach { s -> s.videoId?.let { found.putIfAbsent(it, s) } }
         }
         try {
-            var root = post("browse", JSONObject().put("browseId", "FEwhat_to_watch"))
-            var pages = 0
-            while (true) {
-                harvest(root)
-                val token = findContinuationToken(root)
-                if (found.size >= 12 || token == null || ++pages >= 3) break
-                root = post("browse", JSONObject().put("continuation", token))
+            if (isolate) {
+                val q = region.shortsQuery()
+                harvest(post("search", JSONObject().put("query", q), anonymous = true))
+                if (found.size < 6) {
+                    val browse = post("browse", JSONObject().put("browseId", "FEwhat_to_watch"), anonymous = true)
+                    harvest(browse)
+                }
+                LogRecorder.d(TAG, "shorts(isolated=true, gl=$gl, q='$q'): ${found.size} found")
+            } else {
+                var root = post("browse", JSONObject().put("browseId", "FEwhat_to_watch"))
+                var pages = 0
+                while (true) {
+                    harvest(root)
+                    val token = findContinuationToken(root)
+                    if (found.size >= 12 || token == null || ++pages >= 3) break
+                    root = post("browse", JSONObject().put("continuation", token))
+                }
+                if (found.size < 6) harvest(post("search", JSONObject().put("query", "#shorts")))
+                LogRecorder.d(TAG, "shorts: ${found.size} found (gl=$gl)")
             }
-            if (found.size < 6) harvest(post("search", JSONObject().put("query", "#shorts")))
-            LogRecorder.d(TAG, "shorts: ${found.size} found")
             HomeFeedResult(found.values.toList(), loggedIn)
         } catch (e: IOException) {
             HomeFeedResult(found.values.toList(), loggedIn, error = e.message ?: "network error")
@@ -751,8 +806,9 @@ object InnerTubeClient {
         includeOnBehalfOfUser: Boolean = true,
         clientVersionOverride: String? = null,
         userAgentOverride: String? = null,
+        anonymous: Boolean = false,
     ): JSONObject {
-        val incognito = dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled
+        val anon = anonymous || dev.sparkynox.sparkytube.privacy.IncognitoMode.enabled
         val clientVer = clientVersionOverride ?: Session.clientVersion ?: FALLBACK_CLIENT_VERSION
         val ua = userAgentOverride ?: UA
         val gl = dev.sparkynox.sparkytube.settings.ContentRegion.code()
@@ -762,11 +818,11 @@ object InnerTubeClient {
             .put("clientVersion", clientVer)
             .put("hl", "en")
             .put("gl", gl)
-        if (!incognito) Session.visitorData?.let { client.put("visitorData", it) }
+        if (!anon) Session.visitorData?.let { client.put("visitorData", it) }
 
         val ctx = JSONObject().put("client", client)
         // brand accounts: act as the account that was picked at login
-        if (!incognito && includeOnBehalfOfUser && Session.loggedIn) Session.dataSyncId?.let { ctx.put("user", JSONObject().put("onBehalfOfUser", it)) }
+        if (!anon && includeOnBehalfOfUser && Session.loggedIn) Session.dataSyncId?.let { ctx.put("user", JSONObject().put("onBehalfOfUser", it)) }
         body.put("context", ctx)
 
         val finalBody = dev.sparkynox.sparkytube.plugins.api.PluginHooks.interceptInnerTubeRequest(path, body, clientName)
@@ -781,14 +837,17 @@ object InnerTubeClient {
             .header("Referer", "$ORIGIN/")
             .header("X-YouTube-Client-Name", clientNameId)
             .header("X-YouTube-Client-Version", clientVer)
-        if (!incognito) Session.visitorData?.let { rb.header("X-Goog-Visitor-Id", it) }
+        if (!anon) Session.visitorData?.let { rb.header("X-Goog-Visitor-Id", it) }
 
-        val cookie = if (incognito) null else Session.cookie
+        val cookie = if (anon) null else Session.cookie
         val sapisid = Session.sapisidOfCookie(cookie)
         if (cookie != null && sapisid != null) {
             rb.header("Cookie", if (customRegion) withRegionPrefCookie(cookie, gl) else cookie)
             rb.header("X-Goog-AuthUser", Session.authUser)
             rb.header("Authorization", sapisidHash(sapisid))
+        } else if (anon && customRegion) {
+            // Non-auth region preference cookie only (no account cookies or visitorData).
+            rb.header("Cookie", "PREF=gl=$gl&hl=en")
         }
 
         val t0 = SystemClock.elapsedRealtime()
@@ -796,7 +855,7 @@ object InnerTubeClient {
             val text = r.body?.string() ?: ""
             val ms = SystemClock.elapsedRealtime() - t0
             if (!r.isSuccessful) {
-                LogRecorder.e(TAG, "$path -> HTTP ${r.code} in ${ms}ms (auth=${!incognito && Session.loggedIn}, gl=$gl) body=${text.take(300)}")
+                LogRecorder.e(TAG, "$path -> HTTP ${r.code} in ${ms}ms (auth=${!anon && Session.loggedIn}, anon=$anon, gl=$gl) body=${text.take(300)}")
                 throw IOException("YouTube answered ${r.code}")
             }
             LogRecorder.d(TAG, "$path -> ${r.code} in ${ms}ms, ${text.length} bytes")

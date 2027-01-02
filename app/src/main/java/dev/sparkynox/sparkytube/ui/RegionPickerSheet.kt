@@ -15,6 +15,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -31,6 +32,8 @@ import dev.sparkynox.sparkytube.settings.ContentRegion
 @Composable
 fun RegionPickerSheet(
     selectedCode: String,
+    isolateFeed: Boolean,
+    onToggleIsolate: (Boolean) -> Unit,
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -44,13 +47,42 @@ fun RegionPickerSheet(
                 modifier = Modifier.padding(horizontal = 20.dp),
             )
             Text(
-                "Switches Home, Trending, Shorts & Search region. Tip: pair with Incognito for a fresh non-local feed.",
+                "YouTube may still use your IP location on some Home items unless a VPN is active.",
                 style = MaterialTheme.typography.bodySmall,
                 color = cs.onSurfaceVariant,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 10.dp),
             )
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onToggleIsolate(!isolateFeed) },
+                shape = RoundedCornerShape(16.dp),
+                color = cs.surfaceContainerHigh,
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Region-only feed",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "Skips account cookie & visitorData on Home, Trending & Shorts. Likes, Subs & History stay signed in.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = isolateFeed, onCheckedChange = onToggleIsolate)
+                }
+            }
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp).padding(top = 6.dp),
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {

@@ -334,6 +334,14 @@ class SettingsComposeActivity : AppCompatActivity() {
                         "${ContentRegion.label(it)} • Switches Home, Trending, Shorts & Search region"
                     },
                 ),
+                toggle(
+                    "region_isolate",
+                    "Region-only feed (ignore account)",
+                    "shield",
+                    "Skips account cookie & visitorData on Home, Trending & Shorts when a custom region is picked. Likes, Subs & History stay signed in.",
+                    { ContentRegion.isolateFeed },
+                    { on -> ContentRegion.setIsolateFeed(this, on) },
+                ),
                 choice(
                     "potengine",
                     "JS / PO Token Engine",

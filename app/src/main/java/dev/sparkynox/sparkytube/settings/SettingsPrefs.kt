@@ -84,6 +84,7 @@ object SettingsPrefs {
     private const val KEY_RESTORE_LAST_SESSION = "restore_last_session"
     private const val KEY_HW_SURFACE_VIEW = "hw_surface_view"
     private const val KEY_CONTENT_REGION = "content_region"
+    private const val KEY_REGION_ISOLATE_FEED = "region_isolate_feed"
 
     @Volatile
     private var migrated = false
@@ -717,6 +718,13 @@ object SettingsPrefs {
         prefs(context).getString(KEY_CONTENT_REGION, ContentRegion.AUTO) ?: ContentRegion.AUTO
     fun setContentRegion(context: Context, code: String) {
         prefs(context).edit().putString(KEY_CONTENT_REGION, code).apply()
+    }
+
+    /** When a custom region is selected, skip account cookie & visitorData on discovery feeds (Home, Trending, Shorts). */
+    fun isRegionIsolateFeedEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_REGION_ISOLATE_FEED, true)
+    fun setRegionIsolateFeedEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_REGION_ISOLATE_FEED, enabled).apply()
     }
 }
 

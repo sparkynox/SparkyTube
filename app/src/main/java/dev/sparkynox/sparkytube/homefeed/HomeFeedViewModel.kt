@@ -73,7 +73,10 @@ class HomeFeedViewModel : ViewModel() {
                     } else {
                         InnerTubeClient.fetchHomeFeed()
                     }
-                    else -> InnerTubeClient.fetchHomeFeedContinuation(token)
+                    else -> InnerTubeClient.fetchHomeFeedContinuation(
+                        token,
+                        anonymous = dev.sparkynox.sparkytube.settings.ContentRegion.isolateActive(),
+                    )
                 }
                 loggedIn = r.isLoggedIn
                 if (r.error != null && r.items.isEmpty()) {
@@ -113,6 +116,7 @@ class HomeFeedViewModel : ViewModel() {
         var nextToken = continuation ?: return
         if (loadingMore || loading || refreshing) return
         val useSearch = continuationFromSearch
+        val anon = !isSubscribedSelected && dev.sparkynox.sparkytube.settings.ContentRegion.isolateActive()
         moreJob = viewModelScope.launch {
             loadingMore = true
             try {
@@ -120,8 +124,8 @@ class HomeFeedViewModel : ViewModel() {
                 var addedVisible = 0
                 while (attempts < 3) {
                     attempts++
-                    val r = if (useSearch) InnerTubeClient.fetchSearchContinuation(nextToken)
-                    else InnerTubeClient.fetchHomeFeedContinuation(nextToken)
+                    val r = if (useSearch) InnerTubeClient.fetchSearchContinuation(nextToken, anonymous = anon)
+                    else InnerTubeClient.fetchHomeFeedContinuation(nextToken, anonymous = anon)
                     if (r.error != null) {
                         LogRecorder.w("Home", "load more failed: ${r.error}")
                         return@launch

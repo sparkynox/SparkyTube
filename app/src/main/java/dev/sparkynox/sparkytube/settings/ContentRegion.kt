@@ -17,6 +17,11 @@ import java.util.Locale
 /**
  * Single source of truth for YouTube content region (`gl` / NewPipe ContentCountry / suggest `gl`).
  * Default is "AUTO" (device country, falling back to "US").
+ *
+ * When a custom region is selected and [isolateFeed] is enabled (default true), discovery feeds
+ * (Home, Trending, Shorts) skip the signed-in Google account cookie and device `visitorData` so
+ * YouTube does not keep serving the account's home-country recommendations. Subscriptions, Library,
+ * History, Likes, Comments, and the account avatar stay signed in.
  */
 object ContentRegion {
     const val AUTO = "AUTO"
@@ -51,6 +56,9 @@ object ContentRegion {
     var selected by mutableStateOf(AUTO)
         private set
 
+    var isolateFeed by mutableStateOf(true)
+        private set
+
     var version by mutableIntStateOf(0)
         private set
 
@@ -70,6 +78,25 @@ object ContentRegion {
 
     fun isCustom(): Boolean = selected != AUTO
 
+    /** True when discovery feeds (Home, Trending, Shorts) should drop account cookies & visitorData. */
+    fun isolateActive(): Boolean = isCustom() && isolateFeed
+
+    fun regionHint(): String = when (code()) {
+        "US" -> "USA"
+        "GB" -> "UK"
+        "KR" -> "Korea"
+        else -> optionFor().name
+    }
+
+    fun trendingQuery(): String =
+        if (isolateActive()) "trending ${regionHint()}" else "trending"
+
+    fun homeFallbackQuery(): String =
+        if (isCustom()) "popular videos ${regionHint()} today" else "popular videos today"
+
+    fun shortsQuery(): String =
+        if (isolateActive()) "#shorts ${regionHint()}" else "#shorts"
+
     fun optionFor(code: String = selected): RegionOption {
         val norm = normalize(code)
         return OPTIONS.firstOrNull { it.code == norm } ?: OPTIONS.first()
@@ -87,9 +114,11 @@ object ContentRegion {
 
     fun init(context: Context) {
         val prev = selected
+        val prevIsolate = isolateFeed
         selected = normalize(SettingsPrefs.getContentRegion(context))
+        isolateFeed = SettingsPrefs.isRegionIsolateFeedEnabled(context)
         applyToExtractors(clearCaches = false)
-        if (prev != selected) {
+        if (prev != selected || prevIsolate != isolateFeed) {
             version++
             dirty = true
         }
@@ -104,7 +133,18 @@ object ContentRegion {
         if (changed) {
             version++
             dirty = true
-            LogRecorder.i("Region", "content region -> $next (effective gl=${code()})")
+            LogRecorder.i("Region", "content region -> $next (effective gl=${code()}, isolate=$isolateFeed)")
+        }
+    }
+
+    fun setIsolateFeed(context: Context, on: Boolean) {
+        val changed = on != isolateFeed
+        SettingsPrefs.setRegionIsolateFeedEnabled(context, on)
+        isolateFeed = on
+        if (changed) {
+            version++
+            dirty = true
+            LogRecorder.i("Region", "isolateFeed -> $on (selected=$selected, gl=${code()})")
         }
     }
 

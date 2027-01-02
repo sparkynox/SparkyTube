@@ -3387,6 +3387,16 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 if (showRegionPicker) {
                     dev.sparkynox.sparkytube.ui.RegionPickerSheet(
                         selectedCode = dev.sparkynox.sparkytube.settings.ContentRegion.selected,
+                        isolateFeed = dev.sparkynox.sparkytube.settings.ContentRegion.isolateFeed,
+                        onToggleIsolate = { on ->
+                            dev.sparkynox.sparkytube.settings.ContentRegion.setIsolateFeed(this@MainActivity, on)
+                            if (dev.sparkynox.sparkytube.settings.ContentRegion.isCustom()) applyRegionChange()
+                            android.widget.Toast.makeText(
+                                this@MainActivity,
+                                if (on) "Region-only feed ON" else "Region-only feed OFF (account personalized)",
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        },
                         onSelect = { code ->
                             dev.sparkynox.sparkytube.settings.ContentRegion.set(this@MainActivity, code)
                             applyRegionChange()

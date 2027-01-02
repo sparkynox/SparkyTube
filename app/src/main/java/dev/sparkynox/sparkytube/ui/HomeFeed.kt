@@ -228,8 +228,15 @@ fun HomeFeedScreen(
                 val shelfIds = shelfVideos.mapNotNull { it.videoId }.toSet()
                 if (shelfVideos.size >= 2) {
                     item(key = "trending-shelf") {
+                        val reg = dev.sparkynox.sparkytube.settings.ContentRegion
+                        val shelfTitle = if (reg.isCustom()) "Trending • ${reg.selected}" else "Trending now"
+                        val shelfSub = if (reg.isCustom()) {
+                            "${reg.optionFor().name}${if (reg.isolateActive()) " • region-only" else ""}"
+                        } else {
+                            "Popular right now • separate from your feed"
+                        }
                         VideoShelf(
-                            dev.sparkynox.sparkytube.homefeed.ShelfData("Trending now", "Popular right now • separate from your feed", shelfVideos),
+                            dev.sparkynox.sparkytube.homefeed.ShelfData(shelfTitle, shelfSub, shelfVideos),
                             modifier = Modifier.animateItem(),
                         )
                     }
