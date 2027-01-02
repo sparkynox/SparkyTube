@@ -341,7 +341,11 @@ private fun CommentRow(c: Comment, avatarDp: Int, state: CommentsState, toast: (
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                 )
             }
-            Text(c.text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 2.dp))
+            LinkedText(
+                text = c.text,
+                style = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                modifier = Modifier.padding(top = 2.dp),
+            )
             Row(
                 Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(16.dp),

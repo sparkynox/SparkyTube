@@ -83,6 +83,9 @@ import dev.sparkynox.sparkytube.lunokit.channels.ChannelScreen
 /** Cards and the watch screen call this to open a channel page. Provided by [AppHost]. */
 val LocalOpenChannel = staticCompositionLocalOf<(String) -> Unit> { {} }
 
+/** Description & comment timestamps call this to seek the active player (ms). Provided by [AppHost]. */
+val LocalSeekTo = staticCompositionLocalOf<(Long) -> Unit> { {} }
+
 /**
  * Root of the app's Compose UI: whichever tab or sub-page is current, with the Watch screen laid
  * over it while a video is open. All the state is in [NavViewModel].
@@ -98,6 +101,8 @@ fun AppHost(
     onChannel: (String) -> Unit = {},
     onAddAccount: () -> Unit = onLogin,
     onShortsOpened: () -> Unit = {},
+    onShortsClosed: () -> Unit = {},
+    onSeekTo: (Long) -> Unit = {},
 ) {
     var menuItem by remember { mutableStateOf<HomeFeedItem?>(null) }
     val onMore: (HomeFeedItem) -> Unit = { menuItem = it }
@@ -105,7 +110,7 @@ fun AppHost(
     val openShorts: (List<HomeFeedItem>, Int) -> Unit = { list, i -> nav.openShorts(list, i); onShortsOpened() }
     CompositionLocalProvider(
         LocalOpenChannel provides onChannel, LocalOpenMenu provides onMore, LocalOpenShorts provides openShorts,
-        LocalOpenItem provides onOpen,
+        LocalOpenItem provides onOpen, LocalSeekTo provides onSeekTo,
     ) {
     Box(Modifier.fillMaxSize().nestedScroll(BarsScroll.connection)) {
         if (nav.showAccounts) AccountsSheet(home, nav, onAddAccount = onAddAccount, onDismiss = { nav.showAccounts = false })
@@ -195,7 +200,7 @@ fun AppHost(
         ) { WatchScreen(nav, onOpen = onOpen, onMore = onMore, onDownload = onDownload) }
         menuItem?.let { VideoMenuSheet(it, nav, onDownload, onDismiss = { menuItem = null }) }
         // the native Shorts player covers everything, bars included
-        if (nav.shortsViewerOpen) dev.sparkynox.sparkytube.ui.shorts.ShortsViewer(nav, onDownload = onDownload, onClose = { nav.closeShorts() })
+        if (nav.shortsViewerOpen) dev.sparkynox.sparkytube.ui.shorts.ShortsViewer(nav, onDownload = onDownload, onClose = { nav.closeShorts(); onShortsClosed() })
     }
     }
 }

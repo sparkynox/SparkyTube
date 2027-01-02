@@ -419,19 +419,58 @@ fun WatchScreen(
             }
 
             if (!info?.description.isNullOrBlank()) item(key = "description") {
+                val descText = info?.description.orEmpty()
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                        .clip(RoundedCornerShape(16.dp)).clickable { expanded = !expanded },
+                        .clip(RoundedCornerShape(16.dp))
+                        .then(if (!expanded) Modifier.clickable { expanded = true } else Modifier),
                     shape = RoundedCornerShape(16.dp),
                     color = panelColor(MaterialTheme.colorScheme.surfaceContainerHigh),
                     border = panelBorder(),
                 ) {
-                    Text(
-                        info?.description.orEmpty(),
-                        Modifier.padding(14.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
-                    )
+                    Column(Modifier.padding(14.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "Description",
+                                Modifier.weight(1f),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                "Copy",
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                                        cm?.setPrimaryClip(android.content.ClipData.newPlainText("description", descText))
+                                        Toast.makeText(ctx, "Description copied", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(
+                                if (expanded) "Show less" else "More",
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { expanded = !expanded }
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            LinkedText(
+                                text = descText,
+                                style = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurface),
+                                maxLines = if (expanded) Int.MAX_VALUE else 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
 

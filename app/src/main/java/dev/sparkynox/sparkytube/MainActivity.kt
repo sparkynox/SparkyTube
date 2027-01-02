@@ -2285,6 +2285,14 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
     /** Reconciles view hierarchy and visibility if slow-network retries, PiP, or animations left player/mini-bar out of sync. */
     private fun ensurePlayerContainerMatchesState() {
         if (!composeNav() || isPlayerFullscreen || isInPictureInPictureMode || minimizing) return
+        if (nav.shortsViewerOpen) {
+            if (binding.miniPlayerContainer.visibility != View.GONE) {
+                binding.miniPlayerContainer.animate().cancel()
+                binding.miniPlayerContainer.visibility = View.GONE
+            }
+            playerView.visibility = View.GONE
+            return
+        }
         if (!isNativePlaybackActive) {
             if (isMiniPlayerActive || binding.miniPlayerContainer.visibility != View.GONE ||
                 playerView.parent === binding.miniPlayerContainer
@@ -2339,7 +2347,7 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
     private fun enterMiniPlayerMode() {
         dev.sparkynox.sparkytube.telemetry.Telemetry.count(this, "mini_player")
-        if (isPlayerFullscreen) return
+        if (isPlayerFullscreen || nav.shortsViewerOpen) return
         if (!isNativePlaybackActive) return
         if (isMiniPlayerActive && playerView.parent === binding.miniPlayerContainer) {
             binding.miniPlayerContainer.visibility = View.VISIBLE
@@ -3085,7 +3093,10 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                 }
                 if (composeNav() && browseMode == BrowseMode.YOUTUBE) {
                     when {
-                        nav.shortsViewerOpen -> nav.closeShorts()
+                        nav.shortsViewerOpen -> {
+                            nav.closeShorts()
+                            ensurePlayerContainerMatchesState()
+                        }
                         loginInProgress -> {
                             cancelWebViewLogin()
                             showComposeHost()
@@ -4622,6 +4633,8 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
                     onAddAccount = { startAddAccount() },
                     onChannel = { openChannel(it) },
                     onShortsOpened = { onShortsStarted() },
+                    onShortsClosed = { ensurePlayerContainerMatchesState() },
+                    onSeekTo = { ms -> mediaController?.seekTo(ms.coerceAtLeast(0L)) },
                     onOpenDownloads = {
                         startActivity(Intent(this, dev.sparkynox.sparkytube.download.OfflineLibraryActivity::class.java))
                     },
@@ -4670,10 +4683,13 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         }
     }
 
-    // the Shorts viewer takes over: the normal player stops making noise
+    // the Shorts viewer takes over: the normal player pauses and the mini-player stays hidden
     private fun onShortsStarted() {
         userInitiatedPause = true
         mediaController?.pause()
+        binding.miniPlayerContainer.animate().cancel()
+        binding.miniPlayerContainer.visibility = View.GONE
+        playerView.visibility = View.GONE
     }
 
     private fun openFeedItem(item: dev.sparkynox.sparkytube.homefeed.HomeFeedItem) {
@@ -5306,20 +5322,25 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
         }
         keepMiniOnce = false
 
-        // a different video is opening: the old one stops right now, it must not keep playing underneath while this
-        // one extracts (on a slow network that is many seconds of two videos at once)
+        // a different video is opening: stop and clear the old one completely so it can never replay
+        // underneath the new video's title/description if extraction fails or stalls
         if (videoId != controllerVideoId) {
             pendingUpgrade = null
             waitingStableForVideoId = null
             dev.sparkynox.sparkytube.player.PlaybackService.cancelPendingSwitch()
             mediaController?.let { c ->
-                if (c.currentMediaItem != null && c.playWhenReady) {
+                if (c.currentMediaItem != null) {
                     controllerVideoId?.let { id ->
                         if (c.duration > 0) dev.sparkynox.sparkytube.history.WatchHistoryStore.savePosition(this, id, c.currentPosition, c.duration)
                     }
-                    c.pause()
+                    c.stop()
+                    c.clearMediaItems()
                 }
             }
+            controllerVideoId = null
+            isNativePlaybackActive = false
+            nav.playerReady = false
+            playerView.visibility = View.GONE
         }
         // opened through the watch page (nav knows this video): closing that page cancels the extraction
         val viaNav = nav.watchId == videoId
@@ -5382,6 +5403,17 @@ class MainActivity : AppCompatActivity(), JsBridge.VideoStateListener {
 
             if (resolved == null) {
                 dev.sparkynox.sparkytube.player.PlaybackService.setResolvingNext(false)
+                mediaController?.let { c ->
+                    if (c.currentMediaItem != null) {
+                        c.stop()
+                        c.clearMediaItems()
+                    }
+                }
+                controllerVideoId = null
+                isNativePlaybackActive = false
+                nav.playerReady = false
+                playerView.visibility = View.GONE
+                if (isMiniPlayerActive) exitMiniPlayerMode(animate = false)
                 // Keep foreground notification pinned so slow networks / failed resolves don't kill Music Mode in the background.
                 if (isMusicModeActive || isAdvancing || !networkUp()) {
                     dev.sparkynox.sparkytube.player.PlaybackService.setKeepAlive(true)
